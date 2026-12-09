@@ -1,0 +1,287 @@
+name: CI Automated Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  static-analysis:
+    name: Flutter Static Analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter Dependencies
+        run: flutter pub get
+
+      - name: Run Flutter Analyze
+        run: flutter analyze
+
+  flutter-tests:
+    name: Flutter Unit & Widget Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter Dependencies
+        run: flutter pub get
+
+      - name: Run Flutter Correctness Tests (Machine JSON)
+        id: run_flutter
+        run: |
+          set +e
+          START_MS=$(date +%s%3N)
+          flutter test --machine \
+            test/crypto_test.dart \
+            test/totp_test.dart \
+            test/inactivity_timer_test.dart \
+            test/widget_test.dart > flutter-test-results.json
+          EXIT_CODE=$?
+          END_MS=$(date +%s%3N)
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          echo "duration_ms=$((END_MS - START_MS))" >> "$GITHUB_OUTPUT"
+          exit $EXIT_CODE
+
+      - name: Publish Flutter Test Summary
+        if: always()
+        run: |
+          python3 - << 'EOF'
+          import json, os, sys
+
+          path = "flutter-test-results.json"
+          exit_code_raw = os.environ.get("TEST_EXIT_CODE") or ""
+          duration_s = int(os.environ.get("DURATION_MS") or "0") / 1000.0
+          passed = failed = skipped = 0
+          saw_done = False
+          done_success = None
+          malformed = False
+          tests = {}
+          counted_ids = set()
+
+          if not os.path.exists(path) or os.path.getsize(path) == 0:
+              malformed = True
+          else:
+              with open(path, "r", encoding="utf-8") as f:
+                  for line in f:
+                      line = line.strip()
+                      if not line.startswith("{"):
+                          continue
+                      try:
+                          ev = json.loads(line)
+                      except json.JSONDecodeError:
+                          malformed = True
+                          continue
+                      t = ev.get("type")
+                      if t == "testStart":
+                          test_obj = ev.get("test", {})
+                          tests[test_obj.get("id")] = test_obj.get("name", "")
+                      elif t == "testDone":
+                          test_id = ev.get("testID")
+                          if test_id in counted_ids:
+                              continue
+                          test_name = tests.get(test_id, "")
+                          if ev.get("hidden", False) or test_name.startswith("loading "):
+                              continue
+                          counted_ids.add(test_id)
+                          if ev.get("skipped", False):
+                              skipped += 1
+                          elif ev.get("result") == "success":
+                              passed += 1
+                          else:
+                              failed += 1
+                      elif t == "done":
+                          saw_done = True
+                          done_success = ev.get("success", False)
+
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          with open(summary_path, "a", encoding="utf-8") as out:
+              out.write("### Flutter Unit & Widget Tests\n\n")
+              out.write("| Test Suite | Passed | Failed | Skipped | Duration | Status |\n")
+              out.write("|------------|--------|--------|---------|----------|--------|\n")
+              if not exit_code_raw or malformed or not saw_done:
+                  out.write(f"| Flutter tests | {passed} | {failed} | {skipped} | {duration_s:.2f}s | Not executed / Incomplete |\n\n")
+              else:
+                  status = "Passed" if (exit_code_raw == "0" and failed == 0 and done_success is True) else "Failed"
+                  out.write(f"| Flutter tests | {passed} | {failed} | {skipped} | {duration_s:.2f}s | {status} |\n\n")
+
+          if not exit_code_raw or malformed or not saw_done:
+              sys.exit(1)
+          EOF
+        env:
+          TEST_EXIT_CODE: ${{ steps.run_flutter.outputs.exit_code }}
+          DURATION_MS: ${{ steps.run_flutter.outputs.duration_ms }}
+
+      - name: Upload Raw Flutter Test Results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flutter-test-results
+          path: flutter-test-results.json
+
+  firestore-rules:
+    name: Firestore Security Rules Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java JDK 21 (for Firebase Emulator)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Run Firestore Rules Tests in Emulator
+        id: run_rules
+        run: |
+          set +e
+          START_MS=$(date +%s%3N)
+          npx firebase emulators:exec \
+            --only firestore \
+            --project demo-cryptaf \
+            "npx jest test/firestore_rules.test.js --runInBand --json --outputFile=firestore-results.json"
+          EXIT_CODE=$?
+          END_MS=$(date +%s%3N)
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          echo "duration_ms=$((END_MS - START_MS))" >> "$GITHUB_OUTPUT"
+          exit $EXIT_CODE
+
+      - name: Publish Firestore Rules Test Summary
+        if: always()
+        run: |
+          python3 - << 'EOF'
+          import json, os, sys
+
+          path = "firestore-results.json"
+          exit_code_raw = os.environ.get("TEST_EXIT_CODE") or ""
+          duration_s = int(os.environ.get("DURATION_MS") or "0") / 1000.0
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          report_error = False
+
+          with open(summary_path, "a", encoding="utf-8") as out:
+              out.write("### Firestore Security Rules Tests\n\n")
+              out.write("| Test Suite | Passed | Failed | Skipped | Duration | Status |\n")
+              out.write("|------------|--------|--------|---------|----------|--------|\n")
+              if not exit_code_raw or not os.path.exists(path) or os.path.getsize(path) == 0:
+                  out.write(f"| Firestore rules | — | — | — | {duration_s:.2f}s | Not executed / Emulator or runner failure |\n\n")
+                  report_error = True
+              else:
+                  try:
+                      with open(path, "r", encoding="utf-8") as f:
+                          data = json.load(f)
+                      passed = int(data["numPassedTests"])
+                      failed = int(data["numFailedTests"])
+                      skipped = int(data["numPendingTests"])
+                      success = data.get("success", False)
+                      status = "Passed" if (exit_code_raw == "0" and failed == 0 and success is True) else "Failed"
+                      out.write(f"| Firestore rules | {passed} | {failed} | {skipped} | {duration_s:.2f}s | {status} |\n\n")
+                  except Exception:
+                      out.write(f"| Firestore rules | — | — | — | {duration_s:.2f}s | Malformed JSON report |\n\n")
+                      report_error = True
+
+          if report_error:
+              sys.exit(1)
+          EOF
+        env:
+          TEST_EXIT_CODE: ${{ steps.run_rules.outputs.exit_code }}
+          DURATION_MS: ${{ steps.run_rules.outputs.duration_ms }}
+
+      - name: Upload Raw Firestore Rules Results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firestore-rules-results
+          path: firestore-results.json
+
+  backend-emergency-tests:
+    name: Backend Emergency Status Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Run Emergency Status Unit Tests (Mocked)
+        id: run_backend
+        run: |
+          set +e
+          START_MS=$(date +%s%3N)
+          node test/check-emergency-status.test.js > backend-test-output.log 2>&1
+          EXIT_CODE=$?
+          END_MS=$(date +%s%3N)
+          cat backend-test-output.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          echo "duration_ms=$((END_MS - START_MS))" >> "$GITHUB_OUTPUT"
+          exit $EXIT_CODE
+
+      - name: Publish Backend Test Summary
+        if: always()
+        run: |
+          python3 - << 'EOF'
+          import os, sys
+          exit_code_raw = os.environ.get("TEST_EXIT_CODE") or ""
+          duration_s = int(os.environ.get("DURATION_MS") or "0") / 1000.0
+          log_exists = os.path.exists("backend-test-output.log") and os.path.getsize("backend-test-output.log") > 0
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          with open(summary_path, "a", encoding="utf-8") as out:
+              out.write("### Backend Emergency Status Tests\n\n")
+              out.write("| Test Suite | Status | Duration |\n")
+              out.write("|------------|--------|----------|\n")
+              if not exit_code_raw or not log_exists:
+                  out.write(f"| check-emergency-status.test.js | Not executed / Incomplete | {duration_s:.2f}s |\n\n")
+              else:
+                  status = "Passed" if exit_code_raw == "0" else "Failed"
+                  out.write(f"| check-emergency-status.test.js | {status} | {duration_s:.2f}s |\n\n")
+          if not exit_code_raw or not log_exists:
+              sys.exit(1)
+          EOF
+        env:
+          TEST_EXIT_CODE: ${{ steps.run_backend.outputs.exit_code }}
+          DURATION_MS: ${{ steps.run_backend.outputs.duration_ms }}
+
+      - name: Upload Backend Test Log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-emergency-test-log
+          path: backend-test-output.log
