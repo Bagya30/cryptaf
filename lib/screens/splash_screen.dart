@@ -24,8 +24,9 @@ class _SplashScreenState extends State<SplashScreen> {
     // 5 second fallback timeout
     Timer(const Duration(seconds: 5), () async {
       if (mounted && !_navigated) {
-        if (!ModalRoute.of(context)!.isCurrent)
+        if (!ModalRoute.of(context)!.isCurrent) {
           return; // Prevent redirect if deep link is active
+        }
         _navigated = true;
         try {
           final prefs = await SharedPreferences.getInstance();
@@ -57,8 +58,9 @@ class _SplashScreenState extends State<SplashScreen> {
       try {
         final prefs = await SharedPreferences.getInstance();
         if (!mounted || _navigated) return;
-        if (!ModalRoute.of(context)!.isCurrent)
+        if (!ModalRoute.of(context)!.isCurrent) {
           return; // Prevent redirect if deep link is active
+        }
 
         final onboardingDone = prefs.getBool('onboarding_done') ?? false;
 

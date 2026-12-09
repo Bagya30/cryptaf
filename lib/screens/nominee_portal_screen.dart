@@ -121,7 +121,7 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: Colors.white12)),
         title: const Text('Confirm Email',
-            style: const TextStyle(color: Colors.white)),
+            style: TextStyle(color: Colors.white)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

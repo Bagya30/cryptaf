@@ -13,7 +13,6 @@ import 'package:cryptaf/screens/setup_wizard_screen.dart';
 
 import 'package:cryptaf/screens/two_factor_verification_screen.dart';
 import 'package:cryptaf/services/notification_service.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -175,7 +174,7 @@ class LoginScreenState extends State<LoginScreen> {
       } else {
         if (mounted) {
           setState(() => _isLoading = false);
-          _navigateAfterGoogleSignIn(user!);
+          _navigateAfterGoogleSignIn(user);
         }
       }
     } catch (e) {
@@ -481,12 +480,14 @@ class LoginScreenState extends State<LoginScreen> {
                                 'Email Address', Icons.email_outlined),
                             keyboardType: TextInputType.emailAddress,
                             validator: (val) {
-                              if (val == null || val.isEmpty)
+                              if (val == null || val.isEmpty) {
                                 return 'Enter an email';
+                              }
                               final emailRegex =
                                   RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-                              if (!emailRegex.hasMatch(val))
+                              if (!emailRegex.hasMatch(val)) {
                                 return 'Enter a valid email';
+                              }
                               return null;
                             },
                             onChanged: (val) => setState(() => email = val),

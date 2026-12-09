@@ -62,4 +62,3 @@ flutter:
   assets:
     - assets/images/logo.png
     - app_config.txt
-    - .env
