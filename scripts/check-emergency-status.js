@@ -1,5 +1,40 @@
 const admin = require('firebase-admin');
 
+function resolveEffectiveDeadline(infoData) {
+  if (!infoData || infoData.emergencyEnabled !== true) return null;
+
+  if (infoData.emergencyResetAt != null) {
+    let resetDate = null;
+    if (typeof infoData.emergencyResetAt.toDate === 'function') {
+      resetDate = infoData.emergencyResetAt.toDate();
+    } else if (typeof infoData.emergencyResetAt.seconds === 'number') {
+      resetDate = new Date(infoData.emergencyResetAt.seconds * 1000);
+    }
+    if (!resetDate || Number.isNaN(resetDate.getTime())) return null;
+
+    const hours = infoData.emergencyDurationHours;
+    if (!Number.isInteger(hours) || hours <= 0 || hours > 87600) {
+      return null;
+    }
+    return new Date(resetDate.getTime() + hours * 3600 * 1000);
+  }
+
+  // Legacy fallback only when emergencyResetAt is absent
+  if (infoData.emergencyDeadline != null) {
+    let deadlineDate = null;
+    if (typeof infoData.emergencyDeadline.toDate === 'function') {
+      deadlineDate = infoData.emergencyDeadline.toDate();
+    } else if (typeof infoData.emergencyDeadline.seconds === 'number') {
+      deadlineDate = new Date(infoData.emergencyDeadline.seconds * 1000);
+    }
+    if (deadlineDate && !Number.isNaN(deadlineDate.getTime())) {
+      return deadlineDate;
+    }
+  }
+
+  return null;
+}
+
 async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
   console.log('Starting Emergency Status Check...');
 
@@ -70,19 +105,12 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
         continue;
       }
 
-      if (!infoData.emergencyDeadline) {
-        console.log(`User ${doc.id} - Missing emergencyDeadline. Skipping...`);
+      const deadlineDate = resolveEffectiveDeadline(infoData);
+      if (!deadlineDate) {
+        console.log(`User ${doc.id} - Missing or invalid emergency deadline/reset anchor. Skipping...`);
         continue;
       }
 
-      let deadlineDate;
-      if (infoData.emergencyDeadline.toDate) {
-         deadlineDate = infoData.emergencyDeadline.toDate();
-      } else {
-         // Mock timestamp fallback
-         deadlineDate = new Date(infoData.emergencyDeadline.seconds * 1000);
-      }
-      
       const deadlineEpoch = deadlineDate.getTime();
       const isExpired = now >= deadlineDate;
 
@@ -195,4 +223,4 @@ if (require.main === module) {
   checkEmergencyStatus();
 }
 
-module.exports = { checkEmergencyStatus };
+module.exports = { checkEmergencyStatus, resolveEffectiveDeadline };

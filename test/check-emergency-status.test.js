@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { checkEmergencyStatus } = require('../scripts/check-emergency-status');
+const { checkEmergencyStatus, resolveEffectiveDeadline } = require('../scripts/check-emergency-status');
 
 // Mock Firestore references
 class MockDocRef {
@@ -185,6 +185,31 @@ async function runTests() {
   assert.strictEqual(fetchCountDedupe, 1, 'Should only send exactly one email after deduplication and skipping migrated');
 
   console.log('✅ Deduplication tests passed!');
+
+  // --- TEST: OPTION B2 DERIVED DEADLINE & MALFORMED FAIL-CLOSED ---
+  const nowSec = Math.floor(Date.now() / 1000);
+  const derivedExpired = resolveEffectiveDeadline({
+    emergencyEnabled: true,
+    emergencyResetAt: { seconds: nowSec - 7200 },
+    emergencyDurationHours: 1,
+  });
+  assert(derivedExpired instanceof Date && derivedExpired.getTime() < Date.now(), 'Should derive expired deadline from resetAt + duration');
+
+  const malformedDuration = resolveEffectiveDeadline({
+    emergencyEnabled: true,
+    emergencyResetAt: { seconds: nowSec - 7200 },
+    emergencyDurationHours: -1,
+    emergencyDeadline: { seconds: nowSec - 3600 },
+  });
+  assert.strictEqual(malformedDuration, null, 'Malformed duration with resetAt must fail closed and ignore legacy deadline');
+
+  const legacyFallback = resolveEffectiveDeadline({
+    emergencyEnabled: true,
+    emergencyDeadline: { seconds: nowSec - 3600 },
+  });
+  assert(legacyFallback instanceof Date, 'Legacy deadline fallback should still work when resetAt is absent');
+
+  console.log('✅ Option B2 derived deadline & fail-closed tests passed!');
 
   console.log('\n🎉 ALL MOCK TESTS PASSED SUCCESSFULLY!');
 }

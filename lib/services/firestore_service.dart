@@ -1,103 +1,54 @@
 import 'dart:math';
-import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 class FirestoreService {
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _db;
+  final FirebaseAuth _auth;
+  final DateTime Function() _nowProvider;
 
-  static StreamSubscription<DocumentSnapshot>? _persistentListener;
-  static String? _persistentListenerUid;
-  static Completer<DocumentSnapshot>? _initialSnapshotCompleter;
-  static DocumentSnapshot? _latestSnapshot;
-  static StreamSubscription<User?>? _authStateListener;
-  static final List<_SnapshotWaiter> _snapshotWaiters = [];
+  static const Duration lifecycleCheckInDebounce = Duration(minutes: 5);
+  static final Map<String, DateTime> _lastLifecycleCheckInByUid = {};
+
+  FirestoreService({
+    FirebaseFirestore? db,
+    FirebaseAuth? auth,
+    DateTime Function()? nowProvider,
+  })  : _db = db ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance,
+        _nowProvider = nowProvider ?? DateTime.now;
+
+  static void clearCheckInDebounceCache() {
+    _lastLifecycleCheckInByUid.clear();
+  }
+
+  /// Derives the authoritative effective deadline from `emergencyResetAt` and
+  /// `emergencyDurationHours`. Falls back to legacy `emergencyDeadline` only
+  /// when `emergencyResetAt` is absent. Missing or malformed values return null.
+  static DateTime? computeEffectiveDeadline(Map<String, dynamic>? data) {
+    if (data == null || data['emergencyEnabled'] != true) return null;
+    final resetRaw = data['emergencyResetAt'];
+    final durationRaw = data['emergencyDurationHours'];
+
+    if (resetRaw is Timestamp) {
+      if (durationRaw is! int || durationRaw <= 0 || durationRaw > 87600) {
+        return null;
+      }
+      return resetRaw.toDate().toUtc().add(Duration(hours: durationRaw));
+    }
+
+    if (resetRaw == null) {
+      final legacyDeadline = data['emergencyDeadline'];
+      if (legacyDeadline is Timestamp) {
+        return legacyDeadline.toDate().toUtc();
+      }
+    }
+
+    return null;
+  }
 
   String? get currentUserId => _auth.currentUser?.uid;
-
-  void _ensurePersistentListener() {
-    final uid = currentUserId;
-    if (uid == null) {
-      cancelPersistentListener();
-      return;
-    }
-
-    if (_persistentListener != null && _persistentListenerUid == uid) {
-      return; // Already listening for this user
-    }
-
-    cancelPersistentListener(); // Cancel any previous listener for different user
-
-    _persistentListenerUid = uid;
-    _initialSnapshotCompleter = Completer<DocumentSnapshot>();
-    _latestSnapshot = null;
-
-    // Start tracking auth state changes if not already
-    _authStateListener ??= _auth.authStateChanges().listen((user) {
-      if (user == null || user.uid != _persistentListenerUid) {
-        cancelPersistentListener();
-      }
-    });
-
-    _persistentListener = _db
-        .collection('users')
-        .doc(uid)
-        .collection('publicMeta')
-        .doc('info')
-        .snapshots()
-        .listen(
-      (snapshot) {
-        _latestSnapshot = snapshot;
-        if (_initialSnapshotCompleter != null &&
-            !_initialSnapshotCompleter!.isCompleted) {
-          _initialSnapshotCompleter!.complete(snapshot);
-        }
-
-        _snapshotWaiters.removeWhere((waiter) {
-          if (waiter.predicate(snapshot)) {
-            if (!waiter.completer.isCompleted) {
-              waiter.completer.complete(snapshot);
-            }
-            return true;
-          }
-          return false;
-        });
-      },
-      onError: (e) {
-        debugPrint('Persistent listener error: $e');
-        if (_initialSnapshotCompleter != null &&
-            !_initialSnapshotCompleter!.isCompleted) {
-          _initialSnapshotCompleter!.completeError(e);
-        }
-        for (var waiter in _snapshotWaiters) {
-          if (!waiter.completer.isCompleted) {
-            waiter.completer.completeError(e);
-          }
-        }
-        _snapshotWaiters.clear();
-      },
-    );
-  }
-
-  static void cancelPersistentListener() {
-    _persistentListener?.cancel();
-    _persistentListener = null;
-    _persistentListenerUid = null;
-    _latestSnapshot = null;
-    if (_initialSnapshotCompleter != null &&
-        !_initialSnapshotCompleter!.isCompleted) {
-      _initialSnapshotCompleter!.completeError(Exception("Listener cancelled"));
-    }
-    _initialSnapshotCompleter = null;
-    for (var waiter in _snapshotWaiters) {
-      if (!waiter.completer.isCompleted) {
-        waiter.completer.completeError(Exception("Listener cancelled"));
-      }
-    }
-    _snapshotWaiters.clear();
-  }
 
   // --- Files Collection ---
   Future<void> uploadFileRecord(
@@ -386,225 +337,151 @@ class FirestoreService {
         .snapshots();
   }
 
-  // --- Emergency Settings (Dead Man's Switch) ---
-  Future<void> updateEmergencySettings(bool isEnabled) async {
-    if (currentUserId == null) return;
+  // --- Emergency Settings (Dead Man's Switch - Atomic Option B2) ---
+  Future<int> _resolveDurationHours(
+      Transaction tx, String uid, Map<String, dynamic>? infoData) async {
+    final existing = infoData?['emergencyDurationHours'];
+    if (existing is int && existing > 0 && existing <= 87600) {
+      return existing;
+    }
+    final rootSnap = await tx.get(_db.collection('users').doc(uid));
+    final legacy = rootSnap.data()?['emergencyDurationHours'];
+    if (legacy is int && legacy > 0 && legacy <= 87600) {
+      return legacy;
+    }
+    return 168;
+  }
 
-    // First update the core status
-    await _db.collection('users').doc(currentUserId).update({
-      'emergencyEnabled': isEnabled,
-      'emergencyStatus': isEnabled ? 'active' : 'disabled',
+  Future<void> updateEmergencySettings(bool isEnabled) async {
+    final uid = currentUserId;
+    if (uid == null) return;
+
+    final infoRef =
+        _db.collection('users').doc(uid).collection('publicMeta').doc('info');
+
+    await _db.runTransaction((tx) async {
+      final infoSnap = await tx.get(infoRef);
+      final infoData = infoSnap.data();
+
+      if (isEnabled) {
+        final durationHours = await _resolveDurationHours(tx, uid, infoData);
+        tx.set(
+          infoRef,
+          {
+            'emergencyEnabled': true,
+            'emergencyStatus': 'active',
+            'emergencyDurationHours': durationHours,
+            'emergencyResetAt': FieldValue.serverTimestamp(),
+            'emergencyDeadline': FieldValue.delete(),
+          },
+          SetOptions(merge: true),
+        );
+      } else {
+        tx.set(
+          infoRef,
+          {
+            'emergencyEnabled': false,
+            'emergencyStatus': 'disabled',
+            'emergencyResetAt': FieldValue.delete(),
+            'emergencyDeadline': FieldValue.delete(),
+          },
+          SetOptions(merge: true),
+        );
+      }
     });
 
-    final docRef = _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('publicMeta')
-        .doc('info');
-
     if (isEnabled) {
-      final currentDoc = await docRef.get();
-      int currentDuration = 168;
-
-      if (currentDoc.exists &&
-          currentDoc.data()?.containsKey('emergencyDurationHours') == true) {
-        currentDuration =
-            currentDoc.data()?['emergencyDurationHours'] as int? ?? 168;
-      } else {
-        // Fallback to legacy root doc to prevent overwriting user's old config
-        final rootDoc = await _db.collection('users').doc(currentUserId).get();
-        if (rootDoc.exists &&
-            rootDoc.data()?.containsKey('emergencyDurationHours') == true) {
-          currentDuration =
-              rootDoc.data()?['emergencyDurationHours'] as int? ?? 168;
-        }
-      }
-
-      _ensurePersistentListener();
-
-      final completer = Completer<DocumentSnapshot>();
-      final waiter = _SnapshotWaiter(completer, (snap) {
-        if (snap.metadata.hasPendingWrites) return false;
-        final snapData = snap.data() as Map<String, dynamic>?;
-        if (snapData == null) return false;
-
-        final newResetAt = snapData['emergencyResetAt'];
-        if (newResetAt is! Timestamp) return false;
-
-        return true;
-      });
-
-      _snapshotWaiters.add(waiter);
-
-      try {
-        // Step 1: Write the server timestamp anchor
-        await docRef.set({
-          'emergencyEnabled': true,
-          'emergencyStatus': 'active',
-          'emergencyDurationHours': currentDuration,
-          'emergencyResetAt': FieldValue.serverTimestamp(),
-          'emergencyDeadline': null,
-        }, SetOptions(merge: true));
-
-        // Handle race condition where _latestSnapshot already processed this
-        final latest = _latestSnapshot;
-        if (!completer.isCompleted &&
-            latest != null &&
-            waiter.predicate(latest)) {
-          completer.complete(latest);
-        }
-
-        // Step 2: Wait for confirmation
-        final confirmedSnap = await completer.future.timeout(
-          const Duration(seconds: 15),
-        );
-
-        final confirmedData = confirmedSnap.data() as Map<String, dynamic>;
-
-        // Step 3: Derive deadline from confirmed server timestamp and configured duration
-        final serverResetAt = confirmedData['emergencyResetAt'] as Timestamp;
-        final confirmedDuration =
-            confirmedData['emergencyDurationHours'] as int? ?? currentDuration;
-        final deadline =
-            serverResetAt.toDate().add(Duration(hours: confirmedDuration));
-
-        // Step 4: Write exact calculated deadline
-        await docRef.update({
-          'emergencyDeadline': Timestamp.fromDate(deadline),
-        });
-      } finally {
-        _snapshotWaiters.remove(waiter);
-      }
+      _lastLifecycleCheckInByUid[uid] = _nowProvider();
     } else {
-      await docRef.set({
-        'emergencyEnabled': false,
-        'emergencyStatus': 'disabled',
-        'emergencyResetAt': FieldValue.delete(),
-        'emergencyDeadline': FieldValue.delete(),
-      }, SetOptions(merge: true));
+      _lastLifecycleCheckInByUid.remove(uid);
     }
   }
 
   Future<void> setEmergencyDuration(int newHours) async {
+    if (newHours <= 0 || newHours > 87600) {
+      throw ArgumentError('Emergency duration must be between 1 and 87600 hours.');
+    }
     final uid = currentUserId;
     if (uid == null) return;
 
-    _ensurePersistentListener();
-
-    final docRef =
+    final infoRef =
         _db.collection('users').doc(uid).collection('publicMeta').doc('info');
 
-    final completer = Completer<DocumentSnapshot>();
-    final waiter = _SnapshotWaiter(completer, (snap) {
-      if (snap.metadata.hasPendingWrites) return false;
-      final snapData = snap.data() as Map<String, dynamic>?;
-      if (snapData == null) return false;
+    bool wasEnabled = false;
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(infoRef);
+      final data = snap.data();
+      wasEnabled = data?['emergencyEnabled'] == true;
 
-      final newResetAt = snapData['emergencyResetAt'];
-      if (newResetAt is! Timestamp) return false;
-
-      // Make sure the duration matches our requested duration to avoid race with another write
-      final confirmedDuration = snapData['emergencyDurationHours'] as int?;
-      if (confirmedDuration != newHours) return false;
-
-      return true;
+      if (wasEnabled) {
+        tx.set(
+          infoRef,
+          {
+            'emergencyEnabled': true,
+            'emergencyStatus': 'active',
+            'emergencyDurationHours': newHours,
+            'emergencyResetAt': FieldValue.serverTimestamp(),
+            'emergencyDeadline': FieldValue.delete(),
+          },
+          SetOptions(merge: true),
+        );
+      } else {
+        tx.set(
+          infoRef,
+          {
+            'emergencyEnabled': false,
+            'emergencyStatus': 'disabled',
+            'emergencyDurationHours': newHours,
+            'emergencyResetAt': FieldValue.delete(),
+            'emergencyDeadline': FieldValue.delete(),
+          },
+          SetOptions(merge: true),
+        );
+      }
     });
 
-    _snapshotWaiters.add(waiter);
-
-    try {
-      // STEP 1 - Update duration and reset timestamp, clear deadline during transition
-      await docRef.set({
-        'emergencyDurationHours': newHours,
-        'emergencyResetAt': FieldValue.serverTimestamp(),
-        'emergencyDeadline': null,
-      }, SetOptions(merge: true));
-
-      // Handle race condition where _latestSnapshot already processed this
-      final latest = _latestSnapshot;
-      if (!completer.isCompleted &&
-          latest != null &&
-          waiter.predicate(latest)) {
-        completer.complete(latest);
-      }
-
-      // STEP 2 - Wait for confirmation
-      final confirmedSnap = await completer.future.timeout(
-        const Duration(seconds: 15),
-      );
-
-      final confirmedData = confirmedSnap.data() as Map<String, dynamic>;
-
-      // STEP 3 - Derive deadline from confirmed server timestamp and newly configured duration
-      final serverResetAt = confirmedData['emergencyResetAt'] as Timestamp;
-      final deadline = serverResetAt.toDate().add(Duration(hours: newHours));
-
-      // STEP 4 - Write exact calculated deadline
-      await docRef.update({
-        'emergencyDeadline': Timestamp.fromDate(deadline),
-      });
-
-      await logActivity(
-          type: 'emergency_duration_changed',
-          details: 'Dead Man\'s Switch duration updated to \$newHours hours');
-    } finally {
-      _snapshotWaiters.remove(waiter);
+    if (wasEnabled) {
+      _lastLifecycleCheckInByUid[uid] = _nowProvider();
     }
+    await logActivity(
+        type: 'emergency_duration_changed',
+        details: 'Dead Man\'s Switch duration updated to $newHours hours');
   }
 
+  /// Explicit owner check-in: bypasses lifecycle debouncing and propagates errors.
   Future<void> resetEmergencyTimer() async {
-    if (currentUserId == null) return;
-    final docRef = _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('publicMeta')
-        .doc('info');
-    final doc = await docRef.get();
+    final uid = currentUserId;
+    if (uid == null) return;
+    final infoRef =
+        _db.collection('users').doc(uid).collection('publicMeta').doc('info');
 
-    if (doc.exists && doc.data()?['emergencyEnabled'] == true) {
-      // Step 1: Write the server timestamp anchor
-      await docRef.update({
-        'emergencyResetAt': FieldValue.serverTimestamp(),
-        'emergencyStatus': 'active',
-      });
-
-      // Step 2: Read back to compute and write the exact valid deadline
-      final updatedDoc = await docRef.get();
-      final resetTime =
-          (updatedDoc.data()?['emergencyResetAt'] as Timestamp?)?.toDate();
-      if (resetTime != null) {
-        final durationHours =
-            updatedDoc.data()?['emergencyDurationHours'] as int? ?? 168;
-        final deadline = resetTime.add(Duration(hours: durationHours));
-
-        await docRef.update({
-          'emergencyDeadline': Timestamp.fromDate(deadline),
-        });
+    bool updated = false;
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(infoRef);
+      final data = snap.data();
+      if (!snap.exists || data?['emergencyEnabled'] != true) {
+        return;
       }
+      final durationHours = await _resolveDurationHours(tx, uid, data);
+      tx.set(
+        infoRef,
+        {
+          'emergencyEnabled': true,
+          'emergencyStatus': 'active',
+          'emergencyDurationHours': durationHours,
+          'emergencyResetAt': FieldValue.serverTimestamp(),
+          'emergencyDeadline': FieldValue.delete(),
+        },
+        SetOptions(merge: true),
+      );
+      updated = true;
+    });
 
+    if (updated) {
+      _lastLifecycleCheckInByUid[uid] = _nowProvider();
       await logActivity(
           type: 'emergency_reset', details: 'Dead Man\'s Switch timer reset');
     }
-  }
-
-  Future<void> markEmergencyExpired() async {
-    if (currentUserId == null) return;
-    await _db.collection('users').doc(currentUserId).set({
-      'emergencyStatus': 'expired',
-    }, SetOptions(merge: true));
-
-    await _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('publicMeta')
-        .doc('info')
-        .set({
-      'emergencyStatus': 'expired',
-    }, SetOptions(merge: true));
-
-    await logActivity(
-        type: 'emergency_triggered',
-        details: 'Vault access transfer initiated (Timer Expired)');
   }
 
   Stream<DocumentSnapshot> getEmergencySettings() {
@@ -617,59 +494,51 @@ class FirestoreService {
         .snapshots();
   }
 
-  Future<void> updateLastActive() async {
+  /// Lifecycle check-in: debounced per authenticated UID. Failed check-ins
+  /// are never recorded as successful and rethrow unless [rethrowError] is false.
+  Future<bool> updateLastActive({bool rethrowError = false}) async {
     final uid = currentUserId;
-    if (uid == null) return;
+    if (uid == null) return false;
 
-    _ensurePersistentListener(); // Workaround for Firebase JS SDK 12.12.0 ca9/b815 bug
+    final now = _nowProvider();
+    final lastCheckIn = _lastLifecycleCheckInByUid[uid];
+    if (lastCheckIn != null && now.difference(lastCheckIn) < lifecycleCheckInDebounce) {
+      return false;
+    }
+
+    final infoRef =
+        _db.collection('users').doc(uid).collection('publicMeta').doc('info');
 
     try {
-      final docRef =
-          _db.collection('users').doc(uid).collection('publicMeta').doc('info');
-
-      // Use the latest snapshot from the persistent listener instead of a transient .get()
-      if (_latestSnapshot == null) {
-        if (_initialSnapshotCompleter == null) return;
-        await _initialSnapshotCompleter!.future;
-      }
-
-      final doc = _latestSnapshot;
-      if (doc == null || !doc.exists || doc.data() == null) return;
-      final data = doc.data() as Map<String, dynamic>;
-
-      if (data['emergencyEnabled'] == true) {
-        final durationHours = data['emergencyDurationHours'] as int? ?? 168;
-
-        // 1. Self-healing fallback: If deadline is somehow null but resetAt exists,
-        // it means a previous write was interrupted. We repair it using the existing reset time.
-        // This is a safety net for any edge case that might leave a deadline stuck at null.
-        if (data['emergencyDeadline'] == null &&
-            data['emergencyResetAt'] != null) {
-          final resetAt = data['emergencyResetAt'] as Timestamp;
-          final repairedDeadline =
-              resetAt.toDate().add(Duration(hours: durationHours));
-
-          await docRef.update({
-            'emergencyDeadline': Timestamp.fromDate(repairedDeadline),
-          });
-          debugPrint('Self-healed missing emergencyDeadline');
+      bool updated = false;
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(infoRef);
+        final data = snap.data();
+        if (!snap.exists || data?['emergencyEnabled'] != true) {
+          return;
         }
-
-        // 2. Primary atomic write: We use client-side local time (DateTime.now()) instead
-        // of FieldValue.serverTimestamp() to calculate both fields simultaneously.
-        // Tradeoff: We trust the client's clock (minor risk of drift) in exchange for
-        // eliminating a race condition where a dropped connection between two sequential
-        // writes leaves the deadline permanently null and silently disables the Dead Man's Switch.
-        final now = DateTime.now().toUtc();
-        final deadline = now.add(Duration(hours: durationHours));
-
-        await docRef.update({
-          'emergencyResetAt': Timestamp.fromDate(now),
-          'emergencyDeadline': Timestamp.fromDate(deadline),
-        });
+        final durationHours = await _resolveDurationHours(tx, uid, data);
+        tx.set(
+          infoRef,
+          {
+            'emergencyEnabled': true,
+            'emergencyStatus': 'active',
+            'emergencyDurationHours': durationHours,
+            'emergencyResetAt': FieldValue.serverTimestamp(),
+            'emergencyDeadline': FieldValue.delete(),
+          },
+          SetOptions(merge: true),
+        );
+        updated = true;
+      });
+      if (updated) {
+        _lastLifecycleCheckInByUid[uid] = _nowProvider();
       }
+      return updated;
     } catch (e) {
       debugPrint('Error updating last active time: $e');
+      if (rethrowError) rethrow;
+      return false;
     }
   }
 
@@ -1123,10 +992,4 @@ class FirestoreService {
     await logActivity(
         type: 'expiry_delete', details: 'Deleted tracker for $title');
   }
-}
-
-class _SnapshotWaiter {
-  final Completer<DocumentSnapshot> completer;
-  final bool Function(DocumentSnapshot) predicate;
-  _SnapshotWaiter(this.completer, this.predicate);
 }
