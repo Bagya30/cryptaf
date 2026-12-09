@@ -37,7 +37,8 @@ class AppInfoScreen extends StatelessWidget {
         ),
         title: Text(
           'App Info',
-          style: GoogleFonts.oxanium(color: Colors.white, fontWeight: FontWeight.bold),
+          style: GoogleFonts.oxanium(
+              color: Colors.white, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
       ),
@@ -111,19 +112,26 @@ class AppInfoScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     ListTile(
-                      leading: const Icon(Icons.privacy_tip_outlined, color: _gold),
-                      title: const Text('Privacy Policy', style: TextStyle(color: Colors.white)),
-                      trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+                      leading:
+                          const Icon(Icons.privacy_tip_outlined, color: _gold),
+                      title: const Text('Privacy Policy',
+                          style: TextStyle(color: Colors.white)),
+                      trailing: const Icon(Icons.chevron_right,
+                          color: Colors.white38),
                       onTap: () => Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+                        MaterialPageRoute(
+                            builder: (_) => const PrivacyPolicyScreen()),
                       ),
                     ),
                     const Divider(color: Colors.white12),
                     ListTile(
-                      leading: const Icon(Icons.description_outlined, color: _gold),
-                      title: const Text('Terms of Service', style: TextStyle(color: Colors.white)),
-                      trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+                      leading:
+                          const Icon(Icons.description_outlined, color: _gold),
+                      title: const Text('Terms of Service',
+                          style: TextStyle(color: Colors.white)),
+                      trailing: const Icon(Icons.chevron_right,
+                          color: Colors.white38),
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => const TermsScreen()),
@@ -132,24 +140,31 @@ class AppInfoScreen extends StatelessWidget {
                     const Divider(color: Colors.white12),
                     ListTile(
                       leading: const Icon(Icons.info_outline, color: _gold),
-                      title: const Text('Open Source Licenses', style: TextStyle(color: Colors.white)),
-                      trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+                      title: const Text('Open Source Licenses',
+                          style: TextStyle(color: Colors.white)),
+                      trailing: const Icon(Icons.chevron_right,
+                          color: Colors.white38),
                       onTap: () => showLicensePage(
                         context: context,
                         applicationName: 'Cryptaf',
                         applicationVersion: '1.0.0',
                         applicationIcon: const Padding(
                           padding: EdgeInsets.all(12.0),
-                          child: Icon(Icons.shield_outlined, color: _gold, size: 48),
+                          child: Icon(Icons.shield_outlined,
+                              color: _gold, size: 48),
                         ),
                       ),
                     ),
                     const Divider(color: Colors.white12),
                     ListTile(
                       leading: const Icon(Icons.email_outlined, color: _gold),
-                      title: const Text('Contact Support', style: TextStyle(color: Colors.white)),
-                      subtitle: const Text('support@cryptaf.app', style: TextStyle(color: Colors.white54, fontSize: 12)),
-                      trailing: const Icon(Icons.chevron_right, color: Colors.white38),
+                      title: const Text('Contact Support',
+                          style: TextStyle(color: Colors.white)),
+                      subtitle: const Text('support@cryptaf.app',
+                          style:
+                              TextStyle(color: Colors.white54, fontSize: 12)),
+                      trailing: const Icon(Icons.chevron_right,
+                          color: Colors.white38),
                       onTap: _launchEmail,
                     ),
                   ],

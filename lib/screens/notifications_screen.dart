@@ -10,7 +10,9 @@ class NotificationsScreen extends StatelessWidget {
 
   Color _getNotificationColor(String title) {
     final lowerTitle = title.toLowerCase();
-    if (lowerTitle.contains('warning') || lowerTitle.contains('danger') || lowerTitle.contains('alert')) {
+    if (lowerTitle.contains('warning') ||
+        lowerTitle.contains('danger') ||
+        lowerTitle.contains('alert')) {
       return Colors.redAccent;
     }
     if (lowerTitle.contains('nominee') || lowerTitle.contains('access')) {
@@ -39,7 +41,9 @@ class NotificationsScreen extends StatelessWidget {
     if (uid == null) {
       return const Scaffold(
         backgroundColor: Color(0xFF0A0A0A),
-        body: Center(child: Text('User not authenticated.', style: TextStyle(color: Colors.white70))),
+        body: Center(
+            child: Text('User not authenticated.',
+                style: TextStyle(color: Colors.white70))),
       );
     }
 
@@ -53,7 +57,8 @@ class NotificationsScreen extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Notifications', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Notifications',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -68,13 +73,23 @@ class NotificationsScreen extends StatelessWidget {
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),
                       side: const BorderSide(color: Colors.white12)),
-                  title: const Text('Clear All', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  content: const Text('Are you sure you want to delete all notifications?', style: TextStyle(color: Colors.white70)),
+                  title: const Text('Clear All',
+                      style: TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.bold)),
+                  content: const Text(
+                      'Are you sure you want to delete all notifications?',
+                      style: TextStyle(color: Colors.white70)),
                   actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: Colors.white54))),
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel',
+                            style: TextStyle(color: Colors.white54))),
                     TextButton(
                       onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('Clear All', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                      child: const Text('Clear All',
+                          style: TextStyle(
+                              color: Colors.redAccent,
+                              fontWeight: FontWeight.bold)),
                     ),
                   ],
                 ),
@@ -88,16 +103,21 @@ class NotificationsScreen extends StatelessWidget {
                 await batch.commit();
               }
             },
-            child: const Text('Clear All', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold)),
+            child: const Text('Clear All',
+                style: TextStyle(
+                    color: Colors.white54, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
       body: AnimatedBackground(
         child: StreamBuilder<QuerySnapshot>(
-          stream: notificationsRef.orderBy('timestamp', descending: true).snapshots(),
+          stream: notificationsRef
+              .orderBy('timestamp', descending: true)
+              .snapshots(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
+              return const Center(
+                  child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
             }
 
             if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
@@ -105,9 +125,11 @@ class NotificationsScreen extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.notifications_none_rounded, size: 80, color: Colors.white.withOpacity(0.1)),
+                    Icon(Icons.notifications_none_rounded,
+                        size: 80, color: Colors.white.withOpacity(0.1)),
                     const SizedBox(height: 16),
-                    const Text('No notifications', style: TextStyle(color: Colors.white38, fontSize: 18)),
+                    const Text('No notifications',
+                        style: TextStyle(color: Colors.white38, fontSize: 18)),
                   ],
                 ),
               );
@@ -154,76 +176,86 @@ class NotificationsScreen extends StatelessWidget {
                     child: Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       child: GlassContainer(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: color.withOpacity(0.1),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: color.withOpacity(0.3)),
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: color.withOpacity(0.1),
+                                shape: BoxShape.circle,
+                                border:
+                                    Border.all(color: color.withOpacity(0.3)),
+                              ),
+                              child: Icon(_getNotificationIcon(title),
+                                  color: color, size: 20),
                             ),
-                            child: Icon(_getNotificationIcon(title), color: color, size: 20),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        title,
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          title,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 15,
+                                          ),
+                                        ),
+                                      ),
+                                      if (!read)
+                                        Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: const BoxDecoration(
+                                            color: Colors.blueAccent,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    body,
+                                    style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 13,
+                                        height: 1.3),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        timeStr,
                                         style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 15,
-                                        ),
+                                            color: Colors.white38,
+                                            fontSize: 11),
                                       ),
-                                    ),
-                                    if (!read)
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          color: Colors.blueAccent,
-                                          shape: BoxShape.circle,
-                                        ),
+                                      GestureDetector(
+                                        onTap: () {
+                                          doc.reference.delete();
+                                        },
+                                        child: const Icon(Icons.delete_outline,
+                                            size: 16, color: Colors.white38),
                                       ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  body,
-                                  style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.3),
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      timeStr,
-                                      style: const TextStyle(color: Colors.white38, fontSize: 11),
-                                    ),
-                                    GestureDetector(
-                                      onTap: () {
-                                        doc.reference.delete();
-                                      },
-                                      child: const Icon(Icons.delete_outline, size: 16, color: Colors.white38),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
                   ),
                 );
               },

@@ -25,7 +25,15 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
     final typeController = TextEditingController(text: 'Passport');
     DateTime? selectedDate = DateTime.now().add(const Duration(days: 30));
 
-    final types = ['Passport', 'Driving License', 'Insurance', 'Aadhaar', 'PAN', 'Visa', 'Other'];
+    final types = [
+      'Passport',
+      'Driving License',
+      'Insurance',
+      'Aadhaar',
+      'PAN',
+      'Visa',
+      'Other'
+    ];
 
     final result = await showDialog<bool>(
       context: context,
@@ -38,7 +46,8 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
                 borderRadius: BorderRadius.circular(16),
                 side: const BorderSide(color: Colors.white12),
               ),
-              title: const Text('Track Document Expiry', style: TextStyle(color: Colors.white)),
+              title: const Text('Track Document Expiry',
+                  style: TextStyle(color: Colors.white)),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -49,8 +58,10 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Document Name',
                         labelStyle: TextStyle(color: Colors.white54),
-                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
-                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: _gold)),
+                        enabledBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24)),
+                        focusedBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: _gold)),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -61,10 +72,15 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Document Type',
                         labelStyle: TextStyle(color: Colors.white54),
-                        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white24)),
-                        focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: _gold)),
+                        enabledBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white24)),
+                        focusedBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: _gold)),
                       ),
-                      items: types.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+                      items: types
+                          .map(
+                              (t) => DropdownMenuItem(value: t, child: Text(t)))
+                          .toList(),
                       onChanged: (val) {
                         if (val != null) {
                           setDialogState(() {
@@ -76,18 +92,26 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
                     const SizedBox(height: 16),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Expiry Date', style: TextStyle(color: Colors.white54, fontSize: 13)),
+                      title: const Text('Expiry Date',
+                          style:
+                              TextStyle(color: Colors.white54, fontSize: 13)),
                       subtitle: Text(
-                        selectedDate != null ? DateFormat('MMM dd, yyyy').format(selectedDate!) : 'Select Date',
-                        style: const TextStyle(color: Colors.white, fontSize: 16),
+                        selectedDate != null
+                            ? DateFormat('MMM dd, yyyy').format(selectedDate!)
+                            : 'Select Date',
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 16),
                       ),
                       trailing: const Icon(Icons.calendar_month, color: _gold),
                       onTap: () async {
                         final dt = await showDatePicker(
                           context: context,
-                          initialDate: selectedDate ?? DateTime.now().add(const Duration(days: 30)),
-                          firstDate: DateTime.now().subtract(const Duration(days: 365 * 10)),
-                          lastDate: DateTime.now().add(const Duration(days: 365 * 10)),
+                          initialDate: selectedDate ??
+                              DateTime.now().add(const Duration(days: 30)),
+                          firstDate: DateTime.now()
+                              .subtract(const Duration(days: 365 * 10)),
+                          lastDate: DateTime.now()
+                              .add(const Duration(days: 365 * 10)),
                           builder: (context, child) {
                             return Theme(
                               data: Theme.of(context).copyWith(
@@ -115,11 +139,14 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+                  child: const Text('Cancel',
+                      style: TextStyle(color: Colors.white54)),
                 ),
                 TextButton(
                   onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Save', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
+                  child: const Text('Save',
+                      style:
+                          TextStyle(color: _gold, fontWeight: FontWeight.bold)),
                 ),
               ],
             );
@@ -128,7 +155,9 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
       },
     );
 
-    if (result == true && titleController.text.isNotEmpty && selectedDate != null) {
+    if (result == true &&
+        titleController.text.isNotEmpty &&
+        selectedDate != null) {
       await _firestore.addExpiryDocument({
         'title': titleController.text.trim(),
         'type': typeController.text,
@@ -136,14 +165,19 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
         'alertSent': false,
       });
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Document added successfully')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Document added successfully')));
       }
     }
   }
 
-  Future<void> _checkAndSendAlert(String docId, Map<String, dynamic> data, int daysRemaining) async {
+  Future<void> _checkAndSendAlert(
+      String docId, Map<String, dynamic> data, int daysRemaining) async {
     final alertSent = data['alertSent'] ?? false;
-    if (daysRemaining <= 30 && daysRemaining > 0 && !alertSent && !_sentAlerts.contains(docId)) {
+    if (daysRemaining <= 30 &&
+        daysRemaining > 0 &&
+        !alertSent &&
+        !_sentAlerts.contains(docId)) {
       _sentAlerts.add(docId);
       final user = FirebaseAuth.instance.currentUser;
       if (user != null && user.email != null) {
@@ -153,17 +187,25 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({
               'service_id': dotenv.env['EMAILJS_SERVICE_ID_CRYPTAF'] ?? '',
-              'template_id': dotenv.env['EMAILJS_TEMPLATE_ID_DOCUMENT_EXPIRY'] ?? '', // using existing template for generic alerts if possible, or fallback
+              'template_id': dotenv
+                      .env['EMAILJS_TEMPLATE_ID_DOCUMENT_EXPIRY'] ??
+                  '', // using existing template for generic alerts if possible, or fallback
               'user_id': dotenv.env['EMAILJS_USER_ID_DOCUMENT_EXPIRY'] ?? '',
               'template_params': {
                 'to_email': user.email,
                 'subject': 'Action Required: Document Expiring Soon',
-                'message': 'Your document "${data['title']}" is expiring in $daysRemaining days on ${DateFormat('MMM dd, yyyy').format((data['expiryDate'] as Timestamp).toDate())}. Please review your vault.',
+                'message':
+                    'Your document "${data['title']}" is expiring in $daysRemaining days on ${DateFormat('MMM dd, yyyy').format((data['expiryDate'] as Timestamp).toDate())}. Please review your vault.',
               }
             }),
           );
           // Mark as alert sent
-          await FirebaseFirestore.instance.collection('users').doc(user.uid).collection('expiry_docs').doc(docId).update({'alertSent': true});
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .collection('expiry_docs')
+              .doc(docId)
+              .update({'alertSent': true});
         } catch (e) {
           debugPrint('Failed to send expiry alert: $e');
         }
@@ -178,7 +220,8 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Document Expiry', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Document Expiry',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -189,7 +232,8 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
           stream: _firestore.getExpiryDocuments(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator(color: _gold));
+              return const Center(
+                  child: CircularProgressIndicator(color: _gold));
             }
 
             if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
@@ -197,11 +241,14 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.timer_outlined, size: 80, color: Colors.white.withOpacity(0.05)),
+                    Icon(Icons.timer_outlined,
+                        size: 80, color: Colors.white.withOpacity(0.05)),
                     const SizedBox(height: 16),
-                    const Text('No documents tracked', style: TextStyle(color: Colors.white38, fontSize: 18)),
+                    const Text('No documents tracked',
+                        style: TextStyle(color: Colors.white38, fontSize: 18)),
                     const SizedBox(height: 8),
-                    const Text('Tap + to add a document expiry date', style: TextStyle(color: Colors.white24, fontSize: 13)),
+                    const Text('Tap + to add a document expiry date',
+                        style: TextStyle(color: Colors.white24, fontSize: 13)),
                   ],
                 ),
               );
@@ -224,7 +271,7 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
                   expiredDocs.add(doc);
                 } else {
                   activeDocs.add(doc);
-                  
+
                   // Check and trigger alert asynchronously
                   final days = expDate.difference(today).inDays;
                   _checkAndSendAlert(doc.id, data, days);
@@ -236,13 +283,21 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 if (activeDocs.isNotEmpty) ...[
-                  const Text('Active Documents', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                  const Text('Active Documents',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
                   ...activeDocs.map((doc) => _buildDocCard(doc, false)),
                   const SizedBox(height: 24),
                 ],
                 if (expiredDocs.isNotEmpty) ...[
-                  const Text('Expired Documents', style: TextStyle(color: Colors.redAccent, fontSize: 18, fontWeight: FontWeight.bold)),
+                  const Text('Expired Documents',
+                      style: TextStyle(
+                          color: Colors.redAccent,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
                   ...expiredDocs.map((doc) => _buildDocCard(doc, true)),
                 ],
@@ -266,7 +321,7 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
     final ts = data['expiryDate'] as Timestamp?;
     DateTime? date;
     int daysRemaining = 0;
-    
+
     if (ts != null) {
       date = ts.toDate();
       final now = DateTime.now();
@@ -277,7 +332,7 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
 
     Color statusColor = Colors.white54;
     String statusText = '';
-    
+
     if (isExpired) {
       statusColor = Colors.redAccent;
       statusText = 'Expired';
@@ -320,14 +375,23 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
           ),
           child: Icon(icon, color: statusColor, size: 20),
         ),
-        title: Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text(title,
+            style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 16)),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 4),
-            Text(type, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            Text(type,
+                style: const TextStyle(color: Colors.white54, fontSize: 12)),
             const SizedBox(height: 4),
-            Text(statusText, style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.bold)),
+            Text(statusText,
+                style: TextStyle(
+                    color: statusColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold)),
           ],
         ),
         trailing: IconButton(
@@ -343,12 +407,22 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0A0A0A),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Colors.white12)),
-        title: const Text('Delete Tracker', style: TextStyle(color: Colors.white)),
-        content: Text('Stop tracking expiry for "$title"?', style: const TextStyle(color: Colors.white70)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Colors.white12)),
+        title:
+            const Text('Delete Tracker', style: TextStyle(color: Colors.white)),
+        content: Text('Stop tracking expiry for "$title"?',
+            style: const TextStyle(color: Colors.white70)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: Colors.white54))),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel',
+                  style: TextStyle(color: Colors.white54))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete',
+                  style: TextStyle(color: Colors.redAccent))),
         ],
       ),
     );

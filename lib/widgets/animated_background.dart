@@ -9,7 +9,8 @@ class AnimatedBackground extends StatefulWidget {
   State<AnimatedBackground> createState() => _AnimatedBackgroundState();
 }
 
-class _AnimatedBackgroundState extends State<AnimatedBackground> with TickerProviderStateMixin {
+class _AnimatedBackgroundState extends State<AnimatedBackground>
+    with TickerProviderStateMixin {
   late AnimationController _c1;
   late AnimationController _c2;
   late AnimationController _c3;
@@ -17,9 +18,13 @@ class _AnimatedBackgroundState extends State<AnimatedBackground> with TickerProv
   @override
   void initState() {
     super.initState();
-    _c1 = AnimationController(vsync: this, duration: const Duration(seconds: 9))..repeat();
-    _c2 = AnimationController(vsync: this, duration: const Duration(seconds: 11))..repeat();
-    _c3 = AnimationController(vsync: this, duration: const Duration(seconds: 7))..repeat();
+    _c1 = AnimationController(vsync: this, duration: const Duration(seconds: 9))
+      ..repeat();
+    _c2 =
+        AnimationController(vsync: this, duration: const Duration(seconds: 11))
+          ..repeat();
+    _c3 = AnimationController(vsync: this, duration: const Duration(seconds: 7))
+      ..repeat();
   }
 
   @override
@@ -62,7 +67,8 @@ class _AuroraPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    void drawOrb(double val, double radius, Color color, double speedX, double speedY, double offsetX, double offsetY) {
+    void drawOrb(double val, double radius, Color color, double speedX,
+        double speedY, double offsetX, double offsetY) {
       final center = Offset(
         size.width * offsetX + sin(val * 2 * pi * speedX) * size.width * 0.3,
         size.height * offsetY + cos(val * 2 * pi * speedY) * size.height * 0.3,
@@ -76,14 +82,16 @@ class _AuroraPainter extends CustomPainter {
     }
 
     // Orb 1: Gold - top left
-    drawOrb(v1, 220, const Color.fromRGBO(212, 168, 83, 0.10), 1.0, 1.0, 0.3, 0.3);
+    drawOrb(
+        v1, 220, const Color.fromRGBO(212, 168, 83, 0.10), 1.0, 1.0, 0.3, 0.3);
     // Orb 2: Cyan - bottom right
-    drawOrb(v2, 180, const Color.fromRGBO(6, 182, 212, 0.10), 1.0, -1.0, 0.7, 0.7);
+    drawOrb(
+        v2, 180, const Color.fromRGBO(6, 182, 212, 0.10), 1.0, -1.0, 0.7, 0.7);
     // Orb 3: Purple - middle right
-    drawOrb(v3, 160, const Color.fromRGBO(168, 85, 247, 0.09), -1.0, 1.0, 0.8, 0.5);
+    drawOrb(
+        v3, 160, const Color.fromRGBO(168, 85, 247, 0.09), -1.0, 1.0, 0.8, 0.5);
   }
 
   @override
   bool shouldRepaint(covariant _AuroraPainter oldDelegate) => true;
 }
-

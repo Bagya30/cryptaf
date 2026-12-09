@@ -62,7 +62,8 @@ class VaultSearchDelegate extends SearchDelegate {
       return Container(
         color: const Color(0xFF0A0A0A),
         child: const Center(
-          child: Text('Search for files, nominees, or activities', style: TextStyle(color: Colors.white38)),
+          child: Text('Search for files, nominees, or activities',
+              style: TextStyle(color: Colors.white38)),
         ),
       );
     }
@@ -73,12 +74,17 @@ class VaultSearchDelegate extends SearchDelegate {
         future: _performSearch(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
+            return const Center(
+                child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
           }
 
-          if (!snapshot.hasData || (snapshot.data!['files']!.isEmpty && snapshot.data!['nominees']!.isEmpty && snapshot.data!['logs']!.isEmpty)) {
+          if (!snapshot.hasData ||
+              (snapshot.data!['files']!.isEmpty &&
+                  snapshot.data!['nominees']!.isEmpty &&
+                  snapshot.data!['logs']!.isEmpty)) {
             return const Center(
-              child: Text('No results found', style: TextStyle(color: Colors.white38)),
+              child: Text('No results found',
+                  style: TextStyle(color: Colors.white38)),
             );
           }
 
@@ -91,15 +97,21 @@ class VaultSearchDelegate extends SearchDelegate {
             children: [
               if (files.isNotEmpty) ...[
                 _buildHeader('Files'),
-                ...files.map((doc) => _buildResultTile(context, Icons.insert_drive_file, doc['name'], 'File • ${doc['category']}')),
+                ...files.map((doc) => _buildResultTile(
+                    context,
+                    Icons.insert_drive_file,
+                    doc['name'],
+                    'File • ${doc['category']}')),
               ],
               if (nominees.isNotEmpty) ...[
                 _buildHeader('Nominees'),
-                ...nominees.map((doc) => _buildResultTile(context, Icons.person, doc['name'], 'Nominee')),
+                ...nominees.map((doc) => _buildResultTile(
+                    context, Icons.person, doc['name'], 'Nominee')),
               ],
               if (logs.isNotEmpty) ...[
                 _buildHeader('Activities'),
-                ...logs.map((doc) => _buildResultTile(context, Icons.history, doc['details'], 'Activity')),
+                ...logs.map((doc) => _buildResultTile(
+                    context, Icons.history, doc['details'], 'Activity')),
               ],
             ],
           );
@@ -116,9 +128,18 @@ class VaultSearchDelegate extends SearchDelegate {
     final nomineesSnap = await firestore.getNominees().first;
     final logsSnap = await firestore.getActivityLogs().first;
 
-    final filteredFiles = filesSnap.docs.where((doc) => doc['name'].toString().toLowerCase().contains(lowerQuery)).toList();
-    final filteredNominees = nomineesSnap.docs.where((doc) => doc['name'].toString().toLowerCase().contains(lowerQuery)).toList();
-    final filteredLogs = logsSnap.docs.where((doc) => doc['details'].toString().toLowerCase().contains(lowerQuery)).toList();
+    final filteredFiles = filesSnap.docs
+        .where(
+            (doc) => doc['name'].toString().toLowerCase().contains(lowerQuery))
+        .toList();
+    final filteredNominees = nomineesSnap.docs
+        .where(
+            (doc) => doc['name'].toString().toLowerCase().contains(lowerQuery))
+        .toList();
+    final filteredLogs = logsSnap.docs
+        .where((doc) =>
+            doc['details'].toString().toLowerCase().contains(lowerQuery))
+        .toList();
 
     return {
       'files': filteredFiles,
@@ -132,12 +153,17 @@ class VaultSearchDelegate extends SearchDelegate {
       padding: const EdgeInsets.symmetric(vertical: 8.0),
       child: Text(
         title.toUpperCase(),
-        style: const TextStyle(color: Color(0xFFC9A84C), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+        style: const TextStyle(
+            color: Color(0xFFC9A84C),
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1.2),
       ),
     );
   }
 
-  Widget _buildResultTile(BuildContext context, IconData icon, String title, String subtitle) {
+  Widget _buildResultTile(
+      BuildContext context, IconData icon, String title, String subtitle) {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: Container(
@@ -148,8 +174,10 @@ class VaultSearchDelegate extends SearchDelegate {
         ),
         child: Icon(icon, color: Colors.white70, size: 20),
       ),
-      title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 15)),
-      subtitle: Text(subtitle, style: const TextStyle(color: Colors.white38, fontSize: 12)),
+      title: Text(title,
+          style: const TextStyle(color: Colors.white, fontSize: 15)),
+      subtitle: Text(subtitle,
+          style: const TextStyle(color: Colors.white38, fontSize: 12)),
       onTap: () {
         // Navigate based on type or just close
         close(context, null);

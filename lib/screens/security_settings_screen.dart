@@ -22,7 +22,8 @@ class SecuritySettingsScreen extends StatefulWidget {
   SecuritySettingsScreenState createState() => SecuritySettingsScreenState();
 }
 
-class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with SingleTickerProviderStateMixin {
+class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
+    with SingleTickerProviderStateMixin {
   final FirestoreService _firestore = FirestoreService();
   final TOTPService _totp = TOTPService();
   final CryptoService _crypto = CryptoService();
@@ -36,7 +37,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
   void initState() {
     super.initState();
     _loadBiometricPref();
-    _gearController = AnimationController(vsync: this, duration: const Duration(milliseconds: 8000))..repeat();
+    _gearController = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 8000))
+      ..repeat();
   }
 
   @override
@@ -58,7 +61,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
 
   void _show2FASetupDialog(BuildContext context, bool currentBiometrics) {
     final secret = _totp.generateTOTPSecret();
-    final email = FirebaseAuth.instance.currentUser?.email ?? 'user@cryptaf.com';
+    final email =
+        FirebaseAuth.instance.currentUser?.email ?? 'user@cryptaf.com';
     final qrData = _totp.generateQRCodeData(secret, email);
     final TextEditingController codeController = TextEditingController();
     bool isVerifying = false;
@@ -73,7 +77,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: Colors.white12),
           ),
-          title: const Text('Setup 2FA', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('Setup 2FA',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -99,7 +105,11 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                 const SizedBox(height: 16),
                 Text(
                   'Secret: $secret',
-                  style: const TextStyle(color: Color(0xFFC9A84C), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.1),
+                  style: const TextStyle(
+                      color: Color(0xFFC9A84C),
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.1),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
@@ -107,7 +117,10 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   alignment: Alignment.centerLeft,
                   child: Text(
                     'Enter 6-digit code to confirm',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -115,12 +128,14 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   controller: codeController,
                   keyboardType: TextInputType.number,
                   maxLength: 6,
-                  style: const TextStyle(color: Colors.white, fontSize: 18, letterSpacing: 4),
+                  style: const TextStyle(
+                      color: Colors.white, fontSize: 18, letterSpacing: 4),
                   textAlign: TextAlign.center,
                   decoration: InputDecoration(
                     counterText: '',
                     hintText: '000000',
-                    hintStyle: const TextStyle(color: Colors.white24, letterSpacing: 4),
+                    hintStyle: const TextStyle(
+                        color: Colors.white24, letterSpacing: 4),
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
                     border: OutlineInputBorder(
@@ -136,7 +151,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   onPressed: () async {
                     if (codeController.text.length != 6) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Please enter a 6-digit code'), backgroundColor: Colors.redAccent),
+                        const SnackBar(
+                            content: Text('Please enter a 6-digit code'),
+                            backgroundColor: Colors.redAccent),
                       );
                       return;
                     }
@@ -147,19 +164,25 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
 
                     await Future.delayed(const Duration(milliseconds: 500));
 
-                    final isValid = _totp.verifyTOTP(secret, codeController.text);
+                    final isValid =
+                        _totp.verifyTOTP(secret, codeController.text);
 
                     if (isValid) {
                       try {
-                        final encryptedSecret = _crypto.encryptString(secret, _crypto.masterAppKey);
-                        await _firestore.updateSecuritySettings(true, currentBiometrics, totpSecret: encryptedSecret);
+                        final encryptedSecret =
+                            _crypto.encryptString(secret, _crypto.masterAppKey);
+                        await _firestore.updateSecuritySettings(
+                            true, currentBiometrics,
+                            totpSecret: encryptedSecret);
                         if (mounted) {
                           // ignore: use_build_context_synchronously
                           Navigator.pop(context);
                           if (!mounted) return;
                           // ignore: use_build_context_synchronously
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('2FA Enabled successfully!'), backgroundColor: Colors.greenAccent),
+                            const SnackBar(
+                                content: Text('2FA Enabled successfully!'),
+                                backgroundColor: Colors.greenAccent),
                           );
                         }
                       } catch (e) {
@@ -171,7 +194,10 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                           if (!mounted) return;
                           // ignore: use_build_context_synchronously
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('2FA setup failed. Please try again.'), backgroundColor: Colors.redAccent),
+                            const SnackBar(
+                                content:
+                                    Text('2FA setup failed. Please try again.'),
+                                backgroundColor: Colors.redAccent),
                           );
                         }
                         return;
@@ -184,7 +210,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         if (!mounted) return;
                         // ignore: use_build_context_synchronously
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Invalid code. Please try again.'), backgroundColor: Colors.redAccent),
+                          const SnackBar(
+                              content: Text('Invalid code. Please try again.'),
+                              backgroundColor: Colors.redAccent),
                         );
                       }
                     }
@@ -196,7 +224,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+              child:
+                  const Text('Cancel', style: TextStyle(color: Colors.white54)),
             ),
           ],
         ),
@@ -218,7 +247,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: Colors.white12),
           ),
-          title: const Text('Set Vault PIN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('Set Vault PIN',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -233,28 +264,36 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                 obscureText: true,
                 maxLength: 4,
                 keyboardType: TextInputType.number,
-                style: const TextStyle(color: Colors.white, fontSize: 24, letterSpacing: 12),
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 24, letterSpacing: 12),
                 textAlign: TextAlign.center,
                 decoration: InputDecoration(
                   hintText: '••••',
-                  hintStyle: const TextStyle(color: Colors.white24, letterSpacing: 12),
+                  hintStyle:
+                      const TextStyle(color: Colors.white24, letterSpacing: 12),
                   filled: true,
                   fillColor: Colors.white.withOpacity(0.05),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none),
                   counterText: '',
                 ),
               ),
               if (errorMsg.isNotEmpty) ...[
                 const SizedBox(height: 16),
-                Text(errorMsg, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+                Text(errorMsg,
+                    style:
+                        const TextStyle(color: Colors.redAccent, fontSize: 13)),
               ],
               const SizedBox(height: 24),
               GradientButton(
                 text: 'Save PIN',
                 isLoading: isSaving,
                 onPressed: () async {
-                  if (pinController.text.length != 4 || int.tryParse(pinController.text) == null) {
-                    setDialogState(() => errorMsg = 'Please enter a valid 4-digit PIN');
+                  if (pinController.text.length != 4 ||
+                      int.tryParse(pinController.text) == null) {
+                    setDialogState(
+                        () => errorMsg = 'Please enter a valid 4-digit PIN');
                     return;
                   }
 
@@ -266,8 +305,12 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   try {
                     final uid = FirebaseAuth.instance.currentUser?.uid;
                     if (uid != null) {
-                      final encPin = _crypto.encryptString(pinController.text, _crypto.masterAppKey);
-                      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+                      final encPin = _crypto.encryptString(
+                          pinController.text, _crypto.masterAppKey);
+                      await FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(uid)
+                          .set({
                         'vaultPin': encPin,
                       }, SetOptions(merge: true));
 
@@ -278,7 +321,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         if (!mounted) return;
                         // ignore: use_build_context_synchronously
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Vault PIN set successfully!'), backgroundColor: Colors.greenAccent),
+                          const SnackBar(
+                              content: Text('Vault PIN set successfully!'),
+                              backgroundColor: Colors.greenAccent),
                         );
                       }
                     }
@@ -295,7 +340,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+              child:
+                  const Text('Cancel', style: TextStyle(color: Colors.white54)),
             ),
           ],
         ),
@@ -320,7 +366,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: Colors.white12),
           ),
-          title: const Text('Set Duress Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('Set Duress Password',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -340,10 +388,18 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   filled: true,
                   fillColor: Colors.white.withOpacity(0.05),
                   suffixIcon: IconButton(
-                    icon: Icon(obscureDuress ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                    onPressed: () => setDialogState(() => obscureDuress = !obscureDuress),
+                    icon: Icon(
+                        obscureDuress
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        color: const Color(0xFFC9A84C),
+                        size: 20),
+                    onPressed: () =>
+                        setDialogState(() => obscureDuress = !obscureDuress),
                   ),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none),
                 ),
               ),
               const SizedBox(height: 12),
@@ -357,15 +413,25 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   filled: true,
                   fillColor: Colors.white.withOpacity(0.05),
                   suffixIcon: IconButton(
-                    icon: Icon(obscureConfirmDuress ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                    onPressed: () => setDialogState(() => obscureConfirmDuress = !obscureConfirmDuress),
+                    icon: Icon(
+                        obscureConfirmDuress
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        color: const Color(0xFFC9A84C),
+                        size: 20),
+                    onPressed: () => setDialogState(
+                        () => obscureConfirmDuress = !obscureConfirmDuress),
                   ),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none),
                 ),
               ),
               if (errorMsg.isNotEmpty) ...[
                 const SizedBox(height: 16),
-                Text(errorMsg, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+                Text(errorMsg,
+                    style:
+                        const TextStyle(color: Colors.redAccent, fontSize: 13)),
               ],
               const SizedBox(height: 24),
               GradientButton(
@@ -373,7 +439,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                 isLoading: isSaving,
                 onPressed: () async {
                   if (passwordController.text.length < 6) {
-                    setDialogState(() => errorMsg = 'Password must be at least 6 characters');
+                    setDialogState(() =>
+                        errorMsg = 'Password must be at least 6 characters');
                     return;
                   }
                   if (passwordController.text != confirmController.text) {
@@ -386,8 +453,12 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   try {
                     final uid = FirebaseAuth.instance.currentUser?.uid;
                     if (uid != null) {
-                      final encDuress = _crypto.encryptString(passwordController.text, _crypto.masterAppKey);
-                      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+                      final encDuress = _crypto.encryptString(
+                          passwordController.text, _crypto.masterAppKey);
+                      await FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(uid)
+                          .set({
                         'duressPassword': encDuress,
                       }, SetOptions(merge: true));
 
@@ -398,7 +469,10 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         if (!mounted) return;
                         // ignore: use_build_context_synchronously
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Duress password set successfully!'), backgroundColor: Colors.greenAccent),
+                          const SnackBar(
+                              content:
+                                  Text('Duress password set successfully!'),
+                              backgroundColor: Colors.greenAccent),
                         );
                       }
                     }
@@ -415,7 +489,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+              child:
+                  const Text('Cancel', style: TextStyle(color: Colors.white54)),
             ),
           ],
         ),
@@ -425,15 +500,20 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
 
   void _showChangePasswordDialog(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
-    final isGoogleOrPasskey = user?.providerData.any((p) => p.providerId != 'password') ?? false;
+    final isGoogleOrPasskey =
+        user?.providerData.any((p) => p.providerId != 'password') ?? false;
 
     if (isGoogleOrPasskey) {
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
           backgroundColor: const Color(0xFF0A0A0A),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.white12)),
-          title: const Text('Change Master Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: const BorderSide(color: Colors.white12)),
+          title: const Text('Change Master Password',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           content: const Text(
             'Password change not available for Google accounts. Please use Google account settings.',
             style: TextStyle(color: Colors.white70),
@@ -441,7 +521,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close', style: TextStyle(color: Colors.white54)),
+              child:
+                  const Text('Close', style: TextStyle(color: Colors.white54)),
             ),
           ],
         ),
@@ -486,13 +567,16 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: Colors.white12),
           ),
-          title: const Text('Change Master Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('Change Master Password',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Current Password', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('Current Password',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: currentPassController,
@@ -504,15 +588,23 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
                     suffixIcon: IconButton(
-                      icon: Icon(obscureCurrent ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                      onPressed: () => setDialogState(() => obscureCurrent = !obscureCurrent),
+                      icon: Icon(
+                          obscureCurrent
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          color: const Color(0xFFC9A84C),
+                          size: 20),
+                      onPressed: () => setDialogState(
+                          () => obscureCurrent = !obscureCurrent),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
                   ),
                 ),
                 const SizedBox(height: 16),
-
-                const Text('New Password', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('New Password',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: newPassController,
@@ -529,17 +621,25 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
                     suffixIcon: IconButton(
-                      icon: Icon(obscureNew ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                      onPressed: () => setDialogState(() => obscureNew = !obscureNew),
+                      icon: Icon(
+                          obscureNew
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          color: const Color(0xFFC9A84C),
+                          size: 20),
+                      onPressed: () =>
+                          setDialogState(() => obscureNew = !obscureNew),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
                   ),
                 ),
                 const SizedBox(height: 12),
-
                 Row(
                   children: [
-                    const Text('Password Strength: ', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                    const Text('Password Strength: ',
+                        style: TextStyle(color: Colors.white54, fontSize: 12)),
                     Expanded(
                       child: LinearProgressIndicator(
                         value: strength,
@@ -552,8 +652,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   ],
                 ),
                 const SizedBox(height: 16),
-
-                const Text('Confirm New Password', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('Confirm New Password',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: confirmPassController,
@@ -565,33 +665,46 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
                     suffixIcon: IconButton(
-                      icon: Icon(obscureConfirm ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                      onPressed: () => setDialogState(() => obscureConfirm = !obscureConfirm),
+                      icon: Icon(
+                          obscureConfirm
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          color: const Color(0xFFC9A84C),
+                          size: 20),
+                      onPressed: () => setDialogState(
+                          () => obscureConfirm = !obscureConfirm),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
                   ),
                 ),
-
                 if (errorMsg.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text(errorMsg, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+                  Text(errorMsg,
+                      style: const TextStyle(
+                          color: Colors.redAccent, fontSize: 13)),
                 ],
                 const SizedBox(height: 24),
-
                 GradientButton(
                   text: 'Update Password',
                   isLoading: isUpdating,
                   onPressed: () async {
-                    if (currentPassController.text.isEmpty || newPassController.text.isEmpty || confirmPassController.text.isEmpty) {
-                      setDialogState(() => errorMsg = 'Please fill in all fields');
+                    if (currentPassController.text.isEmpty ||
+                        newPassController.text.isEmpty ||
+                        confirmPassController.text.isEmpty) {
+                      setDialogState(
+                          () => errorMsg = 'Please fill in all fields');
                       return;
                     }
                     if (newPassController.text != confirmPassController.text) {
-                      setDialogState(() => errorMsg = 'New passwords do not match');
+                      setDialogState(
+                          () => errorMsg = 'New passwords do not match');
                       return;
                     }
                     if (strength < 0.5) {
-                      setDialogState(() => errorMsg = 'Please choose a stronger password');
+                      setDialogState(
+                          () => errorMsg = 'Please choose a stronger password');
                       return;
                     }
 
@@ -607,7 +720,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                       }
 
                       // Reauthenticate
-                      final cred = EmailAuthProvider.credential(email: user.email!, password: currentPassController.text);
+                      final cred = EmailAuthProvider.credential(
+                          email: user.email!,
+                          password: currentPassController.text);
                       await user.reauthenticateWithCredential(cred);
 
                       // Update password
@@ -620,13 +735,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         if (!mounted) return;
                         // ignore: use_build_context_synchronously
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Master password updated successfully!'), backgroundColor: Colors.greenAccent),
+                          const SnackBar(
+                              content:
+                                  Text('Master password updated successfully!'),
+                              backgroundColor: Colors.greenAccent),
                         );
                       }
                     } catch (e) {
                       setDialogState(() {
                         isUpdating = false;
-                        errorMsg = 'Failed to update password: ${e.toString().split(']').last.trim()}';
+                        errorMsg =
+                            'Failed to update password: ${e.toString().split(']').last.trim()}';
                       });
                     }
                   },
@@ -637,7 +756,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+              child:
+                  const Text('Cancel', style: TextStyle(color: Colors.white54)),
             ),
           ],
         ),
@@ -666,7 +786,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: Colors.white12),
           ),
-          title: const Text('Change Vault Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('Change Vault Password',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -677,7 +799,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   style: TextStyle(color: Colors.white70, fontSize: 13),
                 ),
                 const SizedBox(height: 20),
-                const Text('Old Vault Password', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('Old Vault Password',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: oldPassController,
@@ -689,14 +812,23 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
                     suffixIcon: IconButton(
-                      icon: Icon(obscureOldVault ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                      onPressed: () => setDialogState(() => obscureOldVault = !obscureOldVault),
+                      icon: Icon(
+                          obscureOldVault
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          color: const Color(0xFFC9A84C),
+                          size: 20),
+                      onPressed: () => setDialogState(
+                          () => obscureOldVault = !obscureOldVault),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text('New Vault Password', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('New Vault Password',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: newPassController,
@@ -708,15 +840,27 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
                     suffixIcon: IconButton(
-                      icon: Icon(obscureNewVault ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                      onPressed: () => setDialogState(() => obscureNewVault = !obscureNewVault),
+                      icon: Icon(
+                          obscureNewVault
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          color: const Color(0xFFC9A84C),
+                          size: 20),
+                      onPressed: () => setDialogState(
+                          () => obscureNewVault = !obscureNewVault),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
                   ),
                 ),
                 if (isReencrypting) ...[
                   const SizedBox(height: 24),
-                  Text(statusMsg, style: const TextStyle(color: Color(0xFFC9A84C), fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text(statusMsg,
+                      style: const TextStyle(
+                          color: Color(0xFFC9A84C),
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold)),
                   const SizedBox(height: 10),
                   LinearProgressIndicator(
                     value: totalFiles > 0 ? processedFiles / totalFiles : null,
@@ -726,19 +870,25 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     borderRadius: BorderRadius.circular(3),
                   ),
                   const SizedBox(height: 8),
-                  Text('$processedFiles of $totalFiles files processed', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                  Text('$processedFiles of $totalFiles files processed',
+                      style:
+                          const TextStyle(color: Colors.white54, fontSize: 12)),
                 ],
                 if (errorMsg.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text(errorMsg, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+                  Text(errorMsg,
+                      style: const TextStyle(
+                          color: Colors.redAccent, fontSize: 13)),
                 ],
                 const SizedBox(height: 24),
                 GradientButton(
                   text: 'Start Re-encryption',
                   isLoading: isReencrypting,
                   onPressed: () async {
-                    if (oldPassController.text.isEmpty || newPassController.text.isEmpty) {
-                      setDialogState(() => errorMsg = 'Please fill in both fields');
+                    if (oldPassController.text.isEmpty ||
+                        newPassController.text.isEmpty) {
+                      setDialogState(
+                          () => errorMsg = 'Please fill in both fields');
                       return;
                     }
 
@@ -752,13 +902,19 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                       final uid = FirebaseAuth.instance.currentUser?.uid;
                       if (uid == null) throw Exception('No authenticated user');
 
-                      final filesSnapshot = await FirebaseFirestore.instance.collection('users').doc(uid).collection('files').get();
+                      final filesSnapshot = await FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(uid)
+                          .collection('files')
+                          .get();
                       final docs = filesSnapshot.docs;
 
                       setDialogState(() {
                         totalFiles = docs.length;
                         processedFiles = 0;
-                        statusMsg = totalFiles == 0 ? 'No files to re-encrypt.' : 'Starting re-encryption...';
+                        statusMsg = totalFiles == 0
+                            ? 'No files to re-encrypt.'
+                            : 'Starting re-encryption...';
                       });
 
                       final CloudinaryService cloudinary = CloudinaryService();
@@ -767,7 +923,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         final data = doc.data();
                         final String name = data['name'] ?? 'file';
                         final bool encrypted = data['encrypted'] ?? true;
-                        final String? downloadUrl = data['downloadUrl'] as String?;
+                        final String? downloadUrl =
+                            data['downloadUrl'] as String?;
                         final String? salt = data['salt'] as String?;
                         final String? iv = data['iv'] as String?;
 
@@ -777,30 +934,43 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                           });
 
                           final res = await http.get(Uri.parse(downloadUrl));
-                          if (res.statusCode != 200) throw Exception('Failed to download $name');
+                          if (res.statusCode != 200) {
+                            throw Exception('Failed to download $name');
+                          }
 
                           setDialogState(() {
                             statusMsg = 'Re-encrypting $name...';
                           });
 
-                          final oldKey = _crypto.deriveKey(oldPassController.text, salt);
+                          final oldKey =
+                              _crypto.deriveKey(oldPassController.text, salt);
                           Uint8List decryptedBytes;
                           try {
-                            decryptedBytes = _crypto.decryptFile(res.bodyBytes, oldKey, ivBase64: iv);
+                            decryptedBytes = _crypto.decryptFile(
+                                res.bodyBytes, oldKey,
+                                ivBase64: iv);
                           } catch (_) {
-                            throw Exception('Incorrect old password for file: $name');
+                            throw Exception(
+                                'Incorrect old password for file: $name');
                           }
 
                           final newSalt = _crypto.generateSalt();
-                          final newKey = _crypto.deriveKey(newPassController.text, newSalt);
-                          final encResult = _crypto.encryptFile(decryptedBytes, newKey, ivBase64: null);
+                          final newKey = _crypto.deriveKey(
+                              newPassController.text, newSalt);
+                          final encResult = _crypto.encryptFile(
+                              decryptedBytes, newKey,
+                              ivBase64: null);
 
                           setDialogState(() {
                             statusMsg = 'Uploading re-encrypted $name...';
                           });
 
-                          final newUrl = await cloudinary.uploadFile(name, encResult.encryptedBytes);
-                          if (newUrl == null) throw Exception('Failed to upload re-encrypted $name');
+                          final newUrl = await cloudinary.uploadFile(
+                              name, encResult.encryptedBytes);
+                          if (newUrl == null) {
+                            throw Exception(
+                                'Failed to upload re-encrypted $name');
+                          }
 
                           await doc.reference.update({
                             'downloadUrl': newUrl,
@@ -816,11 +986,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                       }
 
                       // Save encrypted vault password with recovery key
-                      final userDoc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
-                      final recoveryKeyEnc = userDoc.data()?['recoveryKey'] as String?;
+                      final userDoc = await FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(uid)
+                          .get();
+                      final recoveryKeyEnc =
+                          userDoc.data()?['recoveryKey'] as String?;
                       if (recoveryKeyEnc != null && recoveryKeyEnc.isNotEmpty) {
-                        final recoveryKey = _crypto.decryptString(recoveryKeyEnc, _crypto.masterAppKey);
-                        final encVal = _crypto.encryptString(newPassController.text, recoveryKey);
+                        final recoveryKey = _crypto.decryptString(
+                            recoveryKeyEnc, _crypto.masterAppKey);
+                        final encVal = _crypto.encryptString(
+                            newPassController.text, recoveryKey);
                         await userDoc.reference.update({
                           'vaultPasswordEncrypted': encVal,
                         });
@@ -833,13 +1009,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         if (!mounted) return;
                         // ignore: use_build_context_synchronously
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('All vault files re-encrypted successfully!'), backgroundColor: Colors.greenAccent),
+                          const SnackBar(
+                              content: Text(
+                                  'All vault files re-encrypted successfully!'),
+                              backgroundColor: Colors.greenAccent),
                         );
                       }
                     } catch (e) {
                       setDialogState(() {
                         isReencrypting = false;
-                        errorMsg = 'Re-encryption error: ${e.toString().replaceAll('Exception: ', '')}';
+                        errorMsg =
+                            'Re-encryption error: ${e.toString().replaceAll('Exception: ', '')}';
                       });
                     }
                   },
@@ -851,7 +1031,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             if (!isReencrypting)
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Colors.white54)),
               ),
           ],
         ),
@@ -879,7 +1060,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: Colors.white12),
           ),
-          title: const Text('Forgot Vault Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          title: const Text('Forgot Vault Password',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -890,7 +1073,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                   style: TextStyle(color: Colors.white70, fontSize: 13),
                 ),
                 const SizedBox(height: 20),
-                const Text('24-Word Recovery Key', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('24-Word Recovery Key',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: recoveryKeyController,
@@ -901,11 +1085,14 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     hintStyle: const TextStyle(color: Colors.white24),
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text('New Vault Password', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('New Vault Password',
+                    style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: newPassController,
@@ -917,15 +1104,27 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
                     suffixIcon: IconButton(
-                      icon: Icon(obscureForgotNew ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: const Color(0xFFC9A84C), size: 20),
-                      onPressed: () => setDialogState(() => obscureForgotNew = !obscureForgotNew),
+                      icon: Icon(
+                          obscureForgotNew
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          color: const Color(0xFFC9A84C),
+                          size: 20),
+                      onPressed: () => setDialogState(
+                          () => obscureForgotNew = !obscureForgotNew),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
                   ),
                 ),
                 if (isReencrypting) ...[
                   const SizedBox(height: 24),
-                  Text(statusMsg, style: const TextStyle(color: Color(0xFFC9A84C), fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text(statusMsg,
+                      style: const TextStyle(
+                          color: Color(0xFFC9A84C),
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold)),
                   const SizedBox(height: 10),
                   LinearProgressIndicator(
                     value: totalFiles > 0 ? processedFiles / totalFiles : null,
@@ -935,24 +1134,33 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     borderRadius: BorderRadius.circular(3),
                   ),
                   const SizedBox(height: 8),
-                  Text('$processedFiles of $totalFiles files processed', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                  Text('$processedFiles of $totalFiles files processed',
+                      style:
+                          const TextStyle(color: Colors.white54, fontSize: 12)),
                 ],
                 if (errorMsg.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text(errorMsg, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+                  Text(errorMsg,
+                      style: const TextStyle(
+                          color: Colors.redAccent, fontSize: 13)),
                 ],
                 const SizedBox(height: 24),
                 GradientButton(
                   text: 'Reset & Re-encrypt',
                   isLoading: isReencrypting,
                   onPressed: () async {
-                    final cleanKey = recoveryKeyController.text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+                    final cleanKey = recoveryKeyController.text
+                        .trim()
+                        .toLowerCase()
+                        .replaceAll(RegExp(r'\s+'), ' ');
                     if (cleanKey.isEmpty || newPassController.text.isEmpty) {
-                      setDialogState(() => errorMsg = 'Please fill in both fields');
+                      setDialogState(
+                          () => errorMsg = 'Please fill in both fields');
                       return;
                     }
                     if (cleanKey.split(' ').length != 24) {
-                      setDialogState(() => errorMsg = 'Recovery key must be exactly 24 words');
+                      setDialogState(() =>
+                          errorMsg = 'Recovery key must be exactly 24 words');
                       return;
                     }
 
@@ -966,35 +1174,52 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                       final uid = FirebaseAuth.instance.currentUser?.uid;
                       if (uid == null) throw Exception('No authenticated user');
 
-                      final userDoc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
-                      final storedKeyEnc = userDoc.data()?['recoveryKey'] as String?;
+                      final userDoc = await FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(uid)
+                          .get();
+                      final storedKeyEnc =
+                          userDoc.data()?['recoveryKey'] as String?;
                       if (storedKeyEnc == null || storedKeyEnc.isEmpty) {
-                        throw Exception('No recovery key set for this account.');
+                        throw Exception(
+                            'No recovery key set for this account.');
                       }
 
-                      final decStoredKey = _crypto.decryptString(storedKeyEnc, _crypto.masterAppKey).trim().toLowerCase();
+                      final decStoredKey = _crypto
+                          .decryptString(storedKeyEnc, _crypto.masterAppKey)
+                          .trim()
+                          .toLowerCase();
                       if (cleanKey != decStoredKey) {
-                        throw Exception('Invalid recovery key. Please check your backup phrase.');
+                        throw Exception(
+                            'Invalid recovery key. Please check your backup phrase.');
                       }
 
                       // Try to decrypt vault password
-                      final vaultPassEnc = userDoc.data()?['vaultPasswordEncrypted'] as String?;
+                      final vaultPassEnc =
+                          userDoc.data()?['vaultPasswordEncrypted'] as String?;
                       String? oldVaultPassword;
                       if (vaultPassEnc != null && vaultPassEnc.isNotEmpty) {
                         try {
-                          oldVaultPassword = _crypto.decryptString(vaultPassEnc, decStoredKey);
+                          oldVaultPassword =
+                              _crypto.decryptString(vaultPassEnc, decStoredKey);
                         } catch (_) {
                           // Ignore
                         }
                       }
 
-                      final filesSnapshot = await FirebaseFirestore.instance.collection('users').doc(uid).collection('files').get();
+                      final filesSnapshot = await FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(uid)
+                          .collection('files')
+                          .get();
                       final docs = filesSnapshot.docs;
 
                       setDialogState(() {
                         totalFiles = docs.length;
                         processedFiles = 0;
-                        statusMsg = totalFiles == 0 ? 'Resetting password...' : 'Decrypting and re-encrypting vault...';
+                        statusMsg = totalFiles == 0
+                            ? 'Resetting password...'
+                            : 'Decrypting and re-encrypting vault...';
                       });
 
                       final CloudinaryService cloudinary = CloudinaryService();
@@ -1003,7 +1228,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         final data = doc.data();
                         final String name = data['name'] ?? 'file';
                         final bool encrypted = data['encrypted'] ?? true;
-                        final String? downloadUrl = data['downloadUrl'] as String?;
+                        final String? downloadUrl =
+                            data['downloadUrl'] as String?;
                         final String? salt = data['salt'] as String?;
                         final String? iv = data['iv'] as String?;
 
@@ -1019,17 +1245,24 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                             // Attempt to decrypt using recovered old vault password
                             if (oldVaultPassword != null) {
                               try {
-                                final oldKey = _crypto.deriveKey(oldVaultPassword, salt);
-                                decryptedBytes = _crypto.decryptFile(res.bodyBytes, oldKey, ivBase64: iv);
+                                final oldKey =
+                                    _crypto.deriveKey(oldVaultPassword, salt);
+                                decryptedBytes = _crypto.decryptFile(
+                                    res.bodyBytes, oldKey,
+                                    ivBase64: iv);
                               } catch (_) {}
                             }
 
                             if (decryptedBytes != null) {
                               final newSalt = _crypto.generateSalt();
-                              final newKey = _crypto.deriveKey(newPassController.text, newSalt);
-                              final encResult = _crypto.encryptFile(decryptedBytes, newKey, ivBase64: null);
+                              final newKey = _crypto.deriveKey(
+                                  newPassController.text, newSalt);
+                              final encResult = _crypto.encryptFile(
+                                  decryptedBytes, newKey,
+                                  ivBase64: null);
 
-                              final newUrl = await cloudinary.uploadFile(name, encResult.encryptedBytes);
+                              final newUrl = await cloudinary.uploadFile(
+                                  name, encResult.encryptedBytes);
                               if (newUrl != null) {
                                 await doc.reference.update({
                                   'downloadUrl': newUrl,
@@ -1048,7 +1281,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                       }
 
                       // Update the new encrypted vault password using the recovery key
-                      final newEncVaultPass = _crypto.encryptString(newPassController.text, decStoredKey);
+                      final newEncVaultPass = _crypto.encryptString(
+                          newPassController.text, decStoredKey);
                       await userDoc.reference.update({
                         'vaultPasswordEncrypted': newEncVaultPass,
                       });
@@ -1060,13 +1294,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         if (!mounted) return;
                         // ignore: use_build_context_synchronously
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Vault encryption password reset and files re-encrypted successfully!'), backgroundColor: Colors.greenAccent),
+                          const SnackBar(
+                              content: Text(
+                                  'Vault encryption password reset and files re-encrypted successfully!'),
+                              backgroundColor: Colors.greenAccent),
                         );
                       }
                     } catch (e) {
                       setDialogState(() {
                         isReencrypting = false;
-                        errorMsg = 'Recovery failed: ${e.toString().replaceAll('Exception: ', '')}';
+                        errorMsg =
+                            'Recovery failed: ${e.toString().replaceAll('Exception: ', '')}';
                       });
                     }
                   },
@@ -1078,7 +1316,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
             if (!isReencrypting)
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Colors.white54)),
               ),
           ],
         ),
@@ -1095,7 +1334,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Security Settings', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Security Settings',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -1133,7 +1373,8 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
               if (kIsWeb) {
                 biometricsEnabled = false;
               } else {
-                biometricsEnabled = data['biometricsEnabled'] ?? biometricsEnabled;
+                biometricsEnabled =
+                    data['biometricsEnabled'] ?? biometricsEnabled;
               }
             }
           }
@@ -1149,24 +1390,33 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     children: [
                       const Text(
                         'Account Protection',
-                        style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold),
                       ),
                       if (twoFactorEnabled)
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
                           decoration: BoxDecoration(
                             color: Colors.greenAccent.withOpacity(0.15),
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: Colors.greenAccent.withOpacity(0.5)),
+                            border: Border.all(
+                                color: Colors.greenAccent.withOpacity(0.5)),
                           ),
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.shield, size: 14, color: Colors.greenAccent),
+                              Icon(Icons.shield,
+                                  size: 14, color: Colors.greenAccent),
                               SizedBox(width: 6),
                               Text(
                                 '2FA ENABLED',
-                                style: TextStyle(color: Colors.greenAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                    color: Colors.greenAccent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold),
                               ),
                             ],
                           ),
@@ -1180,14 +1430,23 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         SwitchListTile(
                           activeColor: teal,
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Two-Factor Authentication (2FA)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: const Text('Require an extra code when logging in', style: TextStyle(color: Colors.white54, fontSize: 13)),
+                          title: const Text('Two-Factor Authentication (2FA)',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: const Text(
+                              'Require an extra code when logging in',
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13)),
                           value: twoFactorEnabled,
                           onChanged: (bool value) {
                             if (value) {
                               _show2FASetupDialog(context, biometricsEnabled);
                             } else {
-                              _firestore.updateSecuritySettings(false, biometricsEnabled, totpSecret: null);
+                              _firestore.updateSecuritySettings(
+                                  false, biometricsEnabled,
+                                  totpSecret: null);
                               if (mounted) {
                                 setState(() {
                                   twoFactorEnabled = false;
@@ -1202,9 +1461,16 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         ),
                         const ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: Text('Biometric Login', style: TextStyle(color: Colors.white38, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: Text('Coming Soon', style: TextStyle(color: Colors.white24, fontSize: 13)),
-                          trailing: Icon(Icons.fingerprint, color: Colors.white24),
+                          title: Text('Biometric Login',
+                              style: TextStyle(
+                                  color: Colors.white38,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: Text('Coming Soon',
+                              style: TextStyle(
+                                  color: Colors.white24, fontSize: 13)),
+                          trailing:
+                              Icon(Icons.fingerprint, color: Colors.white24),
                         ),
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 8.0),
@@ -1212,9 +1478,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Change Account Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: const Text('Update your master login password', style: TextStyle(color: Colors.white54, fontSize: 13)),
-                          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                          title: const Text('Change Account Password',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: const Text(
+                              'Update your master login password',
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13)),
+                          trailing: const Icon(Icons.chevron_right,
+                              color: Colors.white54),
                           onTap: () => _showChangePasswordDialog(context),
                         ),
                         const Padding(
@@ -1223,9 +1497,18 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Change Vault Password (Re-encryption)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: const Text('Re-encrypt all vault files with a new password', style: TextStyle(color: Colors.white54, fontSize: 13)),
-                          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                          title: const Text(
+                              'Change Vault Password (Re-encryption)',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: const Text(
+                              'Re-encrypt all vault files with a new password',
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13)),
+                          trailing: const Icon(Icons.chevron_right,
+                              color: Colors.white54),
                           onTap: () => _showChangeVaultPasswordDialog(context),
                         ),
                         const Padding(
@@ -1234,9 +1517,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Forgot Vault Password? (Recovery)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: const Text('Reset your vault password using your 24-word recovery key', style: TextStyle(color: Colors.white54, fontSize: 13)),
-                          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                          title: const Text('Forgot Vault Password? (Recovery)',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: const Text(
+                              'Reset your vault password using your 24-word recovery key',
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13)),
+                          trailing: const Icon(Icons.chevron_right,
+                              color: Colors.white54),
                           onTap: () => _showForgotVaultPasswordDialog(context),
                         ),
                         const Padding(
@@ -1245,9 +1536,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Set Vault PIN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: const Text('Set a 4-digit PIN to lock your vault', style: TextStyle(color: Colors.white54, fontSize: 13)),
-                          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                          title: const Text('Set Vault PIN',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: const Text(
+                              'Set a 4-digit PIN to lock your vault',
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13)),
+                          trailing: const Icon(Icons.chevron_right,
+                              color: Colors.white54),
                           onTap: () => _showSetPinDialog(context),
                         ),
                         const Padding(
@@ -1256,9 +1555,17 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Set Duress Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: const Text('Set a secondary login password for duress safety', style: TextStyle(color: Colors.white54, fontSize: 13)),
-                          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                          title: const Text('Set Duress Password',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: const Text(
+                              'Set a secondary login password for duress safety',
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13)),
+                          trailing: const Icon(Icons.chevron_right,
+                              color: Colors.white54),
                           onTap: () => _showSetDuressPasswordDialog(context),
                         ),
                         const Padding(
@@ -1267,31 +1574,50 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('View Recovery Key', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 16)),
-                          subtitle: const Text('Backup your 24-word account recovery phrase', style: TextStyle(color: Colors.white54, fontSize: 13)),
-                          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                          title: const Text('View Recovery Key',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16)),
+                          subtitle: const Text(
+                              'Backup your 24-word account recovery phrase',
+                              style: TextStyle(
+                                  color: Colors.white54, fontSize: 13)),
+                          trailing: const Icon(Icons.chevron_right,
+                              color: Colors.white54),
                           onTap: () async {
-                            final docData = snapshot.data!.data() as Map<String, dynamic>?;
-                            String? encryptedKey = docData?['recoveryKey'] as String?;
+                            final docData =
+                                snapshot.data!.data() as Map<String, dynamic>?;
+                            String? encryptedKey =
+                                docData?['recoveryKey'] as String?;
                             String decryptedKey = '';
 
                             if (encryptedKey == null || encryptedKey.isEmpty) {
                               final user = FirebaseAuth.instance.currentUser;
                               if (user != null) {
-                                final newKey = _crypto.generate24WordRecoveryKey();
-                                encryptedKey = _crypto.encryptString(newKey, _crypto.masterAppKey);
-                                await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+                                final newKey =
+                                    _crypto.generate24WordRecoveryKey();
+                                encryptedKey = _crypto.encryptString(
+                                    newKey, _crypto.masterAppKey);
+                                await FirebaseFirestore.instance
+                                    .collection('users')
+                                    .doc(user.uid)
+                                    .set({
                                   'recoveryKey': encryptedKey,
                                 }, SetOptions(merge: true));
                                 decryptedKey = newKey;
                               } else {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Error: No authenticated user found.'), backgroundColor: Colors.redAccent),
+                                  const SnackBar(
+                                      content: Text(
+                                          'Error: No authenticated user found.'),
+                                      backgroundColor: Colors.redAccent),
                                 );
                                 return;
                               }
                             } else {
-                              decryptedKey = _crypto.decryptString(encryptedKey, _crypto.masterAppKey);
+                              decryptedKey = _crypto.decryptString(
+                                  encryptedKey, _crypto.masterAppKey);
                             }
 
                             if (mounted) {
@@ -1300,33 +1626,54 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                                 context: context,
                                 builder: (context) => AlertDialog(
                                   backgroundColor: const Color(0xFF0A0A0A),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.white12)),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                      side: const BorderSide(
+                                          color: Colors.white12)),
                                   title: const Row(
                                     children: [
-                                      Icon(Icons.shield_outlined, color: Color(0xFFC9A84C), size: 28),
+                                      Icon(Icons.shield_outlined,
+                                          color: Color(0xFFC9A84C), size: 28),
                                       SizedBox(width: 10),
-                                      Text('24-Word Recovery Key', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+                                      Text('24-Word Recovery Key',
+                                          style: TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 18)),
                                     ],
                                   ),
                                   content: Column(
                                     mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       const Text(
                                         'Store these 24 words in a secure offline location. Never share them with anyone.',
-                                        style: TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
+                                        style: TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 14,
+                                            height: 1.4),
                                       ),
                                       const SizedBox(height: 20),
                                       Container(
                                         padding: const EdgeInsets.all(16),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFC9A84C).withOpacity(0.1),
-                                          borderRadius: BorderRadius.circular(12),
-                                          border: Border.all(color: const Color(0xFFC9A84C).withOpacity(0.3)),
+                                          color: const Color(0xFFC9A84C)
+                                              .withOpacity(0.1),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                              color: const Color(0xFFC9A84C)
+                                                  .withOpacity(0.3)),
                                         ),
                                         child: SelectableText(
                                           decryptedKey,
-                                          style: const TextStyle(color: Color(0xFFC9A84C), fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.5, height: 1.5),
+                                          style: const TextStyle(
+                                              color: Color(0xFFC9A84C),
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.bold,
+                                              letterSpacing: 0.5,
+                                              height: 1.5),
                                         ),
                                       ),
                                     ],
@@ -1334,7 +1681,9 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                                   actions: [
                                     TextButton(
                                       onPressed: () => Navigator.pop(context),
-                                      child: const Text('Close', style: TextStyle(color: Colors.white54)),
+                                      child: const Text('Close',
+                                          style:
+                                              TextStyle(color: Colors.white54)),
                                     ),
                                   ],
                                 ),
@@ -1351,7 +1700,10 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                     children: [
                       const Text(
                         'Active Sessions',
-                        style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold),
                       ),
                       TextButton.icon(
                         onPressed: () async {
@@ -1359,19 +1711,39 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                             context: context,
                             builder: (ctx) => AlertDialog(
                               backgroundColor: const Color(0xFF0A0A0A),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.white12)),
-                              title: const Text('Logout All Devices', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                              content: const Text('This will force logout across all active devices and sessions. Are you sure?', style: TextStyle(color: Colors.white70)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                  side:
+                                      const BorderSide(color: Colors.white12)),
+                              title: const Text('Logout All Devices',
+                                  style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold)),
+                              content: const Text(
+                                  'This will force logout across all active devices and sessions. Are you sure?',
+                                  style: TextStyle(color: Colors.white70)),
                               actions: [
-                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel', style: TextStyle(color: Colors.white54))),
-                                TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Logout All', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold))),
+                                TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancel',
+                                        style:
+                                            TextStyle(color: Colors.white54))),
+                                TextButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Logout All',
+                                        style: TextStyle(
+                                            color: Colors.redAccent,
+                                            fontWeight: FontWeight.bold))),
                               ],
                             ),
                           );
                           if (confirm == true) {
                             final uid = FirebaseAuth.instance.currentUser?.uid;
                             if (uid != null) {
-                              await FirebaseFirestore.instance.collection('users').doc(uid).set({
+                              await FirebaseFirestore.instance
+                                  .collection('users')
+                                  .doc(uid)
+                                  .set({
                                 'forceLogoutAll': true,
                                 'activeSessions': [],
                               }, SetOptions(merge: true));
@@ -1379,28 +1751,40 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                                 if (!mounted) return;
                                 // ignore: use_build_context_synchronously
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('All devices logged out successfully.'), backgroundColor: Colors.greenAccent),
+                                  const SnackBar(
+                                      content: Text(
+                                          'All devices logged out successfully.'),
+                                      backgroundColor: Colors.greenAccent),
                                 );
                               }
                             }
                           }
                         },
-                        icon: const Icon(Icons.logout, size: 16, color: Colors.redAccent),
-                        label: const Text('Logout All Devices', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+                        icon: const Icon(Icons.logout,
+                            size: 16, color: Colors.redAccent),
+                        label: const Text('Logout All Devices',
+                            style: TextStyle(
+                                color: Colors.redAccent,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13)),
                       ),
                     ],
                   ),
                   const SizedBox(height: 16),
                   Builder(
                     builder: (context) {
-                      final docData = snapshot.data!.data() as Map<String, dynamic>?;
-                      final List<dynamic> sessions = docData?['activeSessions'] as List<dynamic>? ?? [];
+                      final docData =
+                          snapshot.data!.data() as Map<String, dynamic>?;
+                      final List<dynamic> sessions =
+                          docData?['activeSessions'] as List<dynamic>? ?? [];
 
                       if (sessions.isEmpty) {
                         return const GlassContainer(
                           padding: EdgeInsets.all(20),
                           child: Center(
-                            child: Text('No active sessions tracked.', style: TextStyle(color: Colors.white54, fontSize: 13)),
+                            child: Text('No active sessions tracked.',
+                                style: TextStyle(
+                                    color: Colors.white54, fontSize: 13)),
                           ),
                         );
                       }
@@ -1415,23 +1799,41 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                             final device = map['device'] ?? 'Unknown Device';
                             final ip = map['ip'] ?? 'Unknown IP';
                             final ts = map['loginTime'] as Timestamp?;
-                            final timeStr = ts != null ? DateFormat('MMM dd, hh:mm a').format(ts.toDate()) : 'Recently';
+                            final timeStr = ts != null
+                                ? DateFormat('MMM dd, hh:mm a')
+                                    .format(ts.toDate())
+                                : 'Recently';
 
                             return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 8),
                               leading: Container(
                                 padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(color: const Color(0xFFC9A84C).withOpacity(0.15), shape: BoxShape.circle),
-                                child: const Icon(Icons.computer, color: Color(0xFFC9A84C), size: 20),
+                                decoration: BoxDecoration(
+                                    color: const Color(0xFFC9A84C)
+                                        .withOpacity(0.15),
+                                    shape: BoxShape.circle),
+                                child: const Icon(Icons.computer,
+                                    color: Color(0xFFC9A84C), size: 20),
                               ),
-                              title: Text(device, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                              title: Text(device,
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15)),
                               subtitle: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   const SizedBox(height: 4),
-                                  Text('IP: $ip', style: const TextStyle(color: Colors.white70, fontSize: 12, fontFamily: 'monospace')),
+                                  Text('IP: $ip',
+                                      style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12,
+                                          fontFamily: 'monospace')),
                                   const SizedBox(height: 2),
-                                  Text('Logged in: $timeStr', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                                  Text('Logged in: $timeStr',
+                                      style: const TextStyle(
+                                          color: Colors.white38, fontSize: 11)),
                                 ],
                               ),
                             );

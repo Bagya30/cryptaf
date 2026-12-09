@@ -47,17 +47,25 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               // Top Bar with Skip Button
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 12.0),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 24.0, vertical: 12.0),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Image.asset('assets/images/logo.png', width: 40, height: 40),
+                    Image.asset('assets/images/logo.png',
+                        width: 40, height: 40),
                     if (_currentPage < 3)
                       TextButton(
                         onPressed: () {
-                          _pageController.animateToPage(3, duration: const Duration(milliseconds: 400), curve: Curves.easeInOut);
+                          _pageController.animateToPage(3,
+                              duration: const Duration(milliseconds: 400),
+                              curve: Curves.easeInOut);
                         },
-                        child: Text('Skip', style: GoogleFonts.oxanium(color: Colors.white54, fontSize: 16, fontWeight: FontWeight.w600)),
+                        child: Text('Skip',
+                            style: GoogleFonts.oxanium(
+                                color: Colors.white54,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600)),
                       )
                     else
                       const SizedBox(height: 48),
@@ -79,20 +87,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     _buildSlide(
                       icon: Icons.shield_outlined,
                       title: 'Your Digital Legacy, Secured',
-                      subtitle: 'Store your most important documents with military-grade AES-256 encryption',
+                      subtitle:
+                          'Store your most important documents with military-grade AES-256 encryption',
                     ),
                     // Slide 2
                     _buildSlide(
                       icon: Icons.lock_outline,
                       secondIcon: Icons.fingerprint,
                       title: 'Zero Knowledge Security',
-                      subtitle: 'Only YOU can decrypt your files. Not even Cryptaf can access your data',
+                      subtitle:
+                          'Only YOU can decrypt your files. Not even Cryptaf can access your data',
                     ),
                     // Slide 3
                     _buildSlide(
                       icon: Icons.people_outline,
                       title: 'Nominee Management',
-                      subtitle: 'Designate trusted nominees who can access your vault with our 72-hour Dead Man\'s Switch',
+                      subtitle:
+                          'Designate trusted nominees who can access your vault with our 72-hour Dead Man\'s Switch',
                     ),
                     // Slide 4
                     _buildSlide(
@@ -120,7 +131,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           width: _currentPage == index ? 24 : 8,
                           height: 8,
                           decoration: BoxDecoration(
-                            color: _currentPage == index ? _gold : Colors.white.withOpacity(0.2),
+                            color: _currentPage == index
+                                ? _gold
+                                : Colors.white.withOpacity(0.2),
                             borderRadius: BorderRadius.circular(4),
                           ),
                         );
@@ -133,7 +146,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       SolidButton(
                         text: 'Next',
                         onPressed: () {
-                          _pageController.nextPage(duration: const Duration(milliseconds: 400), curve: Curves.easeInOut);
+                          _pageController.nextPage(
+                              duration: const Duration(milliseconds: 400),
+                              curve: Curves.easeInOut);
                         },
                       )
                     else
@@ -141,7 +156,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         children: [
                           SolidButton(
                             text: 'Create Account',
-                            onPressed: () => _completeOnboarding(const SignupScreen()),
+                            onPressed: () =>
+                                _completeOnboarding(const SignupScreen()),
                           ),
                           const SizedBox(height: 16),
                           SizedBox(
@@ -149,11 +165,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             height: 52,
                             child: OutlinedButton(
                               style: OutlinedButton.styleFrom(
-                                side: BorderSide(color: _gold.withOpacity(0.5), width: 1.5),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                side: BorderSide(
+                                    color: _gold.withOpacity(0.5), width: 1.5),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12)),
                                 backgroundColor: _gold.withOpacity(0.05),
                               ),
-                              onPressed: () => _completeOnboarding(const LoginScreen()),
+                              onPressed: () =>
+                                  _completeOnboarding(const LoginScreen()),
                               child: Text(
                                 'Login',
                                 style: GoogleFonts.oxanium(
@@ -178,7 +197,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _buildSlide({required IconData icon, IconData? secondIcon, required String title, required String subtitle, bool isLastSlide = false}) {
+  Widget _buildSlide(
+      {required IconData icon,
+      IconData? secondIcon,
+      required String title,
+      required String subtitle,
+      bool isLastSlide = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 32.0),
       child: Column(
@@ -213,7 +237,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     )
                   : Icon(icon, size: 72, color: _gold),
             ),
-          ).animate(onPlay: (controller) => controller.repeat(reverse: true)).scale(begin: const Offset(1.0, 1.0), end: const Offset(1.05, 1.05), duration: 2.seconds),
+          )
+              .animate(onPlay: (controller) => controller.repeat(reverse: true))
+              .scale(
+                  begin: const Offset(1.0, 1.0),
+                  end: const Offset(1.05, 1.05),
+                  duration: 2.seconds),
           const SizedBox(height: 48),
 
           // Title

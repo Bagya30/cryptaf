@@ -132,7 +132,8 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
           child: _isLoading
               ? const Center(child: CircularProgressIndicator(color: _gold))
               : SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -141,9 +142,12 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                         padding: const EdgeInsets.all(20),
                         child: Column(
                           children: [
-                            const Icon(Icons.shield_outlined, color: _gold, size: 48)
+                            const Icon(Icons.shield_outlined,
+                                    color: _gold, size: 48)
                                 .animate()
-                                .scale(duration: 500.ms, curve: Curves.easeOutBack),
+                                .scale(
+                                    duration: 500.ms,
+                                    curve: Curves.easeOutBack),
                             const SizedBox(height: 16),
                             Text(
                               'Secure Your Digital Legacy',
@@ -157,7 +161,10 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                             const SizedBox(height: 8),
                             const Text(
                               'Establish trust protocols, encryption PINs, and designate key nominees to protect your assets under zero-knowledge privacy.',
-                              style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                              style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 13,
+                                  height: 1.4),
                               textAlign: TextAlign.center,
                             ),
                           ],
@@ -214,7 +221,8 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         itemCount: steps.length,
-                        separatorBuilder: (context, index) => const SizedBox(height: 14),
+                        separatorBuilder: (context, index) =>
+                            const SizedBox(height: 14),
                         itemBuilder: (context, index) {
                           final step = steps[index];
                           final key = step['key'] as String;
@@ -223,19 +231,25 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                           return GestureDetector(
                             onTap: () => _navigateToFeature(key),
                             child: GlassContainer(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 12),
                               child: Row(
                                 children: [
                                   // Icon
                                   Container(
                                     padding: const EdgeInsets.all(10),
                                     decoration: BoxDecoration(
-                                      color: (completed ? Colors.greenAccent : _gold).withOpacity(0.12),
+                                      color: (completed
+                                              ? Colors.greenAccent
+                                              : _gold)
+                                          .withOpacity(0.12),
                                       shape: BoxShape.circle,
                                     ),
                                     child: Icon(
                                       step['icon'] as IconData,
-                                      color: completed ? Colors.greenAccent : _gold,
+                                      color: completed
+                                          ? Colors.greenAccent
+                                          : _gold,
                                       size: 22,
                                     ),
                                   ),
@@ -243,7 +257,8 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                                   // Info
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           step['title'] as String,
@@ -251,14 +266,18 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                                             color: Colors.white,
                                             fontWeight: FontWeight.bold,
                                             fontSize: 14,
-                                            decoration: completed ? TextDecoration.lineThrough : null,
+                                            decoration: completed
+                                                ? TextDecoration.lineThrough
+                                                : null,
                                             decorationColor: Colors.white30,
                                           ),
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
                                           step['subtitle'] as String,
-                                          style: const TextStyle(color: Colors.white54, fontSize: 12),
+                                          style: const TextStyle(
+                                              color: Colors.white54,
+                                              fontSize: 12),
                                         ),
                                       ],
                                     ),
@@ -266,25 +285,33 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                                   const SizedBox(width: 10),
                                   // Checkbox State
                                   Icon(
-                                    completed ? Icons.check_circle : Icons.radio_button_unchecked,
-                                    color: completed ? Colors.greenAccent : Colors.white24,
+                                    completed
+                                        ? Icons.check_circle
+                                        : Icons.radio_button_unchecked,
+                                    color: completed
+                                        ? Colors.greenAccent
+                                        : Colors.white24,
                                     size: 24,
                                   ),
                                 ],
                               ),
                             ),
-                          ).animate().fadeIn(delay: (index * 100).ms, duration: 400.ms);
+                          ).animate().fadeIn(
+                              delay: (index * 100).ms, duration: 400.ms);
                         },
                       ),
                       const SizedBox(height: 32),
 
                       // Continue Button
                       GradientButton(
-                        text: percent >= 100 ? 'Go to Dashboard' : 'Skip & Go to Dashboard',
+                        text: percent >= 100
+                            ? 'Go to Dashboard'
+                            : 'Skip & Go to Dashboard',
                         onPressed: () {
                           Navigator.pushAndRemoveUntil(
                             context,
-                            MaterialPageRoute(builder: (context) => const DashboardScreen()),
+                            MaterialPageRoute(
+                                builder: (context) => const DashboardScreen()),
                             (route) => false,
                           );
                         },

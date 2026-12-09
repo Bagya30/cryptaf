@@ -15,7 +15,8 @@ class OtpScreen extends StatefulWidget {
 }
 
 class OtpScreenState extends State<OtpScreen> {
-  final List<TextEditingController> _controllers = List.generate(6, (index) => TextEditingController());
+  final List<TextEditingController> _controllers =
+      List.generate(6, (index) => TextEditingController());
   final List<FocusNode> _focusNodes = List.generate(6, (index) => FocusNode());
   final FirestoreService _firestore = FirestoreService();
   bool _isLoading = false;
@@ -70,7 +71,8 @@ class OtpScreenState extends State<OtpScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('OTP Verification', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('OTP Verification',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ),
       body: AnimatedBackground(
         child: Center(
@@ -79,11 +81,15 @@ class OtpScreenState extends State<OtpScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.mark_email_read_outlined, size: 80, color: Color(0xFFC9A84C)),
+                const Icon(Icons.mark_email_read_outlined,
+                    size: 80, color: Color(0xFFC9A84C)),
                 const SizedBox(height: 30),
                 const Text(
                   'Verification Code',
-                  style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 10),
                 Text(
@@ -97,11 +103,14 @@ class OtpScreenState extends State<OtpScreen> {
                     children: [
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: List.generate(6, (index) => _buildOtpBox(index)),
+                        children:
+                            List.generate(6, (index) => _buildOtpBox(index)),
                       ),
                       if (_error.isNotEmpty) ...[
                         const SizedBox(height: 20),
-                        Text(_error, style: const TextStyle(color: Colors.redAccent, fontSize: 14)),
+                        Text(_error,
+                            style: const TextStyle(
+                                color: Colors.redAccent, fontSize: 14)),
                       ],
                       const SizedBox(height: 36),
                       GradientButton(
@@ -130,7 +139,8 @@ class OtpScreenState extends State<OtpScreen> {
         textAlign: TextAlign.center,
         keyboardType: TextInputType.number,
         maxLength: 1,
-        style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+        style: const TextStyle(
+            color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
         decoration: InputDecoration(
           counterText: '',
           enabledBorder: OutlineInputBorder(
@@ -169,7 +179,8 @@ class AccessGrantedScreen extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Access Granted', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Access Granted',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ),
       body: const AnimatedBackground(
         child: Column(
@@ -183,7 +194,10 @@ class AccessGrantedScreen extends StatelessWidget {
                     SizedBox(height: 16),
                     Text(
                       'Vault Unlocked',
-                      style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold),
                     ),
                     SizedBox(height: 8),
                     Text(

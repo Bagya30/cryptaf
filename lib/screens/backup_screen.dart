@@ -46,7 +46,9 @@ class _BackupScreenState extends State<BackupScreen> {
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Backup created successfully!'), backgroundColor: Colors.greenAccent),
+        const SnackBar(
+            content: Text('Backup created successfully!'),
+            backgroundColor: Colors.greenAccent),
       );
     }
   }
@@ -56,7 +58,11 @@ class _BackupScreenState extends State<BackupScreen> {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
-      final snapshot = await FirebaseFirestore.instance.collection('users').doc(user.uid).collection('files').get();
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('files')
+          .get();
       final List<Map<String, dynamic>> files = snapshot.docs.map((doc) {
         final data = doc.data();
         // Convert Timestamps to ISO strings
@@ -69,13 +75,16 @@ class _BackupScreenState extends State<BackupScreen> {
       }).toList();
 
       final jsonString = jsonEncode(files);
-      final encryptedContent = _crypto.encryptString(jsonString, _crypto.masterAppKey);
+      final encryptedContent =
+          _crypto.encryptString(jsonString, _crypto.masterAppKey);
       await _updateLastBackupDate();
       _downloadFile(encryptedContent, 'cryptaf_vault_backup.enc');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error exporting vault data'), backgroundColor: Colors.redAccent),
+          const SnackBar(
+              content: Text('Error exporting vault data'),
+              backgroundColor: Colors.redAccent),
         );
       }
     } finally {
@@ -88,7 +97,11 @@ class _BackupScreenState extends State<BackupScreen> {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
-      final snapshot = await FirebaseFirestore.instance.collection('users').doc(user.uid).collection('nominees').get();
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('nominees')
+          .get();
       final List<Map<String, dynamic>> nominees = snapshot.docs.map((doc) {
         final data = doc.data();
         data.forEach((key, value) {
@@ -100,13 +113,16 @@ class _BackupScreenState extends State<BackupScreen> {
       }).toList();
 
       final jsonString = jsonEncode(nominees);
-      final encryptedContent = _crypto.encryptString(jsonString, _crypto.masterAppKey);
+      final encryptedContent =
+          _crypto.encryptString(jsonString, _crypto.masterAppKey);
       await _updateLastBackupDate();
       _downloadFile(encryptedContent, 'cryptaf_nominees_backup.enc');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error exporting nominees'), backgroundColor: Colors.redAccent),
+          const SnackBar(
+              content: Text('Error exporting nominees'),
+              backgroundColor: Colors.redAccent),
         );
       }
     } finally {
@@ -119,7 +135,11 @@ class _BackupScreenState extends State<BackupScreen> {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
-      final snapshot = await FirebaseFirestore.instance.collection('users').doc(user.uid).collection('activity_logs').get();
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('activity_logs')
+          .get();
       final List<Map<String, dynamic>> logs = snapshot.docs.map((doc) {
         final data = doc.data();
         data.forEach((key, value) {
@@ -131,13 +151,16 @@ class _BackupScreenState extends State<BackupScreen> {
       }).toList();
 
       final jsonString = jsonEncode(logs);
-      final encryptedContent = _crypto.encryptString(jsonString, _crypto.masterAppKey);
+      final encryptedContent =
+          _crypto.encryptString(jsonString, _crypto.masterAppKey);
       await _updateLastBackupDate();
       _downloadFile(encryptedContent, 'cryptaf_activity_backup.enc');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error exporting activity log'), backgroundColor: Colors.redAccent),
+          const SnackBar(
+              content: Text('Error exporting activity log'),
+              backgroundColor: Colors.redAccent),
         );
       }
     } finally {
@@ -158,7 +181,8 @@ class _BackupScreenState extends State<BackupScreen> {
         ),
         title: Text(
           'Backup & Restore',
-          style: GoogleFonts.oxanium(color: Colors.white, fontWeight: FontWeight.bold),
+          style: GoogleFonts.oxanium(
+              color: Colors.white, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
       ),
@@ -174,45 +198,55 @@ class _BackupScreenState extends State<BackupScreen> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.shield_outlined, color: _gold, size: 28),
+                        const Icon(Icons.shield_outlined,
+                            color: _gold, size: 28),
                         const SizedBox(width: 12),
-                        Text('AES-256 Encrypted Backups', style: GoogleFonts.oxanium(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
+                        Text('AES-256 Encrypted Backups',
+                            style: GoogleFonts.oxanium(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white)),
                       ],
                     ),
                     const SizedBox(height: 12),
                     Text(
                       'All exports are fully encrypted client-side using military-grade AES-256 encryption before download. Only your Cryptaf master key can restore these files.',
-                      style: GoogleFonts.oxanium(color: Colors.white70, fontSize: 14, height: 1.5),
+                      style: GoogleFonts.oxanium(
+                          color: Colors.white70, fontSize: 14, height: 1.5),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 32),
-
-              Text('EXPORT OPTIONS', style: GoogleFonts.oxanium(color: _gold, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+              Text('EXPORT OPTIONS',
+                  style: GoogleFonts.oxanium(
+                      color: _gold,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.5)),
               const SizedBox(height: 16),
-
               _buildExportCard(
                 title: 'Export Vault Data',
-                subtitle: 'Backup all file metadata, categories, upload dates, and secure storage URLs.',
+                subtitle:
+                    'Backup all file metadata, categories, upload dates, and secure storage URLs.',
                 isLoading: _isExportingVault,
                 onPressed: _exportVaultData,
                 icon: Icons.folder_zip_outlined,
               ),
               const SizedBox(height: 16),
-
               _buildExportCard(
                 title: 'Export Nominees',
-                subtitle: 'Backup your trusted nominee list, emergency contacts, and verification status.',
+                subtitle:
+                    'Backup your trusted nominee list, emergency contacts, and verification status.',
                 isLoading: _isExportingNominees,
                 onPressed: _exportNominees,
                 icon: Icons.people_outline,
               ),
               const SizedBox(height: 16),
-
               _buildExportCard(
                 title: 'Export Activity Log',
-                subtitle: 'Backup your complete vault access history, security events, and audit trails.',
+                subtitle:
+                    'Backup your complete vault access history, security events, and audit trails.',
                 isLoading: _isExportingActivity,
                 onPressed: _exportActivityLog,
                 icon: Icons.history_outlined,
@@ -239,11 +273,17 @@ class _BackupScreenState extends State<BackupScreen> {
             children: [
               Icon(icon, color: _gold, size: 24),
               const SizedBox(width: 12),
-              Text(title, style: GoogleFonts.oxanium(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
+              Text(title,
+                  style: GoogleFonts.oxanium(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white)),
             ],
           ),
           const SizedBox(height: 8),
-          Text(subtitle, style: GoogleFonts.oxanium(color: Colors.white54, fontSize: 14, height: 1.4)),
+          Text(subtitle,
+              style: GoogleFonts.oxanium(
+                  color: Colors.white54, fontSize: 14, height: 1.4)),
           const SizedBox(height: 20),
           GradientButton(
             text: title,

@@ -104,14 +104,23 @@ class VaultViewScreenState extends State<VaultViewScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF0A0A0A),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Colors.white12)),
-        title: const Text('Delete File', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: Text('Are you sure you want to delete "$name"?', style: const TextStyle(color: Colors.white70)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Colors.white12)),
+        title: const Text('Delete File',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        content: Text('Are you sure you want to delete "$name"?',
+            style: const TextStyle(color: Colors.white70)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel', style: TextStyle(color: Colors.white54))),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel',
+                  style: TextStyle(color: Colors.white54))),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            child: const Text('Delete',
+                style: TextStyle(
+                    color: Colors.redAccent, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -128,9 +137,11 @@ class VaultViewScreenState extends State<VaultViewScreen> {
   }
 
   Future<void> _generateShareLink(String fileUrl, String fileName) async {
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    const chars =
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     final rnd = Random.secure();
-    final token = String.fromCharCodes(Iterable.generate(16, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));
+    final token = String.fromCharCodes(Iterable.generate(
+        16, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));
 
     await FirebaseFirestore.instance.collection('share_links').doc(token).set({
       'fileUrl': fileUrl,
@@ -145,7 +156,9 @@ class VaultViewScreenState extends State<VaultViewScreen> {
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Secure link copied! Link expires in 24 hours'), backgroundColor: Colors.greenAccent),
+        const SnackBar(
+            content: Text('Secure link copied! Link expires in 24 hours'),
+            backgroundColor: Colors.greenAccent),
       );
     }
   }
@@ -157,7 +170,9 @@ class VaultViewScreenState extends State<VaultViewScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: Text(widget.category ?? 'My Vault', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: Text(widget.category ?? 'My Vault',
+            style: const TextStyle(
+                color: Colors.white, fontWeight: FontWeight.bold)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -168,7 +183,8 @@ class VaultViewScreenState extends State<VaultViewScreen> {
           children: [
             // Search Bar
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
               child: TextField(
                 controller: _searchController,
                 onChanged: (value) {
@@ -180,7 +196,8 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                 decoration: InputDecoration(
                   hintText: 'Search files...',
                   hintStyle: const TextStyle(color: Colors.white38),
-                  prefixIcon: const Icon(Icons.search, color: Color(0xFFC9A84C)),
+                  prefixIcon:
+                      const Icon(Icons.search, color: Color(0xFFC9A84C)),
                   suffixIcon: _searchQuery.isNotEmpty
                       ? IconButton(
                           icon: const Icon(Icons.clear, color: Colors.white38),
@@ -209,24 +226,36 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                 children: [
                   FilterChip(
                     selected: _showFavoritesOnly,
-                    onSelected: (val) => setState(() => _showFavoritesOnly = val),
+                    onSelected: (val) =>
+                        setState(() => _showFavoritesOnly = val),
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          _showFavoritesOnly ? Icons.favorite : Icons.favorite_border,
+                          _showFavoritesOnly
+                              ? Icons.favorite
+                              : Icons.favorite_border,
                           size: 16,
-                          color: _showFavoritesOnly ? Colors.redAccent : Colors.white54,
+                          color: _showFavoritesOnly
+                              ? Colors.redAccent
+                              : Colors.white54,
                         ),
                         const SizedBox(width: 4),
-                        Text('Favorites', style: TextStyle(color: _showFavoritesOnly ? Colors.redAccent : Colors.white54)),
+                        Text('Favorites',
+                            style: TextStyle(
+                                color: _showFavoritesOnly
+                                    ? Colors.redAccent
+                                    : Colors.white54)),
                       ],
                     ),
                     backgroundColor: Colors.white.withOpacity(0.05),
                     selectedColor: Colors.redAccent.withOpacity(0.15),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),
-                      side: BorderSide(color: _showFavoritesOnly ? Colors.redAccent.withOpacity(0.5) : Colors.white12),
+                      side: BorderSide(
+                          color: _showFavoritesOnly
+                              ? Colors.redAccent.withOpacity(0.5)
+                              : Colors.white12),
                     ),
                   ),
                 ],
@@ -240,7 +269,9 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                 stream: _firestore.getFiles(category: widget.category),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
+                    return const Center(
+                        child: CircularProgressIndicator(
+                            color: Color(0xFFC9A84C)));
                   }
 
                   if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
@@ -248,9 +279,12 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.shield_outlined, size: 80, color: Colors.white.withOpacity(0.1)),
+                          Icon(Icons.shield_outlined,
+                              size: 80, color: Colors.white.withOpacity(0.1)),
                           const SizedBox(height: 16),
-                          const Text('Your vault is empty', style: TextStyle(color: Colors.white38, fontSize: 18)),
+                          const Text('Your vault is empty',
+                              style: TextStyle(
+                                  color: Colors.white38, fontSize: 18)),
                         ],
                       ),
                     );
@@ -267,9 +301,12 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.shield_outlined, size: 80, color: Colors.white.withOpacity(0.1)),
+                          Icon(Icons.shield_outlined,
+                              size: 80, color: Colors.white.withOpacity(0.1)),
                           const SizedBox(height: 16),
-                          const Text('Your vault is empty', style: TextStyle(color: Colors.white38, fontSize: 18)),
+                          const Text('Your vault is empty',
+                              style: TextStyle(
+                                  color: Colors.white38, fontSize: 18)),
                         ],
                       ),
                     );
@@ -284,7 +321,8 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                     final bool isFavorite = data['favorite'] == true;
 
                     if (_showFavoritesOnly && !isFavorite) return false;
-                    return name.contains(_searchQuery) || category.contains(_searchQuery);
+                    return name.contains(_searchQuery) ||
+                        category.contains(_searchQuery);
                   }).toList();
 
                   docs.sort((a, b) {
@@ -305,7 +343,8 @@ class VaultViewScreenState extends State<VaultViewScreen> {
 
                   if (docs.isEmpty && _searchQuery.isNotEmpty) {
                     return const Center(
-                      child: Text('No files match your search', style: TextStyle(color: Colors.white38)),
+                      child: Text('No files match your search',
+                          style: TextStyle(color: Colors.white38)),
                     );
                   }
 
@@ -319,7 +358,12 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                       final String type = data['type'];
                       final String category = data['category'] ?? 'Documents';
                       final bool encrypted = data['encrypted'] ?? true;
-                      final String? downloadUrl = data['downloadUrl'] ?? data['fileUrl'] ?? data['url'] ?? data['file_url'] ?? data['link'] ?? data['cloudinaryUrl'];
+                      final String? downloadUrl = data['downloadUrl'] ??
+                          data['fileUrl'] ??
+                          data['url'] ??
+                          data['file_url'] ??
+                          data['link'] ??
+                          data['cloudinaryUrl'];
                       final Timestamp? uploadedAt = data['uploadedAt'];
                       final int? sizeBytes = data['sizeBytes'] as int?;
                       final String? salt = data['salt'] as String?;
@@ -328,7 +372,8 @@ class VaultViewScreenState extends State<VaultViewScreen> {
 
                       String formattedDate = 'Recent';
                       if (uploadedAt != null) {
-                        formattedDate = DateFormat('MMM dd, yyyy').format(uploadedAt.toDate());
+                        formattedDate = DateFormat('MMM dd, yyyy')
+                            .format(uploadedAt.toDate());
                       }
 
                       return Container(
@@ -336,9 +381,14 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                         decoration: BoxDecoration(
                           color: Colors.white.withOpacity(0.05),
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFC9A84C).withOpacity(0.4), width: 1.2),
+                          border: Border.all(
+                              color: const Color(0xFFC9A84C).withOpacity(0.4),
+                              width: 1.2),
                           boxShadow: [
-                            BoxShadow(color: const Color(0xFFC9A84C).withOpacity(0.15), blurRadius: 12),
+                            BoxShadow(
+                                color:
+                                    const Color(0xFFC9A84C).withOpacity(0.15),
+                                blurRadius: 12),
                           ],
                         ),
                         child: ListTile(
@@ -347,7 +397,10 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                             final url = downloadUrl ?? '';
                             if (url.isEmpty) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('File URL not available for this document'), backgroundColor: Colors.redAccent),
+                                const SnackBar(
+                                    content: Text(
+                                        'File URL not available for this document'),
+                                    backgroundColor: Colors.redAccent),
                               );
                               return;
                             }
@@ -370,21 +423,28 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                               ),
                             );
                           },
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 10),
                           leading: Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
                               color: _getFileColor(type).withOpacity(0.15),
                               borderRadius: BorderRadius.circular(12),
                               boxShadow: [
-                                BoxShadow(color: _getFileColor(type).withOpacity(0.3), blurRadius: 10),
+                                BoxShadow(
+                                    color: _getFileColor(type).withOpacity(0.3),
+                                    blurRadius: 10),
                               ],
                             ),
-                            child: Icon(_getFileIcon(type), color: _getFileColor(type)),
+                            child: Icon(_getFileIcon(type),
+                                color: _getFileColor(type)),
                           ),
                           title: Text(
                             name,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -394,20 +454,32 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                               const SizedBox(height: 4),
                               Row(
                                 children: [
-                                  Text(category, style: TextStyle(color: _getCategoryColor(category), fontSize: 12, fontWeight: FontWeight.w600)),
+                                  Text(category,
+                                      style: TextStyle(
+                                          color: _getCategoryColor(category),
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600)),
                                   const SizedBox(width: 8),
-                                  const Text('•', style: TextStyle(color: Colors.white24)),
+                                  const Text('•',
+                                      style: TextStyle(color: Colors.white24)),
                                   const SizedBox(width: 8),
-                                  Text(formattedDate, style: const TextStyle(color: Colors.white38, fontSize: 12)),
+                                  Text(formattedDate,
+                                      style: const TextStyle(
+                                          color: Colors.white38, fontSize: 12)),
                                 ],
                               ),
                               if (encrypted) ...[
                                 const SizedBox(height: 4),
                                 Row(
                                   children: [
-                                    const Icon(Icons.lock, size: 12, color: Color(0xFFC9A84C)),
+                                    const Icon(Icons.lock,
+                                        size: 12, color: Color(0xFFC9A84C)),
                                     const SizedBox(width: 4),
-                                    Text('Zero Knowledge Encrypted', style: TextStyle(color: const Color(0xFFC9A84C).withOpacity(0.8), fontSize: 11)),
+                                    Text('Zero Knowledge Encrypted',
+                                        style: TextStyle(
+                                            color: const Color(0xFFC9A84C)
+                                                .withOpacity(0.8),
+                                            fontSize: 11)),
                                   ],
                                 ),
                               ]
@@ -419,20 +491,26 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                               if (isFavorite)
                                 const Padding(
                                   padding: EdgeInsets.only(right: 8.0),
-                                  child: Icon(Icons.favorite, color: Colors.redAccent, size: 16),
+                                  child: Icon(Icons.favorite,
+                                      color: Colors.redAccent, size: 16),
                                 ),
                               if (downloadUrl != null) ...[
                                 IconButton(
-                                  icon: const Icon(Icons.share_outlined, color: Colors.greenAccent),
-                                  onPressed: () => _generateShareLink(downloadUrl, name),
+                                  icon: const Icon(Icons.share_outlined,
+                                      color: Colors.greenAccent),
+                                  onPressed: () =>
+                                      _generateShareLink(downloadUrl, name),
                                 ),
                                 IconButton(
-                                  icon: const Icon(Icons.download_for_offline_outlined, color: Color(0xFFC9A84C)),
+                                  icon: const Icon(
+                                      Icons.download_for_offline_outlined,
+                                      color: Color(0xFFC9A84C)),
                                   onPressed: () => _openFile(downloadUrl),
                                 ),
                               ],
                               IconButton(
-                                icon: const Icon(Icons.delete_outline, color: Colors.white38),
+                                icon: const Icon(Icons.delete_outline,
+                                    color: Colors.white38),
                                 onPressed: () => _deleteFile(doc.id, name),
                               ),
                             ],

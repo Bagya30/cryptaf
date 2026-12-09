@@ -57,7 +57,8 @@ class ActivityLogScreen extends StatelessWidget {
       if (ts != null) {
         DateTime dt = ts.toDate();
         if (dt.isAfter(threeMonthsAgo)) {
-          String key = "${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}";
+          String key =
+              "${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}";
           activityMap[key] = (activityMap[key] ?? 0) + 1;
         }
       }
@@ -69,19 +70,25 @@ class ActivityLogScreen extends StatelessWidget {
       for (int d = 6; d >= 0; d--) {
         int daysAgo = (w * 7) + d;
         DateTime date = now.subtract(Duration(days: daysAgo));
-        String key = "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
+        String key =
+            "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
         int count = activityMap[key] ?? 0;
 
         Color color = Colors.grey.withOpacity(0.2); // inactive
         if (count > 0) {
-          if (count == 1) { color = Colors.green.shade800; }
-          else if (count == 2) { color = Colors.green.shade600; }
-          else if (count > 2) { color = Colors.green.shade400; }
+          if (count == 1) {
+            color = Colors.green.shade800;
+          } else if (count == 2) {
+            color = Colors.green.shade600;
+          } else if (count > 2) {
+            color = Colors.green.shade400;
+          }
         }
 
         days.add(
           Tooltip(
-            message: '$count activities on ${DateFormat('MMM dd, yyyy').format(date)}',
+            message:
+                '$count activities on ${DateFormat('MMM dd, yyyy').format(date)}',
             child: Container(
               margin: const EdgeInsets.all(2),
               width: 14,
@@ -108,7 +115,11 @@ class ActivityLogScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Vault Activity (Last 90 Days)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+          const Text('Vault Activity (Last 90 Days)',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16)),
           const SizedBox(height: 16),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -129,7 +140,8 @@ class ActivityLogScreen extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Activity Log', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Activity Log',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -140,7 +152,8 @@ class ActivityLogScreen extends StatelessWidget {
           stream: _firestore.getActivityLogs(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
+              return const Center(
+                  child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
             }
 
             if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
@@ -148,9 +161,11 @@ class ActivityLogScreen extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.history_toggle_off_rounded, size: 64, color: Colors.white.withOpacity(0.1)),
+                    Icon(Icons.history_toggle_off_rounded,
+                        size: 64, color: Colors.white.withOpacity(0.1)),
                     const SizedBox(height: 16),
-                    const Text('No activities logged yet', style: TextStyle(color: Colors.white38)),
+                    const Text('No activities logged yet',
+                        style: TextStyle(color: Colors.white38)),
                   ],
                 ),
               );
@@ -161,7 +176,8 @@ class ActivityLogScreen extends StatelessWidget {
                 _buildHeatmap(snapshot.data!.docs),
                 Expanded(
                   child: ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     itemCount: snapshot.data!.docs.length,
                     itemBuilder: (context, index) {
                       final doc = snapshot.data!.docs[index];
@@ -175,7 +191,8 @@ class ActivityLogScreen extends StatelessWidget {
 
                       String timeStr = 'Just now';
                       if (timestamp != null) {
-                        timeStr = DateFormat('MMM dd, hh:mm a').format(timestamp.toDate());
+                        timeStr = DateFormat('MMM dd, hh:mm a')
+                            .format(timestamp.toDate());
                       }
 
                       return Container(
@@ -184,9 +201,14 @@ class ActivityLogScreen extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: Colors.white.withOpacity(0.05),
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFC9A84C).withOpacity(0.4), width: 1.2),
+                          border: Border.all(
+                              color: const Color(0xFFC9A84C).withOpacity(0.4),
+                              width: 1.2),
                           boxShadow: [
-                            BoxShadow(color: const Color(0xFFC9A84C).withOpacity(0.15), blurRadius: 12),
+                            BoxShadow(
+                                color:
+                                    const Color(0xFFC9A84C).withOpacity(0.15),
+                                blurRadius: 12),
                           ],
                         ),
                         child: Row(
@@ -197,10 +219,13 @@ class ActivityLogScreen extends StatelessWidget {
                                 color: _getColor(type).withOpacity(0.15),
                                 shape: BoxShape.circle,
                                 boxShadow: [
-                                  BoxShadow(color: _getColor(type).withOpacity(0.3), blurRadius: 8),
+                                  BoxShadow(
+                                      color: _getColor(type).withOpacity(0.3),
+                                      blurRadius: 8),
                                 ],
                               ),
-                              child: Icon(_getIcon(type), color: _getColor(type), size: 20),
+                              child: Icon(_getIcon(type),
+                                  color: _getColor(type), size: 20),
                             ),
                             const SizedBox(width: 16),
                             Expanded(
@@ -209,28 +234,48 @@ class ActivityLogScreen extends StatelessWidget {
                                 children: [
                                   Text(
                                     details,
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 14),
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w500,
+                                        fontSize: 14),
                                   ),
                                   const SizedBox(height: 4),
                                   Row(
                                     children: [
-                                      Text(timeStr, style: const TextStyle(color: Colors.white38, fontSize: 12)),
+                                      Text(timeStr,
+                                          style: const TextStyle(
+                                              color: Colors.white38,
+                                              fontSize: 12)),
                                       const SizedBox(width: 8),
-                                      const Text('•', style: TextStyle(color: Colors.white12)),
+                                      const Text('•',
+                                          style:
+                                              TextStyle(color: Colors.white12)),
                                       const SizedBox(width: 8),
-                                      Text(platform, style: TextStyle(color: const Color(0xFFC9A84C).withOpacity(0.8), fontSize: 11)),
+                                      Text(platform,
+                                          style: TextStyle(
+                                              color: const Color(0xFFC9A84C)
+                                                  .withOpacity(0.8),
+                                              fontSize: 11)),
                                     ],
                                   ),
                                   if (ipAddress != null) ...[
                                     const SizedBox(height: 4),
                                     Row(
                                       children: [
-                                        const Icon(Icons.wifi, size: 12, color: Colors.white38),
+                                        const Icon(Icons.wifi,
+                                            size: 12, color: Colors.white38),
                                         const SizedBox(width: 4),
-                                        Text('IP: $ipAddress', style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace')),
+                                        Text('IP: $ipAddress',
+                                            style: const TextStyle(
+                                                color: Colors.white54,
+                                                fontSize: 11,
+                                                fontFamily: 'monospace')),
                                         if (deviceInfo != null) ...[
                                           const SizedBox(width: 8),
-                                          Text('($deviceInfo)', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                                          Text('($deviceInfo)',
+                                              style: const TextStyle(
+                                                  color: Colors.white38,
+                                                  fontSize: 11)),
                                         ],
                                       ],
                                     ),

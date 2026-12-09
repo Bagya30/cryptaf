@@ -87,7 +87,8 @@ class PinLockScreenState extends State<PinLockScreen> {
     final minutes = remaining.inMinutes;
     final seconds = remaining.inSeconds % 60;
     setState(() {
-      lockoutTimerText = "Too many attempts. Try again in ${minutes.toString().padLeft(1, '0')}:${seconds.toString().padLeft(2, '0')}";
+      lockoutTimerText =
+          "Too many attempts. Try again in ${minutes.toString().padLeft(1, '0')}:${seconds.toString().padLeft(2, '0')}";
     });
   }
 
@@ -95,11 +96,13 @@ class PinLockScreenState extends State<PinLockScreen> {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
-        final doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+        final doc =
+            await FirebaseFirestore.instance.collection('users').doc(uid).get();
         if (doc.exists && doc.data()?.containsKey('vaultPin') == true) {
           final encPin = doc.data()!['vaultPin'];
           if (encPin != null && encPin.toString().isNotEmpty) {
-            savedPin = CryptoService().decryptString(encPin, CryptoService().masterAppKey);
+            savedPin = CryptoService()
+                .decryptString(encPin, CryptoService().masterAppKey);
             hasCustomPin = true;
           }
         }
@@ -112,7 +115,9 @@ class PinLockScreenState extends State<PinLockScreen> {
         setState(() {});
         if (!hasCustomPin) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No PIN set. Please set a PIN in Security Settings.')),
+            const SnackBar(
+                content:
+                    Text('No PIN set. Please set a PIN in Security Settings.')),
           );
           Navigator.pop(context);
         }
@@ -124,7 +129,9 @@ class PinLockScreenState extends State<PinLockScreen> {
         setState(() {});
         if (!hasCustomPin) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No PIN set. Please set a PIN in Security Settings.')),
+            const SnackBar(
+                content:
+                    Text('No PIN set. Please set a PIN in Security Settings.')),
           );
           Navigator.pop(context);
         }
@@ -133,13 +140,17 @@ class PinLockScreenState extends State<PinLockScreen> {
   }
 
   Future<void> _verifyPin() async {
-    if (enteredPin.length != 4 || isChecking || lockoutEndTime != null || !hasCustomPin) return;
+    if (enteredPin.length != 4 ||
+        isChecking ||
+        lockoutEndTime != null ||
+        !hasCustomPin) return;
     setState(() {
       isChecking = true;
       hasError = false;
     });
 
-    await Future.delayed(const Duration(milliseconds: 300)); // slight delay for smooth UX
+    await Future.delayed(
+        const Duration(milliseconds: 300)); // slight delay for smooth UX
 
     if (enteredPin == savedPin) {
       if (mounted) {
@@ -162,7 +173,8 @@ class PinLockScreenState extends State<PinLockScreen> {
         if (newAttempts >= 3) {
           final endTime = DateTime.now().add(const Duration(minutes: 5));
           final prefs = await SharedPreferences.getInstance();
-          await prefs.setInt('pin_lockout_time', endTime.millisecondsSinceEpoch);
+          await prefs.setInt(
+              'pin_lockout_time', endTime.millisecondsSinceEpoch);
           setState(() {
             lockoutEndTime = endTime;
           });
@@ -195,7 +207,6 @@ class PinLockScreenState extends State<PinLockScreen> {
     }
   }
 
-
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -208,15 +219,21 @@ class PinLockScreenState extends State<PinLockScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 const Spacer(),
-                const Icon(Icons.lock_outline, size: 64, color: Color(0xFFC9A84C)),
+                const Icon(Icons.lock_outline,
+                    size: 64, color: Color(0xFFC9A84C)),
                 const SizedBox(height: 16),
                 const Text(
                   'Enter your vault PIN',
-                  style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  hasCustomPin ? 'Enter your 4-digit security PIN' : 'No PIN set. Please set a PIN in Security Settings.',
+                  hasCustomPin
+                      ? 'Enter your 4-digit security PIN'
+                      : 'No PIN set. Please set a PIN in Security Settings.',
                   style: const TextStyle(color: Colors.white54, fontSize: 14),
                 ),
                 const SizedBox(height: 48),
@@ -232,20 +249,38 @@ class PinLockScreenState extends State<PinLockScreen> {
                       height: 20,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: isEntered ? const Color(0xFFC9A84C) : Colors.white.withOpacity(0.1),
-                        border: Border.all(color: isEntered ? const Color(0xFFC9A84C) : Colors.white24, width: 2),
-                        boxShadow: isEntered ? [const BoxShadow(color: Color(0xFFC9A84C), blurRadius: 10)] : null,
+                        color: isEntered
+                            ? const Color(0xFFC9A84C)
+                            : Colors.white.withOpacity(0.1),
+                        border: Border.all(
+                            color: isEntered
+                                ? const Color(0xFFC9A84C)
+                                : Colors.white24,
+                            width: 2),
+                        boxShadow: isEntered
+                            ? [
+                                const BoxShadow(
+                                    color: Color(0xFFC9A84C), blurRadius: 10)
+                              ]
+                            : null,
                       ),
                     );
                   }),
-                ).animate(target: hasError ? 1 : 0).shake(duration: 400.ms, hz: 6),
+                )
+                    .animate(target: hasError ? 1 : 0)
+                    .shake(duration: 400.ms, hz: 6),
 
                 if (lockoutEndTime != null) ...[
                   const SizedBox(height: 16),
-                  Text(lockoutTimerText, style: const TextStyle(color: Colors.redAccent, fontSize: 14, fontWeight: FontWeight.bold)),
+                  Text(lockoutTimerText,
+                      style: const TextStyle(
+                          color: Colors.redAccent,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold)),
                 ] else if (hasError) ...[
                   const SizedBox(height: 16),
-                  const Text('Incorrect PIN. Please try again.', style: TextStyle(color: Colors.redAccent, fontSize: 13)),
+                  const Text('Incorrect PIN. Please try again.',
+                      style: TextStyle(color: Colors.redAccent, fontSize: 13)),
                 ] else ...[
                   const SizedBox(height: 29),
                 ],
@@ -269,7 +304,8 @@ class PinLockScreenState extends State<PinLockScreen> {
                           const SizedBox(width: 75),
                           _buildNumberButton('0'),
                           _buildPadButton(
-                            child: const Icon(Icons.backspace_outlined, color: Colors.white54, size: 24),
+                            child: const Icon(Icons.backspace_outlined,
+                                color: Colors.white54, size: 24),
                             onTap: _onBackspaceTap,
                           ),
                         ],
@@ -297,7 +333,9 @@ class PinLockScreenState extends State<PinLockScreen> {
 
   Widget _buildNumberButton(String digit) {
     return _buildPadButton(
-      child: Text(digit, style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+      child: Text(digit,
+          style: const TextStyle(
+              color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
       onTap: () => _onDigitTap(digit),
     );
   }
@@ -309,7 +347,9 @@ class PinLockScreenState extends State<PinLockScreen> {
       height: 75,
       margin: const EdgeInsets.symmetric(horizontal: 10),
       child: Material(
-        color: isDisabled ? Colors.white.withOpacity(0.01) : Colors.white.withOpacity(0.05),
+        color: isDisabled
+            ? Colors.white.withOpacity(0.01)
+            : Colors.white.withOpacity(0.05),
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

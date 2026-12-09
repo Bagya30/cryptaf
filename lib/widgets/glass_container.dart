@@ -62,7 +62,11 @@ class GlassContainer extends StatelessWidget {
                     height: 1.5,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [Colors.transparent, gold.withOpacity(0.8), Colors.transparent],
+                        colors: [
+                          Colors.transparent,
+                          gold.withOpacity(0.8),
+                          Colors.transparent
+                        ],
                         stops: const [0.0, 0.5, 1.0],
                       ),
                     ),
