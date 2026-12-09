@@ -17,7 +17,8 @@ class TOTPService {
 
   // Verify 6-digit TOTP code (time-based, 30 second window)
   bool verifyTOTP(String secret, String inputCode) {
-    if (inputCode.length != 6) return false;
+    inputCode = inputCode.trim();
+    if (inputCode.length != 6 || int.tryParse(inputCode) == null) return false;
 
     final now = DateTime.now().millisecondsSinceEpoch;
     // Check current window, previous window (-30s), and next window (+30s) for clock drift
