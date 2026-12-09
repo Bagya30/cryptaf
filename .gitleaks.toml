@@ -1,0 +1,10 @@
+title = "Cryptaf Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow verified public Firebase Web/Android client API key in client config"
+regexes = [
+  '''AIzaSyBmY13cGGOTJf-20YOGgB8SMONnscYzWDQ''',
+]
