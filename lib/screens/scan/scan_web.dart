@@ -2,10 +2,9 @@
 import 'dart:html' as html;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import '../../services/cloudinary_service.dart';
-import '../../services/firestore_service.dart';
-import '../../services/crypto_service.dart';
+import '../../services/vault_upload_service.dart';
 import '../../widgets/solid_button.dart';
+import '../../utils/app_constants.dart';
 
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
@@ -88,7 +87,7 @@ class ScanScreenState extends State<ScanScreen> {
                         borderSide: BorderSide(color: const Color(0xFFC9A84C).withOpacity(0.4)),
                       ),
                     ),
-                    items: ['Documents', 'Medical', 'Financial', 'Legal']
+                    items: AppConstants.fileCategories
                         .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
                         .toList(),
                     onChanged: (val) {
@@ -149,55 +148,42 @@ class ScanScreenState extends State<ScanScreen> {
                       });
 
                       try {
-                        final CryptoService crypto = CryptoService();
-                        final salt = crypto.generateSalt();
-                        final key = crypto.deriveKey(passwordController.text, salt);
-                        final encResult = crypto.encryptFile(_capturedBytes!, key, ivBase64: null);
-
                         final String fileName = 'Scan_${DateTime.now().millisecondsSinceEpoch}.jpg';
-                        final url = await CloudinaryService().uploadFile(fileName, encResult.encryptedBytes);
+                        await VaultUploadService().processAndUploadFile(
+                          fileBytes: _capturedBytes!,
+                          originalFileName: fileName,
+                          isEncrypted: true,
+                          category: _selectedCategory,
+                          vaultPassword: passwordController.text,
+                          fileTypeOverride: 'image/jpeg',
+                        );
 
-                        if (url != null) {
-                          await FirestoreService().uploadFileRecord(
-                            fileName,
-                            'image/jpeg',
-                            true,
-                            downloadUrl: url,
-                            sizeBytes: encResult.encryptedBytes.length,
-                            category: _selectedCategory,
-                            salt: salt,
-                            iv: encResult.iv,
+                        if (mounted) {
+                          // ignore: use_build_context_synchronously
+                          Navigator.pop(ctx); // pop modal
+                          if (!mounted) return;
+                          // ignore: use_build_context_synchronously
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Document scanned and saved to vault!'),
+                              backgroundColor: Colors.green,
+                            ),
                           );
-
-                          if (mounted) {
-                            // ignore: use_build_context_synchronously
-                            Navigator.pop(ctx); // pop modal
-                            if (!mounted) return;
-                            // ignore: use_build_context_synchronously
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Document scanned and saved to vault!'),
-                                backgroundColor: Colors.green,
-                              ),
-                            );
-                            if (!mounted) return;
-                            // ignore: use_build_context_synchronously
-                            Navigator.pop(context); // pop scan screen
-                          }
-                        } else {
-                          if (mounted) {
-                            if (!mounted) return;
-                            // ignore: use_build_context_synchronously
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Upload failed. Please try again.'),
-                                backgroundColor: Colors.red,
-                              ),
-                            );
-                          }
+                          if (!mounted) return;
+                          // ignore: use_build_context_synchronously
+                          Navigator.pop(context); // pop scan screen
                         }
                       } catch (e) {
                         debugPrint('Save error: $e');
+                        if (mounted) {
+                          // ignore: use_build_context_synchronously
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Upload failed: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
                       } finally {
                         if (mounted) {
                           setModalState(() {

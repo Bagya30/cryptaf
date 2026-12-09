@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:cryptaf/services/firestore_service.dart';
-import 'package:cryptaf/services/cloudinary_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/vault_upload_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
-import 'dart:typed_data';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cryptaf/utils/app_constants.dart';
 
 class FileUploadScreen extends StatefulWidget {
   const FileUploadScreen({super.key});
@@ -18,8 +17,6 @@ class FileUploadScreen extends StatefulWidget {
 }
 
 class FileUploadScreenState extends State<FileUploadScreen> {
-  final FirestoreService _firestore = FirestoreService();
-  final CloudinaryService _cloudinary = CloudinaryService();
   final CryptoService _crypto = CryptoService();
   final TextEditingController _passwordController = TextEditingController();
 
@@ -27,10 +24,11 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   Map<String, String> uploadProgress = {};
 
   bool isEncrypted = true;
+  bool isInheritable = false;
   bool isUploading = false;
   bool _obscurePassword = true;
   String selectedCategory = 'Documents';
-  final List<String> categories = ['Documents', 'Medical', 'Financial', 'Legal'];
+  final List<String> categories = AppConstants.fileCategories;
 
   bool _showStorageWarning = false;
 
@@ -98,66 +96,80 @@ class FileUploadScreenState extends State<FileUploadScreen> {
     });
 
     try {
+      String? batchOfflineNomineeKey;
+      if (isEncrypted && isInheritable && selectedFiles.isNotEmpty) {
+        batchOfflineNomineeKey = _crypto.generateOfflineNomineeKey();
+      }
+
+      final vaultUploadService = VaultUploadService();
+
       for (var file in selectedFiles) {
         if (file.bytes == null) continue;
 
-        setState(() {
-          uploadProgress[file.name] = "Encrypting...";
-        });
-
-        Uint8List bytesToUpload = file.bytes!;
-        String? salt;
-        String? iv;
-
-        if (isEncrypted) {
-          salt = _crypto.generateSalt();
-          final key = _crypto.deriveKey(_passwordController.text, salt);
-          final encResult = _crypto.encryptFile(file.bytes!, key, ivBase64: null);
-          bytesToUpload = encResult.encryptedBytes;
-          iv = encResult.iv;
-        }
-
-        setState(() {
-          uploadProgress[file.name] = "Uploading...";
-        });
-
-        final String uploadResourceType = isEncrypted ? 'raw' : 'auto';
-        final String uploadFileName = isEncrypted && !file.name.endsWith('.enc') ? '${file.name}.enc' : file.name;
-        String? downloadUrl;
-        try {
-          downloadUrl = await _cloudinary.uploadFile(uploadFileName, bytesToUpload, resourceType: uploadResourceType);
-        } catch (e) {
-          throw Exception('Cloudinary upload error (${file.name}): $e');
-        }
-
-        if (downloadUrl == null || downloadUrl.isEmpty) {
-          throw Exception('Cloudinary upload returned null URL for ${file.name}');
-        }
-
-        String fileType = file.name.split('.').last.toUpperCase();
-        await _firestore
-            .uploadFileRecord(
-              file.name,
-              fileType,
-              isEncrypted,
-              downloadUrl: downloadUrl,
-              sizeBytes: file.size,
-              category: selectedCategory,
-              salt: salt,
-              iv: iv,
-            )
-            .timeout(const Duration(seconds: 60));
-
-        setState(() {
-          uploadProgress[file.name] = "Completed";
-        });
+        await vaultUploadService.processAndUploadFile(
+          fileBytes: file.bytes!,
+          originalFileName: file.name,
+          isEncrypted: isEncrypted,
+          category: selectedCategory,
+          vaultPassword: _passwordController.text,
+          isInheritable: isInheritable,
+          batchOfflineNomineeKey: batchOfflineNomineeKey,
+          onProgress: (status) {
+            if (mounted) {
+              setState(() {
+                uploadProgress[file.name] = status;
+              });
+            }
+          },
+        );
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: const Text('All files encrypted & uploaded successfully!'), backgroundColor: Theme.of(context).colorScheme.secondary),
-        );
-        Navigator.pop(context);
+        if (batchOfflineNomineeKey != null) {
+          showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (ctx) => AlertDialog(
+              backgroundColor: const Color(0xFF0A0A0A),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: const BorderSide(color: Colors.white12)),
+              title: const Text('Important: Nominee Key',
+                  style: TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.bold)),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text(
+                    'Write this exact key down and give it to your nominee securely. Cryptaf cannot recover this key:',
+                    style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 20),
+                Text(batchOfflineNomineeKey!,
+                    style: const TextStyle(
+                        color: Color(0xFFC9A84C),
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 2)),
+              ]),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.pop(context);
+                  },
+                  child: const Text('I have saved it',
+                      style: TextStyle(color: Color(0xFFC9A84C))),
+                )
+              ],
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content:
+                    const Text('All files encrypted & uploaded successfully!'),
+                backgroundColor: Theme.of(context).colorScheme.secondary),
+          );
+          Navigator.pop(context);
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -354,9 +366,29 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                       onChanged: (bool value) {
                         setState(() {
                           isEncrypted = value;
+                          if (!value) isInheritable = false;
                         });
                       },
                     ),
+
+                    if (isEncrypted)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        activeColor: teal,
+                        title: const Text('Allow Nominee Auto-Inheritance',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold)),
+                        subtitle: const Text(
+                            'Shares this file with your nominee using Envelope Encryption',
+                            style: TextStyle(color: Colors.white54)),
+                        value: isInheritable,
+                        onChanged: (bool value) {
+                          setState(() {
+                            isInheritable = value;
+                          });
+                        },
+                      ),
 
                     if (isEncrypted) ...[
                       const SizedBox(height: 20),

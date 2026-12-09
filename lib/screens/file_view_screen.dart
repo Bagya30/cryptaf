@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/vault_upload_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -107,17 +108,28 @@ class FileViewScreenState extends State<FileViewScreen> {
         throw Exception('Downloaded file payload is empty');
       }
 
-      // 2. Derive key using PBKDF2
-      final salt = (widget.salt != null && widget.salt!.isNotEmpty) 
-          ? widget.salt! 
-          : 'DefaultCryptafSalt123!@#';
-      final iv = (widget.iv != null && widget.iv!.isNotEmpty) 
-          ? widget.iv! 
-          : null;
-      final key = _crypto.deriveKey(_passwordController.text, salt);
+      // Fetch latest document data for envelope encryption fields
+      final docSnap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(FirebaseAuth.instance.currentUser!.uid)
+          .collection('files')
+          .doc(widget.docId)
+          .get();
+      final docData = docSnap.data() ?? {};
+      final isInheritable = docData['isInheritable'] == true;
+      final ownerWrappedDEK =
+          docData['ownerWrappedDEK'] as Map<String, dynamic>?;
 
-      // 3. Decrypt client-side
-      final Uint8List decryptedBytes = _crypto.decryptFile(encryptedBytes, key, ivBase64: iv);
+      // Decrypt client-side (explicitly selects GCM envelope vs legacy CBC)
+      final Uint8List decryptedBytes = VaultUploadService.decryptOwnerPayload(
+        crypto: _crypto,
+        encryptedBytes: encryptedBytes,
+        vaultPassword: _passwordController.text,
+        salt: widget.salt,
+        iv: widget.iv,
+        isInheritable: isInheritable,
+        ownerWrappedDEK: ownerWrappedDEK,
+      );
 
       setState(() {
         _decryptedBytes = decryptedBytes;
