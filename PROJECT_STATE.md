@@ -1,72 +1,50 @@
-# Cryptaf - Project State
+# Cryptaf — Project Recovery & Current State
 
-## Current Bug Status
-- **Bug**: MANUAL TEST BUG #4 — 2FA CORRECT OTP INTERMITTENTLY REJECTED
-- **Status**: **FIX DEPLOYED - AWAITING MANUAL RETEST**
-- **Bug**: MANUAL TEST FIX #5 — REMOVE SECURE LINK + FIX PERSONAL CATEGORY CONSISTENCY
-- **Bug**: MANUAL TEST BUG #7 — DEAD MAN'S SWITCH CANNOT BE TURNED OFF AFTER DURATION CHANGE
-- **Bug**: MANUAL TEST BUG #8 — FALSE DEAD MAN’S SWITCH WARNING AT 48 HOURS
-- **Status**: **FIX DEPLOYED - AWAITING MANUAL RETEST**
-- **Bug**: MANUAL TEST UI FIX #9 — REMOVE NOMINEE PORTAL FORM FROM OWNER EMERGENCY SCREEN
-- **Status**: **FIX DEPLOYED - AWAITING MANUAL RETEST**
-- **Bug**: CRITICAL DEAD MAN’S SWITCH FIX #10 — MIGRATE GITHUB EMAIL AUTOMATION TO AUTHORITATIVE DEADLINE
-- **Status**: **FIX COMMITTED - AWAITING GITHUB ACTIONS LIVE VERIFICATION**
+## 1. Branch & Integration Status
+- **Active Integration Branch**: `integration/application-recovery` (Draft PR `#1` against `main`, not yet merged)
+- **Baseline**: `main` (`610a8da6`)
+- **CI Stabilization**:
+  - Fixed `flutter analyze` warnings, Gitleaks allowlist for the verified public Firebase client API key (`.gitleaks.toml`), and Node `v22.23.5` / `npm 10.9.9` lockfile consistency (`package-lock.json`, `.nvmrc`).
+  - Retired duplicate `deploy-and-test.yml` and broken Appium script references; replaced `android-e2e.yml` with `Android Build Verification`.
+  - Added `.github/workflows/ci-tests.yml` running static analysis, Flutter unit/widget tests, Firestore security rules tests (local `demo-cryptaf` emulator), and mocked backend tests (`test/check-emergency-status.test.js`) with `$GITHUB_STEP_SUMMARY` reporting.
 
-## Material Changes
-- **GitHub Email Automation Migration (Bug #10)**: Migrated `check-emergency-status.js` from deprecated root `lastActiveTime` to the secure `publicMeta/info.emergencyDeadline`. Implemented per-nominee, per-deadline retry and idempotency logic via `notifiedDeadlines` map. Added concurrency lock to `.github/workflows/check-emergency-status.yml` to prevent duplicate overlapping runs. Added comprehensive safe mock tests.
-- **Category Consistency**: Centralized file categories in `lib/utils/app_constants.dart` (Documents, Medical, Financial, Legal, Personal). Added Personal to `DashboardScreen` UI and `FileUploadScreen` dropdown.
-- **Secure Link**: Removed Secure Link button and click handler completely from `FileViewScreen`. Reflowed Rename, Move, and Delete into a single uniform responsive row using expanded buttons. Left `VaultViewScreen` unmodified as directed.
-- `lib/screens/two_factor_verification_screen.dart` and `security_settings_screen.dart`: Prevented rapid overlapping double-submissions by checking `isVerifying`/`isLoading` early in the callback.
-- `lib/services/totp_service.dart`: Safely normalized `inputCode` with `.trim()` and enforced strictly numeric 6-character validation to resolve intermittent string comparison failures caused by copy-paste trailing whitespace.
-- **Dead Man's Switch - State Truth**: Fixed state bug by relying strictly on `publicMeta/info` as the authoritative source of truth. Removed stale `lastActiveTime` references in `EmergencyScreen` and `checkDeadMansSwitch` cloud function. Enforced secure transitions and re-arming upon returning owner login.
-- **Dead Man's Switch - Duration Persistence**: Fixed random `7 Days` overwrite bug. Introduced 4-step secure `setEmergencyDuration` and refactored `updateLastActive` to prevent dirty writes during dropdown selection. Implemented legacy duration migration.
-- **Dead Man's Switch - Toggling**: Fixed silent OFF-toggle failure by exempting `emergencyResetAt` from strict equality rule in `firestore.rules` upon deletion. Replicated race-safe 4-step snapshot logic on activation. Introduced loading states and try/catch guards inside `EmergencyScreen` to surface errors gracefully.
-- **Dead Man's Switch - 24h Warning**: Fixed a false-positive warning logic in `CountdownDisplay`. Replaced the one-off `NotificationService` invocation with a reactive on-screen warning banner that conditionally renders only when strictly `< 24` hours remaining, and properly unmounts when the deadline is extended or disabled.
-- **Dead Man's Switch - Owner UI Cleanup**: Removed the embedded Nominee Access Portal (email form and OTP button) completely from the authenticated owner's `EmergencyScreen`. Re-worded the Security Protocol instructions to correctly reflect dynamic duration configuration and strictly metadata-based key distribution, removing misleading "Transfer keys" language.
-- **Firestore Rules**: Secured nominee `files` access by strictly enforcing `emergencyEnabled == true` and server-authoritative `emergencyDeadline`. Allowed safe deletion of deadline markers.
+## 2. Integrated Application Improvements (`integration/application-recovery`)
+- **Shared Utilities**:
+  - `lib/utils/app_constants.dart`: Centralized `AppConstants.fileCategories` (`Documents`, `Medical`, `Financial`, `Legal`, `Personal`), integrated in `file_view_screen.dart`, `file_upload_screen.dart`, and `scan_web.dart`.
+  - `lib/utils/security_score_helper.dart`: Centralized 100-point Vault Health score and recommendations in `vault_health_screen.dart`. (`dashboard_screen.dart` still uses its own inline score formula and was deferred for separate review.)
+- **Encrypted Upload & Owner/Nominee Decryption Compatibility**:
+  - `lib/services/vault_upload_service.dart`: Unified encrypted upload pipeline (`VaultUploadService`) supporting legacy AES-CBC owner-only uploads and AES-GCM envelope encryption (`ownerWrappedDEK` + `nomineeWrappedDEK`) for inheritable uploads.
+  - Fail-closed inheritance validation (`validateOfflineNomineeKey`: `>= 12` chars, no whitespace, `>= 4` unique chars) before any blob upload or metadata write.
+  - `VaultUploadService.decryptOwnerPayload` in `lib/screens/file_view_screen.dart` preserves legacy CBC owner decryption and adds AES-GCM envelope owner decryption with no silent CBC fallback on GCM/auth failures.
+  - Existing `nominee_portal_screen.dart` continues using `nomineeWrappedDEK` + `decryptFileGCM`.
+- **Batch Identity, Nominee Key Preservation & Failure Handling**:
+  - `lib/screens/file_upload_screen.dart` generates and requires explicit user confirmation of the Nominee Offline Access Key **before** any inheritable upload begins, and cancels with zero uploads if declined.
+  - Uses per-index batch tracking (`_UploadBatchItem`) and immutable `_ActiveBatchConfig` in memory so duplicate filenames and partially failed batches retry safely while preserving the confirmed nominee key and settings.
+  - Reports `Succeeded`, `Failed`, and `Uncertain` upload counts separately.
+  - `VaultUploadService` distinguishes deterministic pre-commit `FirebaseException` rejections from ambiguous timeouts/network failures (`isCommitUncertain: true`).
+  - Replaced unsupported blanket zero-knowledge UI wording with accurate optional client-side file encryption descriptions.
+- **Firestore Composite Index**:
+  - Added `files` (`isInheritable` `ASCENDING`, `uploadedAt` `DESCENDING`) composite index in `firestore.indexes.json` matching the `nominee_portal_screen.dart` query.
 
-## Verification Evidence (Phase 7 - Live E2E)
-1. **Routing Refactor (`lib/main.dart`)**: 
-   - Converted `AuthenticationWrapper` to a one-time router that awaits `authStateChanges().first`. This prevents it from aggressively unmounting the `LoginScreen` mid-login.
-2. **Error Boundary (`lib/screens/login_screen.dart`)**: 
-   - Separated the Auth `try-catch` from the Firestore `try-catch`.
-3. **No Changes To**:
-   - `crypto_service.dart`, envelope encryption, `firestore.rules`, Dead Man's Switch, nominee logic.
+## 3. Automated Test Coverage (Verified Locally)
+- **Flutter Tests (`flutter test --no-pub`)**: **38 passed, 0 failed**
+  - `test/crypto_test.dart`: 9
+  - `test/helpers_test.dart`: 5
+  - `test/inactivity_timer_test.dart`: 2
+  - `test/totp_test.dart`: 8
+  - `test/vault_upload_service_test.dart`: 8 (mocked Cloudinary/Firestore)
+  - `test/file_upload_screen_test.dart`: 5 (mocked `VaultUploadService`, `skipStorageCheck: true`)
+  - `test/widget_test.dart`: 1
+- **Firestore Security Rules (`test/firestore_rules.test.js`)**: **23 passed** in local `demo-cryptaf` emulator.
+- **Backend Emergency Status (`test/check-emergency-status.test.js`)**: **Passed** (mocked `MockFirestore` / `fetchMock`).
 
-## Verification Evidence (Phase 7 - Live E2E)
-- **Live Target**: https://cryptaf-36296.web.app
-- **Phase 7 (Production Verification)**: In Progress (Live). Discovered and fixed Phase 7B (startup permission bug). 
-  - Fix: Added strict Auth validation gate in `AuthenticationWrapper` using `getIdTokenResult(true)`.
-  - Live Testing: 
-    - Unauthenticated cold starts reliably load `LoginScreen` without protected Firestore reads.
-    - Persisted sessions successfully validate and load `DashboardScreen`.
-    - Email/password login is stable.
-    - Zero `permission-denied`, `ca9`, `b815`, or `INTERNAL ASSERTION FAILED` errors during live verification.
-  - E2E retry to continue (Upload, Offline Key).
-- **OWNER LOGIN**: FIXED (Added `activity_logs` Firestore rule)
-- **DASHBOARD LOAD**: Awaiting manual retest
-- **ENCRYPTED UPLOAD**: FIXED (Wizard Progress and Alignment Corrected)
-- **OFFLINE KEY DIALOG**: Awaiting manual retest
-- **OFFLINE KEY LENGTH**: Awaiting manual retest
-- **OWNER DECRYPTION**: Awaiting manual retest
-- **RAW DEK STORED**: NO
-- **OFFLINE KEY STORED**: NO
-- **ownerWrappedDEK**: ABSENT
-- **nomineeWrappedDEK**: ABSENT
-- **UNAUTHORIZED NOMINEE**: BLOCKED
-- **PRE-DEADLINE AUTHORIZED NOMINEE**: BLOCKED
-- **POST-DEADLINE NOMINEE**: BLOCKED
-- **WRONG OFFLINE KEY**: BLOCKED
-- **CORRECT OFFLINE KEY DECRYPTION**: BLOCKED
-- **DEAD MAN'S SWITCH RESET**: BLOCKED
-- **ca9 / b815 occurrences**: 0
-- **INTERNAL ASSERTION**: 0
-- **UNCAUGHT EXCEPTIONS**: 0
-- **flutter test**: PASS
-- **Firestore emulator tests**: PASS
-- **flutter analyze**: PASS
-- **flutter build web**: PASS
-- **Firebase deploy**: PASS
-
-## Documentation
-- Generated `CRYPTAF_MASTER_HANDOFF.md` to provide an exhaustive technical and functional handoff.
+## 4. Remaining Security Risks, Pending Work & Deployment Restrictions
+- **Pending `MASTER_APP_KEY` Remediation (Separate Security Track)**:
+  - `app_config.txt` still contains the shared `MASTER_APP_KEY` used for TOTP secrets, App Lock PINs, Recovery Keys, Master Nominee Keys, Password Manager, Secure Notes, Digital Will, and Backups.
+  - Treat the existing shared key as compromised; do not rotate or remove it until per-user DEK/KEK encryption, server-side TOTP verification, strong salted PIN hashing, and idempotent migration + regression tests are implemented.
+- **Pending Cloudinary Orphan Reconciliation**:
+  - Client-side Cloudinary deletion is disabled (`CLOUDINARY_API_SECRET` is server-only). Definite Firestore rejections after Cloudinary upload require a future authenticated Cloud Function cleanup job; ambiguous timeouts must not auto-delete blobs.
+- **Scheduled Workflows Disabled**:
+  - `check-document-expiry.yml` and `check-emergency-status.yml` remain `disabled_inactivity` in GitHub Actions. Do not re-enable `Check Emergency Status` until a read-only Firestore dry-run audit confirms no unintended overdue nominee releases.
+- **Deferred Items**:
+  - `functions/index.js` (`checkDeadMansSwitch` updates), `dashboard_screen.dart` score alignment, `scan_web.dart` image compression, `scan_mobile.dart` refactoring, and `notification_service.dart` VAPID key cleanup remain deferred.
