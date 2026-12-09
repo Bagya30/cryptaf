@@ -8,10 +8,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  security-audit:
-    name: DevSecOps Security Scan & Verification
+  flutter-analyze:
+    name: Flutter Static Analysis
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
@@ -29,15 +28,38 @@ jobs:
       - name: Run Flutter Static Analysis
         run: flutter analyze
 
+  gitleaks:
+    name: Gitleaks Secret Detection
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Run Gitleaks Secret Detection
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  semgrep:
+    name: Semgrep SAST Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
       - name: Run Semgrep SAST Scan
         uses: returntocorp/semgrep-action@v1
         with:
           config: p/default
+
+  trivy:
+    name: Trivy Dependency Vulnerability Scanner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
 
       - name: Run Trivy Dependency Vulnerability Scanner
         uses: aquasecurity/trivy-action@master
@@ -46,9 +68,3 @@ jobs:
           ignore-unfixed: true
           format: 'table'
           severity: 'CRITICAL,HIGH'
-
-      - name: Upload Audit Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: security-audit-report
-          path: Vulnerability Test Results/
