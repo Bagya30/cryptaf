@@ -12,6 +12,7 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cryptaf/utils/web_helper.dart';
+import 'package:cryptaf/utils/app_constants.dart';
 
 class FileViewScreen extends StatefulWidget {
   final String docId;
@@ -168,7 +169,7 @@ class FileViewScreenState extends State<FileViewScreen> {
   }
 
   Future<void> _moveCategory() async {
-    final categories = ['Documents', 'Medical', 'Financial', 'Legal', 'Personal'];
+    const categories = AppConstants.fileCategories;
     final String? selected = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
