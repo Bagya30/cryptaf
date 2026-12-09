@@ -9,11 +9,39 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/utils/app_constants.dart';
 
+class _UploadBatchItem {
+  final int index;
+  final PlatformFile file;
+  String status = 'Pending';
+
+  _UploadBatchItem({
+    required this.index,
+    required this.file,
+  });
+}
+
+class _ActiveBatchConfig {
+  final bool isEncrypted;
+  final bool isInheritable;
+  final String category;
+  final String password;
+  String? nomineeKey;
+  bool nomineeKeyConfirmed = false;
+
+  _ActiveBatchConfig({
+    required this.isEncrypted,
+    required this.isInheritable,
+    required this.category,
+    required this.password,
+  });
+}
+
 class FileUploadScreen extends StatefulWidget {
   final VaultUploadService? uploadService;
   final CryptoService? cryptoService;
   final List<PlatformFile>? initialFiles;
   final bool skipStorageCheck;
+  final Future<bool> Function(String nomineeKey)? confirmNomineeKeyOverride;
 
   const FileUploadScreen({
     super.key,
@@ -21,6 +49,7 @@ class FileUploadScreen extends StatefulWidget {
     this.cryptoService,
     this.initialFiles,
     this.skipStorageCheck = false,
+    this.confirmNomineeKeyOverride,
   });
 
   @override
@@ -32,22 +61,23 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   late final VaultUploadService _vaultUploadService;
   final TextEditingController _passwordController = TextEditingController();
 
-  List<PlatformFile> selectedFiles = [];
-  Map<String, String> uploadProgress = {};
+  List<_UploadBatchItem> _batchItems = [];
 
   bool isEncrypted = true;
   bool isInheritable = false;
   bool isUploading = false;
+  bool _isConfirmingNomineeKey = false;
   bool _obscurePassword = true;
   String selectedCategory = 'Documents';
   final List<String> categories = AppConstants.fileCategories;
 
   bool _showStorageWarning = false;
 
-  // Preserved batch nominee key & confirmation state across retries of the same batch
-  String? _batchOfflineNomineeKey;
-  bool _batchNomineeKeyConfirmed = false;
+  // Immutable in-memory batch snapshot preserved across partial-failure retries
+  _ActiveBatchConfig? _activeBatch;
   String? _lastBatchSummary;
+
+  bool get _settingsLocked => isUploading || _isConfirmingNomineeKey || _activeBatch != null;
 
   @override
   void initState() {
@@ -55,8 +85,10 @@ class FileUploadScreenState extends State<FileUploadScreen> {
     _crypto = widget.cryptoService ?? CryptoService();
     _vaultUploadService = widget.uploadService ?? VaultUploadService();
     if (widget.initialFiles != null && widget.initialFiles!.isNotEmpty) {
-      selectedFiles = List<PlatformFile>.from(widget.initialFiles!);
-      uploadProgress = {for (var f in selectedFiles) f.name: "Pending"};
+      _batchItems = [
+        for (int i = 0; i < widget.initialFiles!.length; i++)
+          _UploadBatchItem(index: i, file: widget.initialFiles![i]),
+      ];
     }
     if (!widget.skipStorageCheck) {
       _calculateStorageUsed();
@@ -97,7 +129,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   }
 
   Future<void> pickFiles() async {
-    if (isUploading) return;
+    if (isUploading || _isConfirmingNomineeKey) return;
     FilePickerResult? result = await FilePicker.platform.pickFiles(
       withData: true,
       allowMultiple: true,
@@ -120,19 +152,24 @@ class FileUploadScreenState extends State<FileUploadScreen> {
       ],
     );
 
+    if (!mounted) return;
     if (result != null) {
       setState(() {
-        selectedFiles = result.files;
-        uploadProgress = {for (var f in result.files) f.name: "Pending"};
-        // New batch selection resets any previous batch key/confirmation
-        _batchOfflineNomineeKey = null;
-        _batchNomineeKeyConfirmed = false;
+        _batchItems = [
+          for (int i = 0; i < result.files.length; i++)
+            _UploadBatchItem(index: i, file: result.files[i]),
+        ];
+        // New batch selection clears any previous batch snapshot
+        _activeBatch = null;
         _lastBatchSummary = null;
       });
     }
   }
 
   Future<bool> _confirmNomineeKeyBeforeUpload(String nomineeKey) async {
+    if (widget.confirmNomineeKeyOverride != null) {
+      return widget.confirmNomineeKeyOverride!(nomineeKey);
+    }
     final bool? confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -178,16 +215,18 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   }
 
   Future<void> uploadFiles() async {
-    if (isUploading || selectedFiles.isEmpty) return;
+    if (isUploading || _isConfirmingNomineeKey || _batchItems.isEmpty) return;
 
-    // Snapshot batch settings at start so UI edits cannot mutate an active batch
-    final List<PlatformFile> batchFiles = List<PlatformFile>.from(selectedFiles);
-    final bool batchEncrypted = isEncrypted;
-    final bool batchInheritable = isEncrypted && isInheritable;
-    final String batchCategory = selectedCategory;
-    final String batchPassword = _passwordController.text;
+    // Initialize or reuse immutable batch config across retries
+    _ActiveBatchConfig batch = _activeBatch ??
+        _ActiveBatchConfig(
+          isEncrypted: isEncrypted,
+          isInheritable: isEncrypted && isInheritable,
+          category: selectedCategory,
+          password: _passwordController.text,
+        );
 
-    if (batchEncrypted && batchPassword.isEmpty) {
+    if (batch.isEncrypted && batch.password.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
             content: Text('Please enter your vault encryption password'),
@@ -197,26 +236,44 @@ class FileUploadScreenState extends State<FileUploadScreen> {
     }
 
     // Generate and confirm nominee key BEFORE any upload starts;
-    // reuse the same confirmed key when retrying a partially failed batch.
-    if (batchEncrypted && batchInheritable) {
-      _batchOfflineNomineeKey ??= _crypto.generateOfflineNomineeKey();
-      if (!_batchNomineeKeyConfirmed) {
-        final confirmed =
-            await _confirmNomineeKeyBeforeUpload(_batchOfflineNomineeKey!);
-        if (!confirmed) {
+    // guard against duplicate submissions during async confirmation.
+    if (batch.isEncrypted && batch.isInheritable) {
+      batch.nomineeKey ??= _crypto.generateOfflineNomineeKey();
+      if (!batch.nomineeKeyConfirmed) {
+        setState(() {
+          _isConfirmingNomineeKey = true;
+        });
+        bool confirmed = false;
+        try {
+          confirmed = await _confirmNomineeKeyBeforeUpload(batch.nomineeKey!);
+        } finally {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Upload cancelled. Save the nominee key to proceed.'),
-                backgroundColor: Colors.orangeAccent,
-              ),
-            );
+            setState(() {
+              _isConfirmingNomineeKey = false;
+            });
+          } else {
+            _isConfirmingNomineeKey = false;
           }
+        }
+        if (!mounted) return;
+        if (!confirmed) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content:
+                  Text('Upload cancelled. Save the nominee key to proceed.'),
+              backgroundColor: Colors.orangeAccent,
+            ),
+          );
           return;
         }
-        _batchNomineeKeyConfirmed = true;
+        batch.nomineeKeyConfirmed = true;
       }
     }
+
+    // Lock batch configuration in memory for this batch and any retries
+    _activeBatch = batch;
+    final List<_UploadBatchItem> itemsSnapshot =
+        List<_UploadBatchItem>.from(_batchItems);
 
     setState(() {
       isUploading = true;
@@ -228,23 +285,21 @@ class FileUploadScreenState extends State<FileUploadScreen> {
     int uncertainCount = 0;
 
     try {
-      for (final file in batchFiles) {
-        final currentStatus = uploadProgress[file.name];
-        // Skip files already completed or uncertainly committed on retries
-        if (currentStatus == 'Completed' || currentStatus == 'Uncertain') {
-          if (currentStatus == 'Completed') {
-            succeededCount++;
-          } else {
-            uncertainCount++;
-          }
+      for (final item in itemsSnapshot) {
+        if (item.status == 'Completed') {
+          succeededCount++;
+          continue;
+        }
+        if (item.status == 'Uncertain') {
+          uncertainCount++;
           continue;
         }
 
-        if (file.bytes == null) {
+        if (item.file.bytes == null) {
           failedCount++;
           if (mounted) {
             setState(() {
-              uploadProgress[file.name] = 'Failed';
+              item.status = 'Failed';
             });
           }
           continue;
@@ -252,80 +307,95 @@ class FileUploadScreenState extends State<FileUploadScreen> {
 
         try {
           await _vaultUploadService.processAndUploadFile(
-            fileBytes: file.bytes!,
-            originalFileName: file.name,
-            isEncrypted: batchEncrypted,
-            category: batchCategory,
-            vaultPassword: batchPassword,
-            isInheritable: batchInheritable,
+            fileBytes: item.file.bytes!,
+            originalFileName: item.file.name,
+            isEncrypted: batch.isEncrypted,
+            category: batch.category,
+            vaultPassword: batch.password,
+            isInheritable: batch.isInheritable,
             batchOfflineNomineeKey:
-                batchInheritable ? _batchOfflineNomineeKey : null,
+                batch.isInheritable ? batch.nomineeKey : null,
             onProgress: (status) {
               if (mounted) {
                 setState(() {
-                  uploadProgress[file.name] = status;
+                  item.status = status;
                 });
               }
             },
           );
+          if (mounted) {
+            setState(() {
+              item.status = 'Completed';
+            });
+          } else {
+            item.status = 'Completed';
+          }
           succeededCount++;
         } on UploadReconciliationException catch (e) {
           if (e.isCommitUncertain) {
             uncertainCount++;
             if (mounted) {
               setState(() {
-                uploadProgress[file.name] = 'Uncertain';
+                item.status = 'Uncertain';
               });
+            } else {
+              item.status = 'Uncertain';
             }
           } else {
             failedCount++;
             if (mounted) {
               setState(() {
-                uploadProgress[file.name] = 'Failed';
+                item.status = 'Failed';
               });
+            } else {
+              item.status = 'Failed';
             }
           }
         } catch (_) {
           failedCount++;
           if (mounted) {
             setState(() {
-              uploadProgress[file.name] = 'Failed';
+              item.status = 'Failed';
             });
+          } else {
+            item.status = 'Failed';
           }
         }
       }
 
-      if (mounted) {
-        if (failedCount == 0 && uncertainCount == 0) {
-          final successMsg = batchEncrypted
-              ? 'All $succeededCount file(s) encrypted & uploaded successfully!'
-              : 'All $succeededCount file(s) uploaded successfully!';
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(successMsg),
-                backgroundColor: Theme.of(context).colorScheme.secondary),
-          );
-          Navigator.pop(context);
-        } else {
-          final summary =
-              'Batch finished — Succeeded: $succeededCount, Failed: $failedCount, Uncertain (check vault before retry): $uncertainCount';
-          setState(() {
-            _lastBatchSummary = summary;
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(summary),
-              backgroundColor: Colors.redAccent,
-              duration: const Duration(seconds: 6),
-            ),
-          );
-        }
+      if (!mounted) return;
+      if (failedCount == 0 && uncertainCount == 0) {
+        _activeBatch = null;
+        final successMsg = batch.isEncrypted
+            ? 'All $succeededCount file(s) encrypted & uploaded successfully!'
+            : 'All $succeededCount file(s) uploaded successfully!';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(successMsg),
+              backgroundColor: Theme.of(context).colorScheme.secondary),
+        );
+        Navigator.pop(context);
+      } else {
+        final summary =
+            'Batch finished — Succeeded: $succeededCount, Failed: $failedCount, Uncertain (check vault before retry): $uncertainCount';
+        setState(() {
+          _lastBatchSummary = summary;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(summary),
+            backgroundColor: Colors.redAccent,
+            duration: const Duration(seconds: 6),
+          ),
+        );
       }
     } finally {
       if (mounted) {
         setState(() {
           isUploading = false;
         });
+      } else {
+        isUploading = false;
       }
     }
   }
@@ -333,9 +403,10 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   @override
   Widget build(BuildContext context) {
     final teal = Theme.of(context).colorScheme.secondary;
+    final bool busy = isUploading || _isConfirmingNomineeKey;
 
     return PopScope(
-      canPop: !isUploading,
+      canPop: !busy,
       child: Scaffold(
         backgroundColor: const Color(0xFF0A0A0A),
         appBar: AppBar(
@@ -346,7 +417,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                   TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           leading: IconButton(
             icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: isUploading ? null : () => Navigator.pop(context),
+            onPressed: busy ? null : () => Navigator.pop(context),
           ),
         ),
         body: AnimatedBackground(
@@ -428,11 +499,11 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // File Selection Area (disabled during active upload)
+                      // File Selection Area (disabled while busy)
                       GestureDetector(
-                        onTap: isUploading ? null : pickFiles,
+                        onTap: busy ? null : pickFiles,
                         child: Opacity(
-                          opacity: isUploading ? 0.5 : 1.0,
+                          opacity: busy ? 0.5 : 1.0,
                           child: Container(
                             width: double.infinity,
                             padding: const EdgeInsets.symmetric(vertical: 40),
@@ -450,9 +521,9 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                                     size: 60, color: teal),
                                 const SizedBox(height: 16),
                                 Text(
-                                  selectedFiles.isEmpty
+                                  _batchItems.isEmpty
                                       ? 'Tap to select files (Bulk Upload)'
-                                      : '${selectedFiles.length} files selected',
+                                      : '${_batchItems.length} files selected',
                                   style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 16,
@@ -465,7 +536,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                         ),
                       ),
 
-                      if (selectedFiles.isNotEmpty) ...[
+                      if (_batchItems.isNotEmpty) ...[
                         const SizedBox(height: 20),
                         const Text('Selected Files',
                             style: TextStyle(
@@ -480,9 +551,8 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                             border: Border.all(color: Colors.white12),
                           ),
                           child: Column(
-                            children: selectedFiles.map((file) {
-                              final status =
-                                  uploadProgress[file.name] ?? "Pending";
+                            children: _batchItems.map((item) {
+                              final status = item.status;
                               Color statusColor = Colors.white54;
                               if (status == "Completed") {
                                 statusColor = Colors.greenAccent;
@@ -500,13 +570,14 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 6.0),
                                 child: Row(
+                                  key: ValueKey('batch_item_${item.index}'),
                                   children: [
                                     const Icon(Icons.insert_drive_file_outlined,
                                         color: Color(0xFFC9A84C), size: 18),
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        file.name,
+                                        item.file.name,
                                         style: const TextStyle(
                                             color: Colors.white, fontSize: 14),
                                         maxLines: 1,
@@ -531,7 +602,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
 
                       const SizedBox(height: 28),
 
-                      // Category Selection (disabled during active upload)
+                      // Category Selection (locked during active/retry batch)
                       const Text('Category',
                           style: TextStyle(
                               color: Colors.white,
@@ -555,7 +626,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                                 child: Text(category),
                               );
                             }).toList(),
-                            onChanged: isUploading
+                            onChanged: _settingsLocked
                                 ? null
                                 : (String? newValue) {
                                     setState(() {
@@ -568,7 +639,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
 
                       const SizedBox(height: 28),
 
-                      // Encryption Toggle (disabled during active upload)
+                      // Encryption Toggle (locked during active/retry batch)
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         activeColor: teal,
@@ -580,7 +651,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                             'Optional AES encryption with your vault password before upload',
                             style: TextStyle(color: Colors.white54)),
                         value: isEncrypted,
-                        onChanged: isUploading
+                        onChanged: _settingsLocked
                             ? null
                             : (bool value) {
                                 setState(() {
@@ -602,7 +673,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                               'Wraps file key with a Nominee Access Key using AES-GCM envelope encryption',
                               style: TextStyle(color: Colors.white54)),
                           value: isInheritable,
-                          onChanged: isUploading
+                          onChanged: _settingsLocked
                               ? null
                               : (bool value) {
                                   setState(() {
@@ -620,7 +691,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                         const SizedBox(height: 10),
                         TextField(
                           controller: _passwordController,
-                          enabled: !isUploading,
+                          enabled: !_settingsLocked,
                           obscureText: _obscurePassword,
                           style: const TextStyle(color: Colors.white),
                           decoration: InputDecoration(
@@ -638,7 +709,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                                 color: const Color(0xFFC9A84C),
                                 size: 20,
                               ),
-                              onPressed: isUploading
+                              onPressed: _settingsLocked
                                   ? null
                                   : () => setState(() =>
                                       _obscurePassword = !_obscurePassword),
@@ -656,8 +727,8 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                       // Upload Button
                       GradientButton(
                         text: isEncrypted ? 'Encrypt & Upload' : 'Upload File',
-                        isLoading: isUploading,
-                        onPressed: (selectedFiles.isEmpty || isUploading)
+                        isLoading: busy,
+                        onPressed: (_batchItems.isEmpty || busy)
                             ? null
                             : uploadFiles,
                       ),
