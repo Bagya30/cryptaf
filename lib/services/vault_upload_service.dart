@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:firebase_core/firebase_core.dart';
 import 'crypto_service.dart';
 import 'cloudinary_service.dart';
 import 'firestore_service.dart';
@@ -8,13 +9,13 @@ import 'firestore_service.dart';
 class UploadReconciliationException implements Exception {
   final String message;
   final String downloadUrl;
-  final bool ambiguousTimeout;
+  final bool isCommitUncertain;
   final Object cause;
 
   UploadReconciliationException({
     required this.message,
     required this.downloadUrl,
-    required this.ambiguousTimeout,
+    required this.isCommitUncertain,
     required this.cause,
   });
 
@@ -23,6 +24,16 @@ class UploadReconciliationException implements Exception {
 }
 
 class VaultUploadService {
+  static const int minNomineeKeyLength = 12;
+  static const Set<String> _definiteFirestoreRejectionCodes = {
+    'permission-denied',
+    'unauthenticated',
+    'invalid-argument',
+    'failed-precondition',
+    'out-of-range',
+    'not-found',
+  };
+
   final CryptoService _crypto;
   final Future<String?> Function(
       String fileName, Uint8List bytes, String resourceType) _uploadBlob;
@@ -98,6 +109,40 @@ class VaultUploadService {
         _onOrphanedUpload = onOrphanedUpload,
         _firestoreTimeout = firestoreTimeout;
 
+  /// Validates an Offline Access Key before any upload or wrapping occurs.
+  /// Generated keys from [CryptoService.generateOfflineNomineeKey] are 12
+  /// CSPRNG characters over a 64-symbol alphabet (~72 bits of entropy).
+  static String validateOfflineNomineeKey(String? key) {
+    if (key == null || key.isEmpty) {
+      throw ArgumentError(
+          'Missing Nominee Offline Access Key. Inheritance upload aborted.');
+    }
+    if (key != key.trim() || RegExp(r'\s').hasMatch(key)) {
+      throw ArgumentError(
+          'Nominee Offline Access Key must not contain whitespace.');
+    }
+    if (key.length < minNomineeKeyLength) {
+      throw ArgumentError(
+          'Nominee Offline Access Key must be at least $minNomineeKeyLength characters.');
+    }
+    if (key.split('').toSet().length < 4) {
+      throw ArgumentError(
+          'Nominee Offline Access Key has insufficient character diversity.');
+    }
+    return key;
+  }
+
+  /// Returns true only when [error] provides reliable evidence that Firestore
+  /// rejected the write before committing. Unknown network/backend failures
+  /// and timeouts return false (treated as ambiguous).
+  static bool isDefiniteFirestoreFailure(Object error) {
+    if (error is TimeoutException) return false;
+    if (error is FirebaseException) {
+      return _definiteFirestoreRejectionCodes.contains(error.code);
+    }
+    return false;
+  }
+
   /// Decrypts owner-downloaded bytes using explicit metadata selection.
   /// Never falls back to CBC when GCM envelope metadata is present or
   /// [isInheritable] is true.
@@ -157,13 +202,9 @@ class VaultUploadService {
     if (isEncrypted && vaultPassword.isEmpty) {
       throw ArgumentError('Vault encryption password is required.');
     }
-    if (isEncrypted && isInheritable) {
-      final trimmedKey = batchOfflineNomineeKey?.trim() ?? '';
-      if (trimmedKey.length < 8) {
-        throw ArgumentError(
-            'Missing or invalid Nominee Offline Access Key (minimum 8 characters required for inheritance upload).');
-      }
-    }
+    final String? validatedNomineeKey = (isEncrypted && isInheritable)
+        ? validateOfflineNomineeKey(batchOfflineNomineeKey)
+        : null;
 
     onProgress?.call("Encrypting...");
 
@@ -175,7 +216,6 @@ class VaultUploadService {
 
     if (isEncrypted) {
       if (isInheritable) {
-        final trimmedNomineeKey = batchOfflineNomineeKey!.trim();
         salt = _crypto.generateSalt();
         final rawDEK = _crypto.generateDEK();
         final encResult =
@@ -183,7 +223,7 @@ class VaultUploadService {
         bytesToUpload = encResult.ciphertext;
         iv = encResult.ivBase64;
 
-        final nomineeKey = _crypto.deriveKey(trimmedNomineeKey, salt);
+        final nomineeKey = _crypto.deriveKey(validatedNomineeKey!, salt);
         final nomineeWrapResult = _crypto.encryptFileGCM(
             utf8.encode(rawDEK), nomineeKey,
             saltBase64: salt);
@@ -247,28 +287,24 @@ class VaultUploadService {
         nomineeWrappedDEK: nomineeWrappedDEK,
         ownerWrappedDEK: ownerWrappedDEK,
       ).timeout(_firestoreTimeout);
-    } on TimeoutException catch (e) {
-      // Ambiguous timeout: Firestore write may have succeeded server-side.
-      // Do NOT delete the uploaded blob.
-      throw UploadReconciliationException(
-        message:
-            'Firestore save timed out after blob upload ($originalFileName). Check vault before retrying; blob cleanup skipped to avoid data loss.',
-        downloadUrl: downloadUrl,
-        ambiguousTimeout: true,
-        cause: e,
-      );
     } catch (e) {
-      // Definite Firestore failure: record was not committed.
-      // Client-side Cloudinary deletion is disabled (no admin API secret on client).
-      final orphanHandler = _onOrphanedUpload;
-      if (orphanHandler != null) {
-        await orphanHandler(downloadUrl);
+      final definite = isDefiniteFirestoreFailure(e);
+      if (definite) {
+        // Definite rejection before commit: record was not saved.
+        // Client-side Cloudinary deletion is disabled (requires authenticated
+        // Cloud Function cleanup); notify optional reconciliation hook only
+        // when commit failure is definite.
+        final orphanHandler = _onOrphanedUpload;
+        if (orphanHandler != null) {
+          await orphanHandler(downloadUrl);
+        }
       }
       throw UploadReconciliationException(
-        message:
-            'Firestore metadata save failed for $originalFileName after blob upload: $e',
+        message: definite
+            ? 'Firestore metadata save was rejected for $originalFileName after blob upload: $e'
+            : 'Firestore save status is uncertain for $originalFileName after blob upload ($e). Check vault before retrying; blob cleanup skipped.',
         downloadUrl: downloadUrl,
-        ambiguousTimeout: false,
+        isCommitUncertain: !definite,
         cause: e,
       );
     }

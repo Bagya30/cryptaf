@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/vault_upload_service.dart';
@@ -204,7 +205,14 @@ void main() {
         },
       );
 
-      for (final badKey in <String?>[null, '', '   ', 'short']) {
+      for (final badKey in <String?>[
+        null,
+        '',
+        '   ',
+        'short',
+        'aaaaaaaaaaaa',
+        'with space123'
+      ]) {
         await expectLater(
           service.processAndUploadFile(
             fileBytes: Uint8List.fromList([1, 2, 3]),
@@ -220,6 +228,19 @@ void main() {
       }
       expect(uploadCalls, equals(0));
       expect(saveCalls, equals(0));
+    });
+
+    test('Generated nominee key meets length, charset, and diversity validation',
+        () {
+      const allowedAlphabet =
+          'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#%^&*';
+      final keys = List.generate(5, (_) => crypto.generateOfflineNomineeKey());
+      for (final key in keys) {
+        expect(key.length, equals(12));
+        expect(key.split('').every(allowedAlphabet.contains), isTrue);
+        expect(VaultUploadService.validateOfflineNomineeKey(key), equals(key));
+      }
+      expect(keys.toSet().length, greaterThan(1));
     });
 
     test('Wrong keys, tampered ciphertext, and malformed metadata fail safely without CBC fallback',
@@ -429,11 +450,11 @@ void main() {
     });
 
     test(
-        'Firestore definite failure triggers orphan hook while ambiguous timeout does NOT',
+        'Firestore definite rejection triggers orphan hook while timeout and unknown failures remain uncertain',
         () async {
       final orphanedUrls = <String>[];
 
-      // Definite Firestore failure
+      // Definite Firestore failure (permission-denied)
       final definiteFailService = VaultUploadService(
         crypto: crypto,
         uploadBlob: (_, __, ___) async => 'https://example.invalid/orphan1.enc',
@@ -450,7 +471,8 @@ void main() {
           nomineeWrappedDEK,
           ownerWrappedDEK,
         }) async {
-          throw StateError('permission-denied');
+          throw FirebaseException(
+              plugin: 'cloud_firestore', code: 'permission-denied');
         },
         onOrphanedUpload: (url) async => orphanedUrls.add(url),
       );
@@ -464,8 +486,47 @@ void main() {
           vaultPassword: 'pass',
         ),
         throwsA(predicate<UploadReconciliationException>(
-            (e) => e.ambiguousTimeout == false && e.downloadUrl.contains('orphan1.enc'))),
+            (e) => !e.isCommitUncertain && e.downloadUrl.contains('orphan1.enc'))),
       );
+      expect(orphanedUrls, equals(['https://example.invalid/orphan1.enc']));
+
+      // Ambiguous non-timeout failure (unknown/unavailable network error)
+      final ambiguousNetworkService = VaultUploadService(
+        crypto: crypto,
+        uploadBlob: (_, __, ___) async =>
+            'https://example.invalid/uncertain-net.enc',
+        saveMetadata: ({
+          required fileName,
+          required fileType,
+          required isEncrypted,
+          required downloadUrl,
+          required sizeBytes,
+          required category,
+          salt,
+          iv,
+          required isInheritable,
+          nomineeWrappedDEK,
+          ownerWrappedDEK,
+        }) async {
+          throw FirebaseException(
+              plugin: 'cloud_firestore', code: 'unavailable');
+        },
+        onOrphanedUpload: (url) async => orphanedUrls.add(url),
+      );
+
+      await expectLater(
+        ambiguousNetworkService.processAndUploadFile(
+          fileBytes: Uint8List.fromList([1, 2, 3]),
+          originalFileName: 'net.txt',
+          isEncrypted: true,
+          category: 'Documents',
+          vaultPassword: 'pass',
+        ),
+        throwsA(predicate<UploadReconciliationException>((e) =>
+            e.isCommitUncertain &&
+            e.downloadUrl.contains('uncertain-net.enc'))),
+      );
+      // Must NOT treat unavailable as definite failure
       expect(orphanedUrls, equals(['https://example.invalid/orphan1.enc']));
 
       // Ambiguous timeout
@@ -499,8 +560,8 @@ void main() {
           category: 'Documents',
           vaultPassword: 'pass',
         ),
-        throwsA(predicate<UploadReconciliationException>(
-            (e) => e.ambiguousTimeout == true && e.downloadUrl.contains('maybe-saved.enc'))),
+        throwsA(predicate<UploadReconciliationException>((e) =>
+            e.isCommitUncertain && e.downloadUrl.contains('maybe-saved.enc'))),
       );
       // Must NOT add maybe-saved.enc to orphanedUrls
       expect(orphanedUrls, equals(['https://example.invalid/orphan1.enc']));
