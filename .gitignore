@@ -16,11 +16,6 @@ migrate_working_dir/
 *.iws
 .idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id
@@ -29,6 +24,7 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
+build/
 /build/
 
 # Symbolication related
@@ -44,8 +40,16 @@ app.*.map.json
 
 # Environment Variables
 .env
+.env.*
+!.env.example
 web/.env
-node_modules
+
+# Node / Generated / Test Artifacts
+node_modules/
+**/node_modules/
+node.zip
+Test Results/
+Vulnerability Test Results/
 automation/data/test_data.json
 test_live.js
 dump_logs.js
