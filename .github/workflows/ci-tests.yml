@@ -53,6 +53,7 @@ jobs:
           set +e
           START_MS=$(date +%s%3N)
           flutter test --machine \
+            test/helpers_test.dart \
             test/crypto_test.dart \
             test/totp_test.dart \
             test/inactivity_timer_test.dart \
