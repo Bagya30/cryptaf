@@ -15,6 +15,7 @@ import 'package:cryptaf/screens/nominee_portal_screen.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_performance/firebase_performance.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:ui';
 import 'package:cryptaf/services/firestore_service.dart';
@@ -62,8 +63,25 @@ void main() async {
         'Cloudinary uploads will fail.');
   }
 
+  const bool useFirebaseEmulator =
+      bool.fromEnvironment('USE_FIREBASE_EMULATOR', defaultValue: false);
+
   try {
-    if (kIsWeb) {
+    if (useFirebaseEmulator) {
+      await Firebase.initializeApp(
+        options: const FirebaseOptions(
+          apiKey: 'demo-api-key',
+          authDomain: 'demo-cryptaf.firebaseapp.com',
+          projectId: 'demo-cryptaf',
+          storageBucket: 'demo-cryptaf.appspot.com',
+          messagingSenderId: '000000000000',
+          appId: '1:000000000000:web:democryptaf',
+        ),
+      );
+      await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
+      FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
+      debugPrint('[FIREBASE] Connected to local emulators (demo-cryptaf)');
+    } else if (kIsWeb) {
       await Firebase.initializeApp(
         options: const FirebaseOptions(
           apiKey: 'AIzaSyBmY13cGGOTJf-20YOGgB8SMONnscYzWDQ',
