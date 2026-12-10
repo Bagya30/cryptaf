@@ -270,7 +270,11 @@ export default function App() {
         onTouchStart={() => monitorRef.current?.reset()}
       >
         <DashboardScreen
+          uid={user.uid}
           userEmail={user.email || user.uid}
+          onLockNow={() =>
+            setSession((prev) => ({ ...prev, pinUnlocked: false }))
+          }
           onSignOut={handleSignOut}
         />
       </View>

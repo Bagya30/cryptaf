@@ -1,19 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
+import { GradientButton } from '../components/GradientButton';
+import {
+  isBiometricAvailable,
+  isBiometricEnabled,
+  isPinConfigured,
+  setBiometricEnabled,
+  setVaultPin,
+} from '../services/pinBiometricService';
 import { CryptafColors } from '../theme/cryptafTheme';
 
 interface Props {
+  uid: string;
   userEmail: string;
+  onLockNow: () => void;
   onSignOut: () => void;
 }
 
@@ -90,8 +102,67 @@ const QUICK_MODULES = [
   },
 ];
 
-export const DashboardScreen: React.FC<Props> = ({ userEmail, onSignOut }) => {
+export const DashboardScreen: React.FC<Props> = ({
+  uid,
+  userEmail,
+  onLockNow,
+  onSignOut,
+}) => {
   const [activeTab, setActiveTab] = useState<TabKey>('vault');
+  const [pinConfigured, setPinConfigured] = useState(false);
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [bioEnabled, setBioEnabled] = useState(false);
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const [hasPin, avail, enabled] = await Promise.all([
+        isPinConfigured(uid),
+        isBiometricAvailable(),
+        isBiometricEnabled(uid),
+      ]);
+      setPinConfigured(hasPin);
+      setBioAvailable(avail);
+      setBioEnabled(enabled);
+    })();
+  }, [uid]);
+
+  const handleSavePin = async () => {
+    if (!/^[0-9]{4,6}$/.test(newPin)) {
+      Alert.alert('Invalid PIN', 'PIN must be 4 to 6 digits.');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      Alert.alert('Mismatch', 'PIN and confirmation do not match.');
+      return;
+    }
+    setSavingPin(true);
+    try {
+      await setVaultPin(uid, newPin);
+      setPinConfigured(true);
+      setNewPin('');
+      setConfirmPin('');
+      Alert.alert('PIN Saved', 'Your UID-scoped PBKDF2 Vault PIN is active.');
+    } catch (err: any) {
+      Alert.alert('PIN Error', err?.message || String(err));
+    } finally {
+      setSavingPin(false);
+    }
+  };
+
+  const handleToggleBiometrics = async (next: boolean) => {
+    if (next && !pinConfigured) {
+      Alert.alert(
+        'Set PIN First',
+        'Configure a 4 to 6 digit Vault PIN before enabling biometric unlock.'
+      );
+      return;
+    }
+    await setBiometricEnabled(uid, next);
+    setBioEnabled(next);
+  };
 
   const notifyPendingModule = (title: string, flutterSource: string) => {
     Alert.alert(
@@ -257,11 +328,82 @@ export const DashboardScreen: React.FC<Props> = ({ userEmail, onSignOut }) => {
             'Will store and decrypt user-encrypted credentials using the migrated Cryptaf CryptoService.'
           )
         ) : (
-          renderPendingTab(
-            'Profile & Security Settings',
-            'lib/screens/profile_screen.dart + lib/screens/security_settings_screen.dart',
-            'Will manage TOTP 2FA, PIN/Biometric lock, inactivity timeout, GDPR/Terms, and account controls.'
-          )
+          <View style={styles.pendingTabWrap}>
+            <GlassContainer style={{ marginBottom: 16 }}>
+              <Text style={styles.pendingTitle}>Account &amp; Security</Text>
+              <Text style={styles.profileEmail}>{userEmail}</Text>
+              <Text style={styles.profileUid}>UID: {uid}</Text>
+            </GlassContainer>
+
+            <GlassContainer style={{ marginBottom: 16 }}>
+              <View style={styles.settingRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.settingTitle}>Vault PIN Lock</Text>
+                  <Text style={styles.settingSub}>
+                    {pinConfigured
+                      ? 'Configured (PBKDF2-HMAC-SHA256)'
+                      : 'Not configured'}
+                  </Text>
+                </View>
+                {pinConfigured ? (
+                  <TouchableOpacity
+                    style={styles.lockNowBtn}
+                    onPress={onLockNow}
+                  >
+                    <Text style={styles.lockNowText}>Lock Now</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              <TextInput
+                style={styles.pinField}
+                placeholder="New PIN (4-6 digits)"
+                placeholderTextColor={CryptafColors.textSubtle}
+                keyboardType="number-pad"
+                secureTextEntry
+                maxLength={6}
+                value={newPin}
+                onChangeText={setNewPin}
+              />
+              <TextInput
+                style={styles.pinField}
+                placeholder="Confirm PIN"
+                placeholderTextColor={CryptafColors.textSubtle}
+                keyboardType="number-pad"
+                secureTextEntry
+                maxLength={6}
+                value={confirmPin}
+                onChangeText={setConfirmPin}
+              />
+              <GradientButton
+                text={pinConfigured ? 'Update Vault PIN' : 'Enable Vault PIN'}
+                isLoading={savingPin}
+                onPressed={handleSavePin}
+              />
+            </GlassContainer>
+
+            <GlassContainer>
+              <View style={styles.settingRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.settingTitle}>Biometric Unlock</Text>
+                  <Text style={styles.settingSub}>
+                    {bioAvailable
+                      ? 'Device biometrics available'
+                      : 'No enrolled device biometrics detected'}
+                  </Text>
+                </View>
+                <Switch
+                  value={bioEnabled}
+                  disabled={!bioAvailable}
+                  onValueChange={handleToggleBiometrics}
+                  trackColor={{
+                    false: 'rgba(255,255,255,0.15)',
+                    true: CryptafColors.gold,
+                  }}
+                />
+              </View>
+            </GlassContainer>
+          </View>
         )}
       </ScrollView>
 
@@ -569,5 +711,54 @@ const styles = StyleSheet.create({
   navLabel: {
     color: CryptafColors.textMuted,
     fontSize: 11,
+  },
+  profileEmail: {
+    color: CryptafColors.gold,
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 6,
+  },
+  profileUid: {
+    color: CryptafColors.textMuted,
+    fontSize: 11,
+    marginTop: 4,
+  },
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  settingTitle: {
+    color: CryptafColors.white,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  settingSub: {
+    color: CryptafColors.textMuted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  lockNowBtn: {
+    borderColor: CryptafColors.gold,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  lockNowText: {
+    color: CryptafColors.gold,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pinField: {
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderColor: CryptafColors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: 10,
+    color: CryptafColors.white,
+    paddingHorizontal: 12,
+    height: 46,
+    marginBottom: 12,
   },
 });
