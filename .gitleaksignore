@@ -1,0 +1,3 @@
+# Exact historical false-positive fingerprint for RFC 6238 test vector in commit cef2eeb2
+# (Removed from current source tree in 64c49e24)
+cef2eeb2bfb3f125571f164f0f7b138d08fe959d:expo-app/test/phase2.test.js:generic-api-key:12

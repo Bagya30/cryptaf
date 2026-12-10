@@ -271,13 +271,13 @@ export const DashboardScreen: React.FC<Props> = ({
                 />
               </View>
               <View style={styles.vaultCardCenter}>
-                <Text style={styles.vaultSecuredTitle}>VAULT SECURED</Text>
+                <Text style={styles.vaultSecuredTitle}>VAULT FOUNDATION</Text>
                 <Text style={styles.vaultSyncText}>
-                  UI Foundation — Firestore sync pending
+                  Auth verified — Firestore vault sync pending
                 </Text>
                 <View style={styles.securedPill}>
                   <View style={styles.securedDot} />
-                  <Text style={styles.securedPillText}>SECURED</Text>
+                  <Text style={styles.securedPillText}>CRYPTO READY</Text>
                 </View>
               </View>
               <View style={styles.scoreRing}>
