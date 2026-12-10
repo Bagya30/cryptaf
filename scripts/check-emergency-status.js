@@ -1,16 +1,34 @@
 const admin = require('firebase-admin');
+const crypto = require('crypto');
+
+function hashIdentifier(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 12);
+}
+
+function parseTimestampStrict(raw) {
+  if (raw == null) return null;
+  if (typeof raw.toDate === 'function') {
+    const d = raw.toDate();
+    return d instanceof Date && Number.isFinite(d.getTime()) ? d : null;
+  }
+  if (typeof raw === 'object' && typeof raw.seconds === 'number' && Number.isFinite(raw.seconds)) {
+    const ns = raw.nanoseconds == null ? 0 : raw.nanoseconds;
+    if (typeof ns !== 'number' || !Number.isFinite(ns) || ns < 0 || ns >= 1e9) {
+      return null;
+    }
+    const ms = raw.seconds * 1000 + Math.floor(ns / 1e6);
+    const d = new Date(ms);
+    return Number.isFinite(d.getTime()) ? d : null;
+  }
+  return null;
+}
 
 function resolveEffectiveDeadline(infoData) {
   if (!infoData || infoData.emergencyEnabled !== true) return null;
 
   if (infoData.emergencyResetAt != null) {
-    let resetDate = null;
-    if (typeof infoData.emergencyResetAt.toDate === 'function') {
-      resetDate = infoData.emergencyResetAt.toDate();
-    } else if (typeof infoData.emergencyResetAt.seconds === 'number') {
-      resetDate = new Date(infoData.emergencyResetAt.seconds * 1000);
-    }
-    if (!resetDate || Number.isNaN(resetDate.getTime())) return null;
+    const resetDate = parseTimestampStrict(infoData.emergencyResetAt);
+    if (!resetDate) return null;
 
     const hours = infoData.emergencyDurationHours;
     if (!Number.isInteger(hours) || hours <= 0 || hours > 87600) {
@@ -21,25 +39,67 @@ function resolveEffectiveDeadline(infoData) {
 
   // Legacy fallback only when emergencyResetAt is absent
   if (infoData.emergencyDeadline != null) {
-    let deadlineDate = null;
-    if (typeof infoData.emergencyDeadline.toDate === 'function') {
-      deadlineDate = infoData.emergencyDeadline.toDate();
-    } else if (typeof infoData.emergencyDeadline.seconds === 'number') {
-      deadlineDate = new Date(infoData.emergencyDeadline.seconds * 1000);
-    }
-    if (deadlineDate && !Number.isNaN(deadlineDate.getTime())) {
-      return deadlineDate;
-    }
+    return parseTimestampStrict(infoData.emergencyDeadline);
   }
 
   return null;
+}
+
+function validateEmailJsConfig() {
+  const required = [
+    'EMAILJS_SERVICE_ID',
+    'EMAILJS_TEMPLATE_ID_DEFAULT',
+    'EMAILJS_USER_ID',
+    'EMAILJS_PRIVATE_KEY',
+  ];
+  const missing = required.filter((k) => !process.env[k] || !process.env[k].trim());
+  if (missing.length > 0) {
+    throw new Error(`Missing required EmailJS configuration: ${missing.join(', ')}`);
+  }
+  return {
+    serviceId: process.env.EMAILJS_SERVICE_ID.trim(),
+    templateId: process.env.EMAILJS_TEMPLATE_ID_DEFAULT.trim(),
+    userId: process.env.EMAILJS_USER_ID.trim(),
+    privateKey: process.env.EMAILJS_PRIVATE_KEY.trim(),
+  };
+}
+
+async function runTx(db, fn) {
+  if (typeof db.runTransaction === 'function') {
+    return db.runTransaction(fn);
+  }
+  // Fallback for minimal mock DBs without runTransaction
+  const tx = {
+    get: (ref) => ref.get(),
+    set: (ref, data, opts) => ref.set(data, opts),
+    update: (ref, data) => ref.update(data),
+  };
+  return fn(tx);
 }
 
 async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
   console.log('Starting Emergency Status Check...');
 
   let db = dbMock;
-  let customFetch = fetchMock || (typeof fetch !== 'undefined' ? fetch : null);
+  const customFetch = fetchMock || (typeof fetch !== 'undefined' ? fetch : null);
+
+  let emailConfig;
+  if (!fetchMock) {
+    try {
+      emailConfig = validateEmailJsConfig();
+    } catch (cfgErr) {
+      console.error(cfgErr.message);
+      if (!dbMock) process.exit(1);
+      throw cfgErr;
+    }
+  } else {
+    emailConfig = {
+      serviceId: process.env.EMAILJS_SERVICE_ID || 'test_service',
+      templateId: process.env.EMAILJS_TEMPLATE_ID_DEFAULT || 'test_template',
+      userId: process.env.EMAILJS_USER_ID || 'test_user',
+      privateKey: process.env.EMAILJS_PRIVATE_KEY || 'test_private_key',
+    };
+  }
 
   if (!dbMock) {
     try {
@@ -47,37 +107,24 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
         const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
         if (admin.apps.length === 0) {
           admin.initializeApp({
-            credential: admin.credential.cert(serviceAccount)
+            credential: admin.credential.cert(serviceAccount),
           });
         }
-      } else {
-        if (admin.apps.length === 0) {
-          admin.initializeApp();
-        }
+      } else if (admin.apps.length === 0) {
+        admin.initializeApp();
       }
       console.log('Firebase Admin initialized successfully.');
       db = admin.firestore();
     } catch (error) {
-      console.error('Failed to parse FIREBASE_SERVICE_ACCOUNT or initialize Firebase Admin:', error);
+      console.error('Failed to initialize Firebase Admin:', error.message);
       process.exit(1);
     }
-  }
-
-  const EMAILJS_SERVICE_ID = process.env.EMAILJS_SERVICE_ID || 'mock_service_id';
-  const EMAILJS_TEMPLATE_ID = process.env.EMAILJS_TEMPLATE_ID_DEFAULT || 'mock_template_id';
-  const EMAILJS_USER_ID = process.env.EMAILJS_USER_ID || 'mock_user_id';
-  const EMAILJS_PRIVATE_KEY = process.env.EMAILJS_PRIVATE_KEY || 'mock_private_key';
-
-  if (!process.env.EMAILJS_SERVICE_ID && !fetchMock) {
-    console.warn('EmailJS environment variables are missing. Emails will not be sent.');
   }
 
   let hasErrors = false;
 
   try {
-    const usersRef = db.collection('users');
-    const snapshot = await usersRef.get();
-
+    const snapshot = await db.collection('users').get();
     if (snapshot.empty) {
       console.log('No users found.');
       return;
@@ -87,133 +134,176 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
     console.log(`Checking ${snapshot.size} total users...`);
 
     for (const doc of snapshot.docs) {
+      const userTag = hashIdentifier(doc.id);
       const data = doc.data();
-      const userName = data.name || data.email || 'User';
+      const userName = data.name || 'Vault Owner';
 
-      // Load authoritative info document
       const infoRef = doc.ref.collection('publicMeta').doc('info');
       const infoSnapshot = await infoRef.get();
-
-      if (!infoSnapshot.exists) {
-        continue;
-      }
+      if (!infoSnapshot.exists) continue;
 
       const infoData = infoSnapshot.data();
-
-      if (infoData.emergencyEnabled !== true) {
-        console.log(`User ${doc.id} - emergencyEnabled is false or missing. Skipping...`);
-        continue;
-      }
+      if (infoData.emergencyEnabled !== true) continue;
 
       const deadlineDate = resolveEffectiveDeadline(infoData);
       if (!deadlineDate) {
-        console.log(`User ${doc.id} - Missing or invalid emergency deadline/reset anchor. Skipping...`);
+        console.log(`User [${userTag}] - Missing or invalid emergency deadline/reset anchor. Skipping.`);
         continue;
       }
 
-      const deadlineEpoch = deadlineDate.getTime();
-      const isExpired = now >= deadlineDate;
+      const cycleMs = deadlineDate.getTime();
+      if (now < deadlineDate) {
+        continue;
+      }
 
-      console.log(`User ${doc.id} - Deadline: ${deadlineDate.toISOString()}. Now: ${now.toISOString()}.`);
-      
-      if (isExpired) {
-        console.log(`User ${doc.id} timer EXPIRED.`);
-        
-        // 1. Fetch nominees
-        const nomineesSnapshot = await doc.ref.collection('nominees').get();
-        console.log(`Found ${nomineesSnapshot.size} nominees for user ${doc.id}.`);
+      const nomineesSnapshot = await doc.ref.collection('nominees').get();
+      const processedEmails = new Set();
 
-        // 2. Send email to each nominee (with per-nominee retry tracking)
-        const processedEmails = new Set();
-        
-        for (const nomineeDoc of nomineesSnapshot.docs) {
-          const nomineeData = nomineeDoc.data();
-          if (nomineeData.migratedToCanonical === true) continue;
-          
-          const nomineeEmail = nomineeData.email;
-          if (!nomineeEmail) continue;
-          
-          const normalizedEmail = nomineeEmail.toLowerCase().trim();
-          if (processedEmails.has(normalizedEmail)) continue;
-          processedEmails.add(normalizedEmail);
-          
-          const notifiedMap = nomineeData.notifiedDeadlines || {};
+      for (const nomineeDoc of nomineesSnapshot.docs) {
+        const nomineeData = nomineeDoc.data();
+        if (nomineeData.migratedToCanonical === true) continue;
 
-          // Idempotency check: has this nominee already been notified for THIS EXACT deadline?
-          if (notifiedMap[deadlineEpoch] === true) {
-            console.log(`User ${doc.id} - Nominee ${nomineeEmail} already notified for deadline ${deadlineEpoch}. Skipping.`);
-            continue;
-          }
+        const nomineeEmail = nomineeData.email;
+        if (typeof nomineeEmail !== 'string' || !nomineeEmail.trim()) continue;
 
-          if (EMAILJS_SERVICE_ID) {
-            console.log(`Sending email to nominee: ${nomineeEmail}`);
-            
-            const message = `The vault owner (${userName}) has been inactive and emergency access has been granted. Eligible inherited files are now available. Visit https://cryptaf-36296.web.app/nominee-access?vaultOwner=${doc.id} to request access.`;
-            
-            const payload = {
-              service_id: EMAILJS_SERVICE_ID,
-              template_id: EMAILJS_TEMPLATE_ID,
-              user_id: EMAILJS_USER_ID,
-              accessToken: EMAILJS_PRIVATE_KEY,
-              template_params: {
-                email: nomineeEmail,
-                message: message,
-                passcode: message
-              }
-            };
+        const normalizedEmail = nomineeEmail.toLowerCase().trim();
+        if (processedEmails.has(normalizedEmail)) continue;
+        processedEmails.add(normalizedEmail);
 
+        const emailHash = crypto.createHash('sha256').update(normalizedEmail).digest('hex').slice(0, 24);
+        const outboxId = `${cycleMs}_${emailHash}`;
+        const outboxRef = doc.ref.collection('notificationOutbox').doc(outboxId);
+        const nomineeRef = doc.ref.collection('nominees').doc(nomineeDoc.id);
+
+        // Transactional claim before any external HTTP call
+        let claimed = false;
+        try {
+          claimed = await runTx(db, async (tx) => {
+            const latestInfoSnap = await tx.get(infoRef);
+            if (!latestInfoSnap.exists) return false;
+            const latestInfo = latestInfoSnap.data();
+            const latestDeadline = resolveEffectiveDeadline(latestInfo);
+            if (!latestDeadline || latestDeadline.getTime() !== cycleMs || new Date() < latestDeadline) {
+              return false;
+            }
+
+            const latestNomSnap = await tx.get(nomineeRef);
+            if (!latestNomSnap.exists) return false;
+            const latestNom = latestNomSnap.data();
+            if (!latestNom || latestNom.migratedToCanonical === true) return false;
+            if (typeof latestNom.email !== 'string' || latestNom.email.toLowerCase().trim() !== normalizedEmail) {
+              return false;
+            }
+
+            const notifiedMap = latestNom.notifiedDeadlines || {};
+            if (notifiedMap[cycleMs] === true) return false;
+
+            const outboxSnap = await tx.get(outboxRef);
+            if (outboxSnap.exists) return false;
+
+            await tx.set(outboxRef, {
+              status: 'claimed',
+              cycleMs,
+              claimedAt: new Date().toISOString(),
+            }, { merge: false });
+            return true;
+          });
+        } catch (claimErr) {
+          console.error(`User [${userTag}] - Outbox claim error:`, claimErr.message);
+          hasErrors = true;
+          continue;
+        }
+
+        if (!claimed) continue;
+
+        // Revalidate state immediately before external HTTP request
+        const preSendInfoSnap = await infoRef.get();
+        const preSendDeadline = preSendInfoSnap.exists ? resolveEffectiveDeadline(preSendInfoSnap.data()) : null;
+        if (!preSendDeadline || preSendDeadline.getTime() !== cycleMs) {
+          await outboxRef.set({ status: 'aborted_state_changed', cycleMs }, { merge: true });
+          continue;
+        }
+
+        const message = `The vault owner (${userName}) has been inactive and emergency access has been granted. Eligible inherited files are now available. Visit https://cryptaf-36296.web.app/nominee-access?vaultOwner=${doc.id} to request access.`;
+        const payload = {
+          service_id: emailConfig.serviceId,
+          template_id: emailConfig.templateId,
+          user_id: emailConfig.userId,
+          accessToken: emailConfig.privateKey,
+          template_params: {
+            email: nomineeEmail,
+            message,
+            passcode: message,
+          },
+        };
+
+        try {
+          if (!customFetch) throw new Error('Fetch API not available');
+          const response = await customFetch('https://api.emailjs.com/api/v1.0/email/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+
+          if (response.ok) {
             try {
-              if (!customFetch) throw new Error('Fetch API not available');
-              
-              const response = await customFetch('https://api.emailjs.com/api/v1.0/email/send', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-              });
-              
-              if (response.ok) {
-                console.log(`Successfully sent email to ${nomineeEmail}.`);
-                // Mark success for this specific deadline
-                await nomineeDoc.ref.set({
-                  notifiedDeadlines: {
-                    [deadlineEpoch]: true
-                  }
-                }, { merge: true });
-                console.log(`Recorded notification success for nominee ${nomineeEmail}.`);
-              } else {
-                let text = '';
-                if (response.text) text = await response.text();
-                console.error(`Failed to send email to ${nomineeEmail}: ${response.status} - ${text}`);
-                hasErrors = true;
-                // DO NOT write success marker, allows retry on next run.
-              }
-            } catch (emailErr) {
-              console.error(`Exception sending email to ${nomineeEmail}:`, emailErr);
-              hasErrors = true;
-              // DO NOT write success marker, allows retry on next run.
+              await outboxRef.set({ status: 'sent', sentAt: new Date().toISOString() }, { merge: true });
+              await nomineeRef.set({ notifiedDeadlines: { [cycleMs]: true } }, { merge: true });
+            } catch (postErr) {
+              // Email succeeded; do not mark for automatic resend (manual reconciliation)
+              console.error(`User [${userTag}] - Email sent but post-send Firestore update failed (manual reconciliation required):`, postErr.message);
             }
           } else {
-             console.log(`Skipping email for nominee ${nomineeDoc.id} - missing email`);
+            const isDefiniteRejection = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429;
+            await outboxRef.set({
+              status: isDefiniteRejection ? 'rejected' : 'uncertain',
+              httpStatus: response.status,
+              updatedAt: new Date().toISOString(),
+            }, { merge: true });
+            console.error(`User [${userTag}] - EmailJS returned HTTP ${response.status} (${isDefiniteRejection ? 'definite rejection' : 'uncertain delivery'}).`);
+            hasErrors = true;
           }
+        } catch (emailErr) {
+          try {
+            await outboxRef.set({
+              status: 'uncertain',
+              errorType: emailErr.name || 'NetworkError',
+              updatedAt: new Date().toISOString(),
+            }, { merge: true });
+          } catch (_) {
+            // Best-effort uncertain marker
+          }
+          console.error(`User [${userTag}] - Uncertain email delivery exception:`, emailErr.message);
+          hasErrors = true;
         }
-        
-        // Update emergencyStatus conditionally (informational only)
-        if (infoData.emergencyStatus !== 'expired') {
-          await infoRef.set({ emergencyStatus: 'expired' }, { merge: true });
-        }
-
-      } else {
-         console.log(`User ${doc.id} timer has NOT expired yet.`);
       }
+
+      // Conditional emergencyStatus update inside transaction confirming cycleMs is still current
+      await runTx(db, async (tx) => {
+        const latestSnap = await tx.get(infoRef);
+        if (!latestSnap.exists) return;
+        const latestInfo = latestSnap.data();
+        const latestDeadline = resolveEffectiveDeadline(latestInfo);
+        if (
+          latestInfo.emergencyEnabled === true &&
+          latestDeadline &&
+          latestDeadline.getTime() === cycleMs &&
+          new Date() >= latestDeadline &&
+          latestInfo.emergencyStatus !== 'expired'
+        ) {
+          await tx.set(infoRef, { emergencyStatus: 'expired' }, { merge: true });
+        }
+      });
     }
+
     console.log('Emergency Status Check complete.');
     if (hasErrors) {
-      throw new Error('One or more emails failed to send.');
+      throw new Error('One or more notifications failed or had uncertain delivery.');
     }
   } catch (error) {
-    console.error('Error querying users or processing data:', error);
+    console.error('Error during Emergency Status Check:', error.message);
     if (!dbMock) {
-       process.exit(1);
+      process.exit(1);
     }
     throw error;
   }
@@ -223,4 +313,4 @@ if (require.main === module) {
   checkEmergencyStatus();
 }
 
-module.exports = { checkEmergencyStatus, resolveEffectiveDeadline };
+module.exports = { checkEmergencyStatus, resolveEffectiveDeadline, parseTimestampStrict };

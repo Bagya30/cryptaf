@@ -12,8 +12,18 @@ class MockDocRef {
   }
   async get() { return { exists: !!this._data, data: () => this._data }; }
   data() { return this._data; }
-  async set(data, options) { this._updates.push({ data, options }); }
-  async update(data) { this._updates.push({ data }); }
+  async set(data, options) {
+    this._updates.push({ data, options });
+    if (options && options.merge) {
+      this._data = { ...(this._data || {}), ...data };
+    } else {
+      this._data = { ...data };
+    }
+  }
+  async update(data) {
+    this._updates.push({ data });
+    this._data = { ...(this._data || {}), ...data };
+  }
   collection(name) { return this._collections[name] || new MockCollection([]); }
 }
 
@@ -22,19 +32,43 @@ class MockCollection {
     this._docs = docs;
   }
   async get() { return { empty: this._docs.length === 0, size: this._docs.length, docs: this._docs }; }
-  doc(id) { return this._docs.find(d => d.id === id) || new MockDocRef(id, null); }
+  doc(id) {
+    let found = this._docs.find(d => d.id === id);
+    if (!found) {
+      found = new MockDocRef(id, null);
+      this._docs.push(found);
+    }
+    return found;
+  }
 }
 
 // Mock Firestore DB
 class MockFirestore {
   constructor(users) {
     this.users = users;
+    this._txQueue = Promise.resolve();
   }
   collection(name) {
     if (name === 'users') {
       return new MockCollection(this.users);
     }
     return new MockCollection([]);
+  }
+  async runTransaction(fn) {
+    const prev = this._txQueue;
+    let release;
+    this._txQueue = new Promise(r => { release = r; });
+    await prev;
+    try {
+      const tx = {
+        get: async (ref) => ref.get(),
+        set: async (ref, data, options) => ref.set(data, options),
+        update: async (ref, data) => ref.update(data),
+      };
+      return await fn(tx);
+    } finally {
+      release();
+    }
   }
 }
 
@@ -152,7 +186,7 @@ async function runTests() {
     await checkEmergencyStatus(failingDb, customFetchMock);
     assert.fail('Should have thrown an error due to partial failure');
   } catch (err) {
-    assert.strictEqual(err.message, 'One or more emails failed to send.', 'Expected partial failure throw');
+    assert.strictEqual(err.message, 'One or more notifications failed or had uncertain delivery.', 'Expected partial failure throw');
   }
 
   assert.strictEqual(customFetchCallCount, 3, 'Should attempt to email all 3 nominees despite failure in middle');
@@ -210,6 +244,236 @@ async function runTests() {
   assert(legacyFallback instanceof Date, 'Legacy deadline fallback should still work when resetAt is absent');
 
   console.log('✅ Option B2 derived deadline & fail-closed tests passed!');
+
+  // --- Batch 5B: Scheduler consolidation & notification safety tests ---
+  // 1. Missing EmailJS config when fetchMock is omitted
+  const savedEnv = {
+    EMAILJS_SERVICE_ID: process.env.EMAILJS_SERVICE_ID,
+    EMAILJS_TEMPLATE_ID: process.env.EMAILJS_TEMPLATE_ID,
+    EMAILJS_PUBLIC_KEY: process.env.EMAILJS_PUBLIC_KEY,
+  };
+  delete process.env.EMAILJS_SERVICE_ID;
+  delete process.env.EMAILJS_TEMPLATE_ID;
+  delete process.env.EMAILJS_PUBLIC_KEY;
+  let configFailed = false;
+  try {
+    await checkEmergencyStatus(new MockFirestore([]));
+  } catch (err) {
+    configFailed = err.message.includes('Missing required EmailJS configuration');
+  }
+  assert.strictEqual(configFailed, true, 'Missing EmailJS config must fail safely before processing');
+  Object.assign(process.env, savedEnv);
+
+  // 2. Concurrent worker claims -> only one worker sends email
+  const concOutbox = new MockCollection([]);
+  const concInfo = new MockDocRef('info', {
+    emergencyEnabled: true,
+    emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+    emergencyDurationHours: 1,
+  });
+  const concUser = new MockDocRef('userConc', { name: 'Conc' }, {
+    publicMeta: new MockCollection([concInfo]),
+    nominees: new MockCollection([new MockDocRef('nomC', { email: 'conc@test.com' })]),
+    notificationOutbox: concOutbox,
+  });
+  let concFetchCalls = 0;
+  const concFetch = async () => {
+    concFetchCalls++;
+    await new Promise(r => setTimeout(r, 15));
+    return { ok: true, status: 200, text: async () => 'OK' };
+  };
+  const concDb = new MockFirestore([concUser]);
+  await Promise.all([
+    checkEmergencyStatus(concDb, concFetch),
+    checkEmergencyStatus(concDb, concFetch),
+  ]);
+  assert.strictEqual(concFetchCalls, 1, 'Concurrent workers must only claim and send once');
+
+  // 3. Owner check-in / disable / duration change during processing -> aborted before send
+  const raceInfo = new MockDocRef('info', {
+    emergencyEnabled: true,
+    emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+    emergencyDurationHours: 1,
+  });
+  const raceUser = new MockDocRef('userRace', { name: 'Race' }, {
+    publicMeta: new MockCollection([raceInfo]),
+    nominees: new MockCollection([new MockDocRef('nomR', { email: 'race@test.com' })]),
+    notificationOutbox: new MockCollection([]),
+  });
+  // Mutate state to disabled right after claim (simulated via get() hook on outbox or before fetch)
+  const origGet = raceInfo.get.bind(raceInfo);
+  let infoGets = 0;
+  raceInfo.get = async () => {
+    infoGets++;
+    if (infoGets >= 3) {
+      raceInfo._data.emergencyEnabled = false;
+    }
+    return origGet();
+  };
+  let raceFetchCalls = 0;
+  await checkEmergencyStatus(new MockFirestore([raceUser]), async () => {
+    raceFetchCalls++;
+    return { ok: true, status: 200, text: async () => 'OK' };
+  });
+  assert.strictEqual(raceFetchCalls, 0, 'Pre-send revalidation must abort if owner disabled/checked in');
+
+  // 4. Nominee removal during processing -> aborted before send
+  const nomRem = new MockDocRef('nomRem', { email: 'rem@test.com' });
+  const nomRemCol = new MockCollection([nomRem]);
+  const nomRemUser = new MockDocRef('userNomRem', { name: 'NomRem' }, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true,
+      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyDurationHours: 1,
+    })]),
+    nominees: nomRemCol,
+    notificationOutbox: new MockCollection([]),
+  });
+  const origNomDocGet = nomRem.get.bind(nomRem);
+  let nomDocGets = 0;
+  nomRem.get = async () => {
+    nomDocGets++;
+    if (nomDocGets >= 1) {
+      return { exists: false, data: () => null };
+    }
+    return origNomDocGet();
+  };
+  let nomRemCalls = 0;
+  await checkEmergencyStatus(new MockFirestore([nomRemUser]), async () => {
+    nomRemCalls++;
+    return { ok: true, status: 200, text: async () => 'OK' };
+  });
+  assert.strictEqual(nomRemCalls, 0, 'Pre-send revalidation must abort if nominee was removed');
+
+  // 5. Previously notified legacy notifiedDeadlines -> skipped
+  const legDeadlineSec = Math.floor((nowMs - 2 * 3600 * 1000) / 1000);
+  const legUser = new MockDocRef('userLegNotif', { name: 'Leg' }, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true,
+      emergencyDeadline: { seconds: legDeadlineSec },
+    })]),
+    nominees: new MockCollection([new MockDocRef('nomL', {
+      email: 'leg@test.com',
+      notifiedDeadlines: { [legDeadlineSec * 1000]: true },
+    })]),
+    notificationOutbox: new MockCollection([]),
+  });
+  let legCalls = 0;
+  await checkEmergencyStatus(new MockFirestore([legUser]), async () => {
+    legCalls++;
+    return { ok: true, status: 200, text: async () => 'OK' };
+  });
+  assert.strictEqual(legCalls, 0, 'Previously notified legacy deadline must not resend');
+
+  // 6. Duplicate nominee records -> deduplicated by email
+  const dupUser = new MockDocRef('userDup', { name: 'Dup' }, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true,
+      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyDurationHours: 1,
+    })]),
+    nominees: new MockCollection([
+      new MockDocRef('nomD1', { email: 'dup@test.com' }),
+      new MockDocRef('nomD2', { email: 'DUP@test.com' }),
+    ]),
+    notificationOutbox: new MockCollection([]),
+  });
+  let dupCalls = 0;
+  await checkEmergencyStatus(new MockFirestore([dupUser]), async () => {
+    dupCalls++;
+    return { ok: true, status: 200, text: async () => 'OK' };
+  });
+  assert.strictEqual(dupCalls, 1, 'Duplicate nominee records must be deduplicated');
+
+  // 7. Definite 4xx rejection vs Ambiguous 5xx/network failure (no auto-resend on uncertain)
+  const rejOutbox = new MockCollection([]);
+  const rejUser = new MockDocRef('userRej', { name: 'Rej' }, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true,
+      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyDurationHours: 1,
+    })]),
+    nominees: new MockCollection([new MockDocRef('nomRej', { email: 'rej@test.com' })]),
+    notificationOutbox: rejOutbox,
+  });
+  let rejThrew = false;
+  try {
+    await checkEmergencyStatus(new MockFirestore([rejUser]), async () => ({
+      ok: false, status: 400, text: async () => 'Bad Request',
+    }));
+  } catch (_) { rejThrew = true; }
+  assert.strictEqual(rejThrew, true, '400 rejection must throw');
+  assert.strictEqual(rejOutbox._docs[0]._data.status, 'rejected', '400 must be recorded as definite rejection');
+
+  const uncOutbox = new MockCollection([]);
+  const uncUser = new MockDocRef('userUnc', { name: 'Unc' }, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true,
+      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyDurationHours: 1,
+    })]),
+    nominees: new MockCollection([new MockDocRef('nomUnc', { email: 'unc@test.com' })]),
+    notificationOutbox: uncOutbox,
+  });
+  let uncCalls = 0;
+  let uncThrew = false;
+  try {
+    await checkEmergencyStatus(new MockFirestore([uncUser]), async () => {
+      uncCalls++;
+      throw new Error('ETIMEDOUT');
+    });
+  } catch (_) { uncThrew = true; }
+  assert.strictEqual(uncThrew, true, 'Network timeout must throw');
+  assert.strictEqual(uncOutbox._docs[0]._data.status, 'uncertain', 'Network timeout must be recorded as uncertain');
+  await checkEmergencyStatus(new MockFirestore([uncUser]), async () => {
+    uncCalls++;
+    return { ok: true, status: 200, text: async () => 'OK' };
+  });
+  assert.strictEqual(uncCalls, 1, 'Uncertain delivery must NOT be automatically resent on subsequent run');
+
+  // 8. Email success followed by Firestore failure -> stays claimed, not resent
+  const fsFailOutbox = new MockCollection([]);
+  const fsFailUser = new MockDocRef('userFsFail', { name: 'FsFail' }, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true,
+      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyDurationHours: 1,
+    })]),
+    nominees: new MockCollection([new MockDocRef('nomFs', { email: 'fsfail@test.com' })]),
+    notificationOutbox: fsFailOutbox,
+  });
+  const origOutboxDoc = fsFailOutbox.doc.bind(fsFailOutbox);
+  fsFailOutbox.doc = (id) => {
+    const d = origOutboxDoc(id);
+    const origUpdate = d.update.bind(d);
+    d.update = async (data) => {
+      if (data.status === 'sent') {
+        throw new Error('Firestore write failed after email');
+      }
+      return origUpdate(data);
+    };
+    return d;
+  };
+  let fsFailCalls = 0;
+  let fsFailThrew = false;
+  try {
+    await checkEmergencyStatus(new MockFirestore([fsFailUser]), async () => {
+      fsFailCalls++;
+      return { ok: true, status: 200, text: async () => 'OK' };
+    });
+  } catch (_) { fsFailThrew = true; }
+  assert.strictEqual(fsFailThrew, false, 'Post-email Firestore failure does not throw when outbox remains claimed');
+  let fsFailThrew2 = false;
+  try {
+    await checkEmergencyStatus(new MockFirestore([fsFailUser]), async () => {
+      fsFailCalls++;
+      return { ok: true, status: 200, text: async () => 'OK' };
+    });
+  } catch (_) { fsFailThrew2 = true; }
+  assert.strictEqual(fsFailThrew2, false, 'Second run must skip claimed outbox without throwing');
+  assert.strictEqual(fsFailCalls, 1, 'Email success followed by Firestore failure must not resend');
+
+  console.log('✅ Batch 5B scheduler & outbox tests passed!');
 
   console.log('\n🎉 ALL MOCK TESTS PASSED SUCCESSFULLY!');
 }

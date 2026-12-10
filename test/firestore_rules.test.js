@@ -376,4 +376,27 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     }));
     await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
   });
+
+  it('26. Notification outbox is server-only and denies all client reads/writes', async () => {
+    const ownerId = 'owner_outbox';
+    const nomineeUid = 'nominee_outbox';
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').set({
+        status: 'sent',
+        cycleMs: 123,
+      });
+    });
+
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: 'nominee@example.com', email_verified: true }).firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertFails(ownerDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').get());
+    await assertFails(ownerDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_new').set({ status: 'claimed' }));
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').get());
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_new').set({ status: 'claimed' }));
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').get());
+  });
 });
