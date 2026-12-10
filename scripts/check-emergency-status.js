@@ -5,20 +5,29 @@ function hashIdentifier(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 12);
 }
 
-function parseTimestampStrict(raw) {
+function parseTimestampStrict(raw, allowMock = false) {
   if (raw == null || typeof raw !== 'object') return null;
-  if (typeof raw.toDate === 'function' && typeof raw.seconds === 'number' && Number.isFinite(raw.seconds)) {
+  if (raw instanceof admin.firestore.Timestamp) {
+    const d = raw.toDate();
+    return d instanceof Date && Number.isFinite(d.getTime()) ? d : null;
+  }
+  if (allowMock && typeof raw.toDate === 'function' && typeof raw.seconds === 'number' && Number.isFinite(raw.seconds)) {
     const d = raw.toDate();
     return d instanceof Date && Number.isFinite(d.getTime()) ? d : null;
   }
   return null;
 }
 
-function resolveEffectiveDeadline(infoData) {
+function resolveEffectiveDeadline(infoData, allowMock = false) {
   if (!infoData || infoData.emergencyEnabled !== true) return null;
 
+  // Fail closed if conflicting legacy and new deadline fields coexist
+  if (infoData.emergencyResetAt != null && infoData.emergencyDeadline != null) {
+    return null;
+  }
+
   if (infoData.emergencyResetAt != null) {
-    const resetDate = parseTimestampStrict(infoData.emergencyResetAt);
+    const resetDate = parseTimestampStrict(infoData.emergencyResetAt, allowMock);
     if (!resetDate) return null;
 
     const hours = infoData.emergencyDurationHours;
@@ -30,7 +39,7 @@ function resolveEffectiveDeadline(infoData) {
 
   // Legacy fallback only when emergencyResetAt is absent
   if (infoData.emergencyDeadline != null) {
-    return parseTimestampStrict(infoData.emergencyDeadline);
+    return parseTimestampStrict(infoData.emergencyDeadline, allowMock);
   }
 
   return null;
@@ -136,7 +145,7 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
       const infoData = infoSnapshot.data();
       if (infoData.emergencyEnabled !== true) continue;
 
-      const deadlineDate = resolveEffectiveDeadline(infoData);
+      const deadlineDate = resolveEffectiveDeadline(infoData, !!dbMock);
       if (!deadlineDate) {
         console.log(`User [${userTag}] - Missing or invalid emergency deadline/reset anchor. Skipping.`);
         continue;
@@ -173,7 +182,7 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
             const latestInfoSnap = await tx.get(infoRef);
             if (!latestInfoSnap.exists) return false;
             const latestInfo = latestInfoSnap.data();
-            const latestDeadline = resolveEffectiveDeadline(latestInfo);
+            const latestDeadline = resolveEffectiveDeadline(latestInfo, !!dbMock);
             if (!latestDeadline || latestDeadline.getTime() !== cycleMs || new Date() < latestDeadline) {
               return false;
             }
@@ -212,7 +221,7 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
           infoRef.get(),
           nomineeRef.get(),
         ]);
-        const preSendDeadline = preSendInfoSnap.exists ? resolveEffectiveDeadline(preSendInfoSnap.data()) : null;
+        const preSendDeadline = preSendInfoSnap.exists ? resolveEffectiveDeadline(preSendInfoSnap.data(), !!dbMock) : null;
         const preSendNom = preSendNomSnap.exists ? preSendNomSnap.data() : null;
         const preSendEmail = preSendNom && typeof preSendNom.email === 'string' ? preSendNom.email.trim() : '';
         if (
@@ -294,7 +303,7 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
         const latestSnap = await tx.get(infoRef);
         if (!latestSnap.exists) return;
         const latestInfo = latestSnap.data();
-        const latestDeadline = resolveEffectiveDeadline(latestInfo);
+        const latestDeadline = resolveEffectiveDeadline(latestInfo, !!dbMock);
         if (
           latestInfo.emergencyEnabled === true &&
           latestDeadline &&

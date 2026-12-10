@@ -245,7 +245,7 @@ async function runTests() {
     emergencyEnabled: true,
     emergencyResetAt: new MockTimestamp(nowSec - 7200 ),
     emergencyDurationHours: 1,
-  });
+  }, true);
   assert(derivedExpired instanceof Date && derivedExpired.getTime() < Date.now(), 'Should derive expired deadline from resetAt + duration');
 
   const malformedDuration = resolveEffectiveDeadline({
@@ -253,13 +253,13 @@ async function runTests() {
     emergencyResetAt: new MockTimestamp(nowSec - 7200 ),
     emergencyDurationHours: -1,
     emergencyDeadline: new MockTimestamp(nowSec - 3600 ),
-  });
+  }, true);
   assert.strictEqual(malformedDuration, null, 'Malformed duration with resetAt must fail closed and ignore legacy deadline');
 
   const legacyFallback = resolveEffectiveDeadline({
     emergencyEnabled: true,
     emergencyDeadline: new MockTimestamp(nowSec - 3600 ),
-  });
+  }, true);
   assert(legacyFallback instanceof Date, 'Legacy deadline fallback should still work when resetAt is absent');
 
   console.log('✅ Option B2 derived deadline & fail-closed tests passed!');
@@ -512,6 +512,25 @@ async function runTests() {
     return { ok: true, status: 200, text: async () => 'OK' };
   });
   assert.strictEqual(chgCalls, 0, 'Pre-send nominee email change must abort before HTTP send');
+
+  // 11. Conflicting emergencyResetAt + emergencyDeadline fails closed
+  assert.strictEqual(
+    resolveEffectiveDeadline({
+      emergencyEnabled: true,
+      emergencyResetAt: ts(nowMs - 2 * 3600 * 1000),
+      emergencyDurationHours: 1,
+      emergencyDeadline: ts(nowMs - 3600 * 1000),
+    }, true),
+    null,
+    'Conflicting legacy and new deadline fields must fail closed'
+  );
+
+  // 12. Production mode (allowMock=false) rejects duck-typed MockTimestamp
+  assert.strictEqual(
+    parseTimestampStrict(ts(nowMs), false),
+    null,
+    'Production mode must require genuine admin.firestore.Timestamp'
+  );
   let fsFailThrew2 = false;
   try {
     await checkEmergencyStatus(new MockFirestore([fsFailUser]), async () => {

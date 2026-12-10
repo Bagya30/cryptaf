@@ -29,7 +29,13 @@ class FirestoreService {
   static DateTime? computeEffectiveDeadline(Map<String, dynamic>? data) {
     if (data == null || data['emergencyEnabled'] != true) return null;
     final resetRaw = data['emergencyResetAt'];
+    final legacyDeadline = data['emergencyDeadline'];
     final durationRaw = data['emergencyDurationHours'];
+
+    // Fail closed if conflicting legacy and new deadline fields coexist
+    if (resetRaw != null && legacyDeadline != null) {
+      return null;
+    }
 
     if (resetRaw is Timestamp) {
       if (durationRaw is! int || durationRaw <= 0 || durationRaw > 87600) {

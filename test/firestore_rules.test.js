@@ -399,4 +399,46 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     await assertFails(nomineeDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_new').set({ status: 'claimed' }));
     await assertFails(unauthDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').get());
   });
+
+  it('27. Unverified nominee cannot read nominee metadata; migrated nominee cannot read files; conflicting deadlines fail closed; inheritable write requires encryption metadata', async () => {
+    const ownerId = 'owner_5c';
+    const nomineeUid = 'nominee_5c';
+    const nomineeEmail = 'nom5c@example.com';
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+        emergencyEnabled: true,
+        emergencyResetAt: Timestamp.fromDate(new Date(Date.now() - 2 * 3600 * 1000)),
+        emergencyDurationHours: 1,
+        emergencyDeadline: Timestamp.fromDate(new Date(Date.now() - 3600 * 1000)),
+      });
+      await db.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).set({
+        email: nomineeEmail,
+        uid: nomineeUid,
+        migratedToCanonical: true,
+      });
+      await db.collection('users').doc(ownerId).collection('files').doc('file_5c').set({
+        isInheritable: true,
+      });
+    });
+
+    const unverifiedNomDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: false }).firestore();
+    await assertFails(unverifiedNomDb.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).get());
+
+    const verifiedNomDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertFails(verifiedNomDb.collection('users').doc(ownerId).collection('files').doc('file_5c').get());
+
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner5c@example.com' }).firestore();
+    await assertFails(ownerDb.collection('users').doc(ownerId).collection('files').doc('bad_inherit').set({
+      isInheritable: true,
+      isEncrypted: false,
+    }));
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('files').doc('good_inherit').set({
+      isInheritable: true,
+      isEncrypted: true,
+      ownerWrappedDEK: 'wrapped_owner',
+      nomineeWrappedDEK: 'wrapped_nominee',
+    }));
+  });
 });
