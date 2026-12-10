@@ -203,74 +203,88 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       required String title,
       required String subtitle,
       bool isLastSlide = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 32.0),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Spacer(),
-          // Icon Container with Glow
-          Container(
-            width: 160,
-            height: 160,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: _gold.withOpacity(0.1),
-              border: Border.all(color: _gold.withOpacity(0.4), width: 2),
-              boxShadow: [
-                BoxShadow(
-                  color: _gold.withOpacity(0.25),
-                  blurRadius: 40,
-                  spreadRadius: 10,
-                ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 360;
+        final circleSize = compact ? 120.0 : 160.0;
+        final iconSize = compact ? 54.0 : 72.0;
+        final dualIconSize = compact ? 42.0 : 54.0;
+        final gapAfterIcon = compact ? 24.0 : 48.0;
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 8.0),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight - 16),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // Icon Container with Glow
+                Container(
+                  width: circleSize,
+                  height: circleSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _gold.withOpacity(0.1),
+                    border:
+                        Border.all(color: _gold.withOpacity(0.4), width: 2),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _gold.withOpacity(0.25),
+                        blurRadius: 40,
+                        spreadRadius: 10,
+                      ),
+                    ],
+                  ),
+                  child: Center(
+                    child: secondIcon != null
+                        ? Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(icon, size: dualIconSize, color: _gold),
+                              const SizedBox(width: 8),
+                              Icon(secondIcon,
+                                  size: dualIconSize, color: _gold),
+                            ],
+                          )
+                        : Icon(icon, size: iconSize, color: _gold),
+                  ),
+                )
+                    .animate(
+                        onPlay: (controller) => controller.repeat(reverse: true))
+                    .scale(
+                        begin: const Offset(1.0, 1.0),
+                        end: const Offset(1.05, 1.05),
+                        duration: 2.seconds),
+                SizedBox(height: gapAfterIcon),
+
+                // Title
+                Text(
+                  title,
+                  style: GoogleFonts.oxanium(
+                    fontSize: compact ? 24 : 28,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    letterSpacing: 0.5,
+                  ),
+                  textAlign: TextAlign.center,
+                ).animate().fadeIn(duration: 600.ms).slideY(begin: 0.2, end: 0),
+                const SizedBox(height: 16),
+
+                // Subtitle
+                Text(
+                  subtitle,
+                  style: GoogleFonts.oxanium(
+                    fontSize: compact ? 14 : 16,
+                    color: Colors.white70,
+                    height: 1.5,
+                  ),
+                  textAlign: TextAlign.center,
+                ).animate().fadeIn(duration: 600.ms, delay: 200.ms),
               ],
             ),
-            child: Center(
-              child: secondIcon != null
-                  ? Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(icon, size: 54, color: _gold),
-                        const SizedBox(width: 8),
-                        Icon(secondIcon, size: 54, color: _gold),
-                      ],
-                    )
-                  : Icon(icon, size: 72, color: _gold),
-            ),
-          )
-              .animate(onPlay: (controller) => controller.repeat(reverse: true))
-              .scale(
-                  begin: const Offset(1.0, 1.0),
-                  end: const Offset(1.05, 1.05),
-                  duration: 2.seconds),
-          const SizedBox(height: 48),
-
-          // Title
-          Text(
-            title,
-            style: GoogleFonts.oxanium(
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-              letterSpacing: 0.5,
-            ),
-            textAlign: TextAlign.center,
-          ).animate().fadeIn(duration: 600.ms).slideY(begin: 0.2, end: 0),
-          const SizedBox(height: 16),
-
-          // Subtitle
-          Text(
-            subtitle,
-            style: GoogleFonts.oxanium(
-              fontSize: 16,
-              color: Colors.white70,
-              height: 1.5,
-            ),
-            textAlign: TextAlign.center,
-          ).animate().fadeIn(duration: 600.ms, delay: 200.ms),
-          const Spacer(),
-        ],
-      ),
+          ),
+        );
+      },
     );
   }
 }
