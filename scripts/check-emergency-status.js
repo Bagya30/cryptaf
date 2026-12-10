@@ -6,19 +6,10 @@ function hashIdentifier(value) {
 }
 
 function parseTimestampStrict(raw) {
-  if (raw == null) return null;
-  if (typeof raw.toDate === 'function') {
+  if (raw == null || typeof raw !== 'object') return null;
+  if (typeof raw.toDate === 'function' && typeof raw.seconds === 'number' && Number.isFinite(raw.seconds)) {
     const d = raw.toDate();
     return d instanceof Date && Number.isFinite(d.getTime()) ? d : null;
-  }
-  if (typeof raw === 'object' && typeof raw.seconds === 'number' && Number.isFinite(raw.seconds)) {
-    const ns = raw.nanoseconds == null ? 0 : raw.nanoseconds;
-    if (typeof ns !== 'number' || !Number.isFinite(ns) || ns < 0 || ns >= 1e9) {
-      return null;
-    }
-    const ms = raw.seconds * 1000 + Math.floor(ns / 1e6);
-    const d = new Date(ms);
-    return Number.isFinite(d.getTime()) ? d : null;
   }
   return null;
 }
@@ -216,10 +207,21 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
 
         if (!claimed) continue;
 
-        // Revalidate state immediately before external HTTP request
-        const preSendInfoSnap = await infoRef.get();
+        // Revalidate both emergency state and nominee eligibility immediately before external HTTP request
+        const [preSendInfoSnap, preSendNomSnap] = await Promise.all([
+          infoRef.get(),
+          nomineeRef.get(),
+        ]);
         const preSendDeadline = preSendInfoSnap.exists ? resolveEffectiveDeadline(preSendInfoSnap.data()) : null;
-        if (!preSendDeadline || preSendDeadline.getTime() !== cycleMs) {
+        const preSendNom = preSendNomSnap.exists ? preSendNomSnap.data() : null;
+        const preSendEmail = preSendNom && typeof preSendNom.email === 'string' ? preSendNom.email.trim() : '';
+        if (
+          !preSendDeadline ||
+          preSendDeadline.getTime() !== cycleMs ||
+          !preSendNom ||
+          preSendNom.migratedToCanonical === true ||
+          preSendEmail.toLowerCase() !== normalizedEmail
+        ) {
           await outboxRef.set({ status: 'aborted_state_changed', cycleMs }, { merge: true });
           continue;
         }
@@ -231,7 +233,7 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
           user_id: emailConfig.userId,
           accessToken: emailConfig.privateKey,
           template_params: {
-            email: nomineeEmail,
+            email: preSendEmail,
             message,
             passcode: message,
           },
@@ -239,19 +241,28 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
 
         try {
           if (!customFetch) throw new Error('Fetch API not available');
-          const response = await customFetch('https://api.emailjs.com/api/v1.0/email/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 15000);
+          let response;
+          try {
+            response = await customFetch('https://api.emailjs.com/api/v1.0/email/send', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+              signal: controller.signal,
+            });
+          } finally {
+            clearTimeout(timeoutId);
+          }
 
           if (response.ok) {
             try {
               await outboxRef.set({ status: 'sent', sentAt: new Date().toISOString() }, { merge: true });
-              await nomineeRef.set({ notifiedDeadlines: { [cycleMs]: true } }, { merge: true });
+              await nomineeRef.update({ [`notifiedDeadlines.${cycleMs}`]: true });
             } catch (postErr) {
-              // Email succeeded; do not mark for automatic resend (manual reconciliation)
+              // Email succeeded; leave outbox claimed to block auto-resend (manual reconciliation required)
               console.error(`User [${userTag}] - Email sent but post-send Firestore update failed (manual reconciliation required):`, postErr.message);
+              hasErrors = true;
             }
           } else {
             const isDefiniteRejection = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429;

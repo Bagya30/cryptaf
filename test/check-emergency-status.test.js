@@ -1,5 +1,16 @@
 const assert = require('assert');
-const { checkEmergencyStatus, resolveEffectiveDeadline } = require('../scripts/check-emergency-status');
+const { checkEmergencyStatus, resolveEffectiveDeadline, parseTimestampStrict } = require('../scripts/check-emergency-status');
+
+class MockTimestamp {
+  constructor(seconds, nanoseconds = 0) {
+    this.seconds = seconds;
+    this.nanoseconds = nanoseconds;
+  }
+  toDate() {
+    return new Date(this.seconds * 1000 + Math.floor(this.nanoseconds / 1e6));
+  }
+}
+const ts = (ms) => new MockTimestamp(Math.floor(ms / 1000), (ms % 1000) * 1e6);
 
 // Mock Firestore references
 class MockDocRef {
@@ -22,7 +33,15 @@ class MockDocRef {
   }
   async update(data) {
     this._updates.push({ data });
-    this._data = { ...(this._data || {}), ...data };
+    this._data = { ...(this._data || {}) };
+    for (const [k, v] of Object.entries(data)) {
+      if (k.includes('.')) {
+        const [parent, child] = k.split('.');
+        this._data[parent] = { ...(this._data[parent] || {}), [child]: v };
+      } else {
+        this._data[k] = v;
+      }
+    }
   }
   collection(name) { return this._collections[name] || new MockCollection([]); }
 }
@@ -94,7 +113,7 @@ async function runTests() {
   // 1. Disabled switch -> no email
   const userDisabled = new MockDocRef('user1', { name: 'U1' }, {
     publicMeta: new MockCollection([
-      new MockDocRef('info', { emergencyEnabled: false, emergencyDeadline: { seconds: pastMs / 1000 } })
+      new MockDocRef('info', { emergencyEnabled: false, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
     ]),
     nominees: new MockCollection([new MockDocRef('nom1', { email: 'nom1@test.com' })])
   });
@@ -110,14 +129,14 @@ async function runTests() {
   // 3. Before deadline -> no email
   const userFuture = new MockDocRef('user3', { name: 'U3' }, {
     publicMeta: new MockCollection([
-      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: { seconds: futureMs / 1000 } })
+      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(futureMs / 1000 ) })
     ]),
     nominees: new MockCollection([new MockDocRef('nom3', { email: 'nom3@test.com' })])
   });
 
   // 4. Exactly/after deadline -> email attempted
   const nom4 = new MockDocRef('nom4', { email: 'nom4@test.com' });
-  const userInfo4 = new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: { seconds: pastMs / 1000 } });
+  const userInfo4 = new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) });
   const userExpired = new MockDocRef('user4', { name: 'U4' }, {
     publicMeta: new MockCollection([userInfo4]),
     nominees: new MockCollection([nom4])
@@ -127,7 +146,7 @@ async function runTests() {
   const nom7 = new MockDocRef('nom7', { email: 'nom7@test.com', notifiedDeadlines: { [pastMs]: true } });
   const userAlreadyNotified = new MockDocRef('user7', { name: 'U7' }, {
     publicMeta: new MockCollection([
-      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: { seconds: pastMs / 1000 } })
+      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
     ]),
     nominees: new MockCollection([nom7])
   });
@@ -150,7 +169,7 @@ async function runTests() {
   assert.strictEqual(userInfo4._updates.length, 1, 'Should update emergencyStatus for user4');
   assert.strictEqual(userInfo4._updates[0].data.emergencyStatus, 'expired', 'Should set status to expired');
   assert.strictEqual(nom4._updates.length, 1, 'Should record success on nom4');
-  assert.strictEqual(nom4._updates[0].data.notifiedDeadlines[pastMs], true, 'Success marker correct');
+  assert.strictEqual(nom4._data.notifiedDeadlines[pastMs], true, 'Success marker correct');
   assert.strictEqual(nom7._updates.length, 0, 'Should skip nom7 completely');
 
   console.log('✅ Basic tests passed!');
@@ -167,7 +186,7 @@ async function runTests() {
   const failingDb = new MockFirestore([
     new MockDocRef('userFail', { name: 'Fail' }, {
       publicMeta: new MockCollection([
-        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: { seconds: pastMs / 1000 } })
+        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
       ]),
       nominees: new MockCollection([nomA, nomB, nomC])
     })
@@ -203,7 +222,7 @@ async function runTests() {
   const dedupeDb = new MockFirestore([
     new MockDocRef('userDedupe', { name: 'Dedupe' }, {
       publicMeta: new MockCollection([
-        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: { seconds: pastMs / 1000 } })
+        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
       ]),
       nominees: new MockCollection([nomMigrated, nomDup1, nomDup2])
     })
@@ -224,22 +243,22 @@ async function runTests() {
   const nowSec = Math.floor(Date.now() / 1000);
   const derivedExpired = resolveEffectiveDeadline({
     emergencyEnabled: true,
-    emergencyResetAt: { seconds: nowSec - 7200 },
+    emergencyResetAt: new MockTimestamp(nowSec - 7200 ),
     emergencyDurationHours: 1,
   });
   assert(derivedExpired instanceof Date && derivedExpired.getTime() < Date.now(), 'Should derive expired deadline from resetAt + duration');
 
   const malformedDuration = resolveEffectiveDeadline({
     emergencyEnabled: true,
-    emergencyResetAt: { seconds: nowSec - 7200 },
+    emergencyResetAt: new MockTimestamp(nowSec - 7200 ),
     emergencyDurationHours: -1,
-    emergencyDeadline: { seconds: nowSec - 3600 },
+    emergencyDeadline: new MockTimestamp(nowSec - 3600 ),
   });
   assert.strictEqual(malformedDuration, null, 'Malformed duration with resetAt must fail closed and ignore legacy deadline');
 
   const legacyFallback = resolveEffectiveDeadline({
     emergencyEnabled: true,
-    emergencyDeadline: { seconds: nowSec - 3600 },
+    emergencyDeadline: new MockTimestamp(nowSec - 3600 ),
   });
   assert(legacyFallback instanceof Date, 'Legacy deadline fallback should still work when resetAt is absent');
 
@@ -268,7 +287,7 @@ async function runTests() {
   const concOutbox = new MockCollection([]);
   const concInfo = new MockDocRef('info', {
     emergencyEnabled: true,
-    emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+    emergencyResetAt: new MockTimestamp(Math.floor((nowMs - 2 * 3600 * 1000) / 1000) ),
     emergencyDurationHours: 1,
   });
   const concUser = new MockDocRef('userConc', { name: 'Conc' }, {
@@ -292,7 +311,7 @@ async function runTests() {
   // 3. Owner check-in / disable / duration change during processing -> aborted before send
   const raceInfo = new MockDocRef('info', {
     emergencyEnabled: true,
-    emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+    emergencyResetAt: new MockTimestamp(Math.floor((nowMs - 2 * 3600 * 1000) / 1000) ),
     emergencyDurationHours: 1,
   });
   const raceUser = new MockDocRef('userRace', { name: 'Race' }, {
@@ -323,7 +342,7 @@ async function runTests() {
   const nomRemUser = new MockDocRef('userNomRem', { name: 'NomRem' }, {
     publicMeta: new MockCollection([new MockDocRef('info', {
       emergencyEnabled: true,
-      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyResetAt: new MockTimestamp(Math.floor((nowMs - 2 * 3600 * 1000) / 1000) ),
       emergencyDurationHours: 1,
     })]),
     nominees: nomRemCol,
@@ -350,7 +369,7 @@ async function runTests() {
   const legUser = new MockDocRef('userLegNotif', { name: 'Leg' }, {
     publicMeta: new MockCollection([new MockDocRef('info', {
       emergencyEnabled: true,
-      emergencyDeadline: { seconds: legDeadlineSec },
+      emergencyDeadline: new MockTimestamp(legDeadlineSec ),
     })]),
     nominees: new MockCollection([new MockDocRef('nomL', {
       email: 'leg@test.com',
@@ -369,7 +388,7 @@ async function runTests() {
   const dupUser = new MockDocRef('userDup', { name: 'Dup' }, {
     publicMeta: new MockCollection([new MockDocRef('info', {
       emergencyEnabled: true,
-      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyResetAt: new MockTimestamp(Math.floor((nowMs - 2 * 3600 * 1000) / 1000) ),
       emergencyDurationHours: 1,
     })]),
     nominees: new MockCollection([
@@ -390,7 +409,7 @@ async function runTests() {
   const rejUser = new MockDocRef('userRej', { name: 'Rej' }, {
     publicMeta: new MockCollection([new MockDocRef('info', {
       emergencyEnabled: true,
-      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyResetAt: new MockTimestamp(Math.floor((nowMs - 2 * 3600 * 1000) / 1000) ),
       emergencyDurationHours: 1,
     })]),
     nominees: new MockCollection([new MockDocRef('nomRej', { email: 'rej@test.com' })]),
@@ -409,7 +428,7 @@ async function runTests() {
   const uncUser = new MockDocRef('userUnc', { name: 'Unc' }, {
     publicMeta: new MockCollection([new MockDocRef('info', {
       emergencyEnabled: true,
-      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyResetAt: new MockTimestamp(Math.floor((nowMs - 2 * 3600 * 1000) / 1000) ),
       emergencyDurationHours: 1,
     })]),
     nominees: new MockCollection([new MockDocRef('nomUnc', { email: 'unc@test.com' })]),
@@ -436,7 +455,7 @@ async function runTests() {
   const fsFailUser = new MockDocRef('userFsFail', { name: 'FsFail' }, {
     publicMeta: new MockCollection([new MockDocRef('info', {
       emergencyEnabled: true,
-      emergencyResetAt: { seconds: Math.floor((nowMs - 2 * 3600 * 1000) / 1000) },
+      emergencyResetAt: new MockTimestamp(Math.floor((nowMs - 2 * 3600 * 1000) / 1000) ),
       emergencyDurationHours: 1,
     })]),
     nominees: new MockCollection([new MockDocRef('nomFs', { email: 'fsfail@test.com' })]),
@@ -445,12 +464,12 @@ async function runTests() {
   const origOutboxDoc = fsFailOutbox.doc.bind(fsFailOutbox);
   fsFailOutbox.doc = (id) => {
     const d = origOutboxDoc(id);
-    const origUpdate = d.update.bind(d);
-    d.update = async (data) => {
+    const origSet = d.set.bind(d);
+    d.set = async (data, opts) => {
       if (data.status === 'sent') {
         throw new Error('Firestore write failed after email');
       }
-      return origUpdate(data);
+      return origSet(data, opts);
     };
     return d;
   };
@@ -462,7 +481,37 @@ async function runTests() {
       return { ok: true, status: 200, text: async () => 'OK' };
     });
   } catch (_) { fsFailThrew = true; }
-  assert.strictEqual(fsFailThrew, false, 'Post-email Firestore failure does not throw when outbox remains claimed');
+  assert.strictEqual(fsFailThrew, true, 'Post-email Firestore failure must throw');
+
+  // 9. Plain timestamp-like map without toDate() is rejected
+  assert.strictEqual(parseTimestampStrict({ seconds: Math.floor(nowMs / 1000), nanoseconds: 0 }), null, 'Plain map must be rejected');
+
+  // 10. Pre-send nominee email change aborts before HTTP send
+  const chgNom = new MockDocRef('nomChg', { email: 'orig@test.com' });
+  const chgUser = new MockDocRef('userChg', { name: 'Chg' }, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true,
+      emergencyResetAt: ts(nowMs - 2 * 3600 * 1000),
+      emergencyDurationHours: 1,
+    })]),
+    nominees: new MockCollection([chgNom]),
+    notificationOutbox: new MockCollection([]),
+  });
+  const origChgGet = chgNom.get.bind(chgNom);
+  let chgGets = 0;
+  chgNom.get = async () => {
+    chgGets++;
+    if (chgGets >= 2) {
+      return { exists: true, data: () => ({ email: 'changed@test.com' }) };
+    }
+    return origChgGet();
+  };
+  let chgCalls = 0;
+  await checkEmergencyStatus(new MockFirestore([chgUser]), async () => {
+    chgCalls++;
+    return { ok: true, status: 200, text: async () => 'OK' };
+  });
+  assert.strictEqual(chgCalls, 0, 'Pre-send nominee email change must abort before HTTP send');
   let fsFailThrew2 = false;
   try {
     await checkEmergencyStatus(new MockFirestore([fsFailUser]), async () => {

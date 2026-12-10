@@ -20,11 +20,11 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18' # Node 18 has built-in fetch
+          node-version: '22'
+          cache: 'npm'
           
       - name: Install Dependencies
-        run: |
-          npm install firebase-admin@11.11.1
+        run: npm ci
           
       - name: Run Emergency Status Check
         env:
