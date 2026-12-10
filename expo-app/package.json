@@ -3,12 +3,15 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@expo-google-fonts/oxanium": "^0.4.2",
     "@expo/vector-icons": "^15.0.2",
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.2",
     "expo-crypto": "~58.0.9",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.17",
     "expo-font": "~58.0.12",
     "expo-local-authentication": "~58.0.3",
     "expo-secure-store": "~58.0.4",
@@ -28,7 +31,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsc --ignoreConfig --outDir .test-dist --module commonjs --target es2022 --moduleResolution bundler --esModuleInterop --skipLibCheck src/services/totpService.ts src/services/inactivityService.ts src/services/pinKdf.ts src/services/authStateMachine.ts src/services/cryptoService.ts src/services/userKeyMigrationService.ts && node test/phase2.test.js && node test/phase3a.test.js"
+    "test": "tsc --ignoreConfig --rootDir src --outDir .test-dist --module commonjs --target es2022 --moduleResolution bundler --esModuleInterop --skipLibCheck src/services/totpService.ts src/services/inactivityService.ts src/services/pinKdf.ts src/services/authStateMachine.ts src/services/cryptoService.ts src/services/userKeyMigrationService.ts src/services/vaultService.ts src/config/firebase.ts && node test/phase2.test.js && node test/phase3a.test.js && node test/phase3b.test.js"
   },
   "private": true
 }

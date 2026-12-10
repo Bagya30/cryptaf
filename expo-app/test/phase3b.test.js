@@ -1,0 +1,131 @@
+const assert = require('assert');
+const { CryptoService } = require('../.test-dist/services/cryptoService');
+const {
+  createUserKeyBundle,
+  unwrapRootDEKWithPassword,
+  unwrapRootDEKWithRecovery,
+} = require('../.test-dist/services/userKeyMigrationService');
+const {
+  SyntheticMemoryStorageAdapter,
+  decryptVaultFileForNominee,
+  decryptVaultFileForOwner,
+  executeBatchEncryptedUpload,
+} = require('../.test-dist/services/vaultService');
+
+async function run() {
+  const cs = new CryptoService();
+
+  // 1. PBKDF2 v2 (100,000 iterations) consistency & DEK wrapping/recovery
+  const k1 = await cs.deriveKeyV2('VaultPassV2!', 'SaltV2_123456', 100_000);
+  const k2 = await cs.deriveKeyV2('VaultPassV2!', 'SaltV2_123456', 100_000);
+  assert.strictEqual(k1, k2, 'PBKDF2 v2 must be deterministic');
+  assert.strictEqual(Buffer.from(k1, 'base64').length, 32, 'PBKDF2 v2 key must be 32 bytes');
+
+  const recovery = 'anchor shield vault cipher token legacy';
+  const { bundle, rootDEKBase64 } = await createUserKeyBundle('VaultPassV2!', recovery);
+  assert.strictEqual(await unwrapRootDEKWithPassword(bundle, 'VaultPassV2!'), rootDEKBase64);
+  assert.strictEqual(await unwrapRootDEKWithRecovery(bundle, recovery), rootDEKBase64);
+
+  // 2. Owner + Nominee encrypted upload & decryption roundtrip via synthetic storage
+  const storage = new SyntheticMemoryStorageAdapter();
+  const storedRecords = new Map();
+  let batchKey = cs.generateOfflineNomineeKey();
+
+  const items = [
+    { localId: 'f1', fileName: 'passport.txt', fileType: 'text/plain', bytes: Buffer.from('PASSPORT_DATA') },
+    { localId: 'f2', fileName: 'will.txt', fileType: 'text/plain', bytes: Buffer.from('WILL_DATA') },
+  ];
+
+  // Simulate partial batch failure: f1 succeeds, f2 fails with uncertain timeout
+  let writeCount = 0;
+  const partialOutcome = await executeBatchEncryptedUpload({
+    uid: 'user_3b',
+    items,
+    alreadySucceededIds: new Set(),
+    category: 'Legal',
+    ownerRootDEKBase64: rootDEKBase64,
+    isInheritable: true,
+    nomineeOfflineKey: batchKey,
+    storage,
+    writeRecord: async (rec) => {
+      writeCount++;
+      if (writeCount === 2) {
+        const err = new Error('Network timeout');
+        err.code = 'deadline-exceeded';
+        throw err;
+      }
+      const id = `doc_${writeCount}`;
+      storedRecords.set(id, { id, ...rec });
+      return id;
+    },
+  });
+
+  assert.deepStrictEqual(partialOutcome.succeededIds, ['f1']);
+  assert.deepStrictEqual(partialOutcome.uncertainIds, ['f2']);
+  assert.deepStrictEqual(partialOutcome.definiteFailedIds, []);
+
+  // Retry remaining f2 with same batchKey (f1 is skipped)
+  const retryOutcome = await executeBatchEncryptedUpload({
+    uid: 'user_3b',
+    items,
+    alreadySucceededIds: new Set(partialOutcome.succeededIds),
+    category: 'Legal',
+    ownerRootDEKBase64: rootDEKBase64,
+    isInheritable: true,
+    nomineeOfflineKey: batchKey,
+    storage,
+    writeRecord: async (rec) => {
+      const id = 'doc_2';
+      storedRecords.set(id, { id, ...rec });
+      return id;
+    },
+  });
+  assert.deepStrictEqual(retryOutcome.succeededIds, ['f1', 'f2']);
+
+  // Verify owner decryption
+  const doc1 = storedRecords.get('doc_1');
+  const ownerPlain = await decryptVaultFileForOwner({
+    record: doc1,
+    ownerRootDEKBase64: rootDEKBase64,
+    storage,
+  });
+  assert.strictEqual(Buffer.from(ownerPlain).toString('utf8'), 'PASSPORT_DATA');
+
+  // Verify nominee Offline Access Key decryption
+  const nomineePlain = await decryptVaultFileForNominee({
+    record: doc1,
+    nomineeOfflineKey: batchKey,
+    storage,
+  });
+  assert.strictEqual(Buffer.from(nomineePlain).toString('utf8'), 'PASSPORT_DATA');
+
+  // 3. GCM fail-closed: wrong key must fail, never fall back to CBC
+  await assert.rejects(() =>
+    decryptVaultFileForNominee({
+      record: doc1,
+      nomineeOfflineKey: 'WrongKey99!',
+      storage,
+    })
+  );
+
+  // 4. Inheritable upload without nominee key must fail closed before storage upload
+  const failOutcome = await executeBatchEncryptedUpload({
+    uid: 'user_3b',
+    items: [items[0]],
+    alreadySucceededIds: new Set(),
+    category: 'Documents',
+    ownerRootDEKBase64: rootDEKBase64,
+    isInheritable: true,
+    nomineeOfflineKey: '',
+    storage,
+    writeRecord: async () => 'never',
+  });
+  assert.deepStrictEqual(failOutcome.definiteFailedIds.length + failOutcome.uncertainIds.length, 1);
+
+  console.log('✅ Expo Phase 3B vault upload, DEK wrap, partial-retry, and nominee decryption tests passed!');
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

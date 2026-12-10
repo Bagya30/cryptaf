@@ -9,6 +9,13 @@ import {
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import {
+  Oxanium_400Regular,
+  Oxanium_500Medium,
+  Oxanium_600SemiBold,
+  Oxanium_700Bold,
+  useFonts,
+} from '@expo-google-fonts/oxanium';
 import { User } from 'firebase/auth';
 import { AnimatedBackground } from './src/components/AnimatedBackground';
 import { GlassContainer } from './src/components/GlassContainer';
@@ -42,6 +49,12 @@ import { CryptafColors } from './src/theme/cryptafTheme';
 type UnauthRoute = 'splash' | 'onboarding' | 'login' | 'signup';
 
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    Oxanium_400Regular,
+    Oxanium_500Medium,
+    Oxanium_600SemiBold,
+    Oxanium_700Bold,
+  });
   const [unauthRoute, setUnauthRoute] = useState<UnauthRoute>('splash');
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<AuthSessionSnapshot>(
@@ -284,7 +297,13 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
-      {activeScreen}
+      {fontsLoaded ? (
+        activeScreen
+      ) : (
+        <View style={styles.gateCenter}>
+          <ActivityIndicator size="large" color={CryptafColors.gold} />
+        </View>
+      )}
     </SafeAreaProvider>
   );
 }

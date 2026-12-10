@@ -18,3 +18,20 @@ export const CryptafColors = {
   danger: '#FF5252',
   warning: '#FFAB40',
 } as const;
+
+export const CryptafFonts = {
+  regular: 'Oxanium_400Regular',
+  medium: 'Oxanium_500Medium',
+  semiBold: 'Oxanium_600SemiBold',
+  bold: 'Oxanium_700Bold',
+} as const;
+
+export const CryptafCategories = [
+  'Documents',
+  'Medical',
+  'Financial',
+  'Legal',
+  'Personal',
+] as const;
+
+export type CryptafCategory = (typeof CryptafCategories)[number];

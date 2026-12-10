@@ -1,0 +1,26 @@
+# Cryptaf — Flutter vs Expo Go Visual & Functional Parity Checklist
+
+Source of Truth: `lib/` (Flutter application)
+
+| Flutter Screen | Expo Screen | Status | Notes |
+|---|---|---|---|
+| `splash_screen.dart` | `SplashScreen.tsx` | Migrated | Pulsing logo, typing title, `#0A0A0A` + `#C9A84C`, Oxanium font |
+| `onboarding_screen.dart` | `OnboardingScreen.tsx` | Migrated | 4 slides, aurora background, gold dots, accurate client-encryption copy |
+| `login_screen.dart` | `LoginScreen.tsx` | Migrated | GlassContainer, Firebase Auth email/pw, forgot password; Google OAuth blocked in Expo Go |
+| `signup_screen.dart` | `SignupScreen.tsx` | Migrated | Firebase Auth registration + auto email verification |
+| `email_verification_screen.dart` | `EmailVerificationScreen.tsx` | Migrated | Verification gate + `reload()` refresh + resend |
+| `two_factor_verification_screen.dart` | `TwoFactorVerificationScreen.tsx` | Migrated | 6-digit RFC 6238 TOTP gate (server-side 2FA pending) |
+| `pin_lock_screen.dart` | `PinLockScreen.tsx` | Migrated | UID-scoped PBKDF2 PIN + throttling + `expo-local-authentication` |
+| `dashboard_screen.dart` | `DashboardScreen.tsx` | Migrated | AppBar, 5-tab bottom nav, Profile PIN/Biometrics, Setup card, Vault card |
+| `vault_view_screen.dart` | `VaultFilesScreen.tsx` | Migrated | Category chips (`AppConstants.fileCategories`), search, soft delete |
+| `file_upload_screen.dart` | `FileUploadScreen.tsx` | Migrated | DocumentPicker, AES-GCM, pre-upload nominee key dialog, partial-batch retry |
+| `file_view_screen.dart` | `FileViewScreen.tsx` | Migrated | GCM/legacy CBC decrypt (fail-closed) + on-device Hermes benchmark |
+| `search_screen.dart` | `SearchScreen.tsx` | Migrated | Live search across non-deleted files & categories |
+| `trash_screen.dart` | `TrashScreen.tsx` | Migrated | Restore & permanent delete |
+| `setup_wizard_screen.dart` | `SetupWizardScreen.tsx` | Migrated | 5-step security checklist + root key enrollment trigger |
+| `nominee_screen.dart`, `add_nominee_screen.dart`, `nominee_portal_screen.dart` | — | Pending Phase 4 | Nominee management & Dead Man's Switch portal |
+| `emergency_screen.dart` | — | Pending Phase 4 | Atomic server-anchored Dead Man's Switch settings |
+| `password_manager_screen.dart`, `secure_notes_screen.dart`, `digital_will_screen.dart` | — | Pending Phase 4 | Per-user `rootDEK` encrypted modules |
+| `document_expiry_screen.dart`, `vault_health_screen.dart`, `security_settings_screen.dart` | — | Pending Phase 4 | Expiry tracking, health scoring, TOTP enrollment |
+| `scan_screen.dart`, `medical_emergency_screen.dart`, `assistant_screen.dart` | — | Pending Phase 4 | `expo-camera`, Medical QR, `askGemini` |
+| `activity_log_screen.dart`, `notifications_screen.dart`, `backup_screen.dart`, `profile_screen.dart`, `share_screen.dart`, legal screens | — | Pending Phase 4 | Logs, notifications, backup, legal copy |

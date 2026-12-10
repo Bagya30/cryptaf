@@ -4,7 +4,7 @@ const {
   GCMEnvelope,
   base64ToBytes,
   bytesToBase64,
-} = require('../.test-dist/cryptoService');
+} = require('../.test-dist/services/cryptoService');
 const {
   createUserKeyBundle,
   decryptMigratedRecord,
@@ -12,7 +12,7 @@ const {
   rewrapRootDEKForPasswordChange,
   unwrapRootDEKWithPassword,
   unwrapRootDEKWithRecovery,
-} = require('../.test-dist/userKeyMigrationService');
+} = require('../.test-dist/services/userKeyMigrationService');
 
 async function run() {
   const cs = new CryptoService();

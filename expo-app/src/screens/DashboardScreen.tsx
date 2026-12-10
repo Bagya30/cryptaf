@@ -13,6 +13,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
+import { UserKeyBundle } from '../services/userKeyMigrationService';
+import { fetchUserKeyBundle } from '../services/vaultKeySessionService';
+import { VaultFileRecord } from '../services/vaultService';
 import {
   isBiometricAvailable,
   isBiometricEnabled,
@@ -20,7 +23,14 @@ import {
   setBiometricEnabled,
   setVaultPin,
 } from '../services/pinBiometricService';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
+import { VaultFilesScreen } from './VaultFilesScreen';
+import { FileUploadScreen } from './FileUploadScreen';
+import { FileViewScreen } from './FileViewScreen';
+import { SearchScreen } from './SearchScreen';
+import { TrashScreen } from './TrashScreen';
+import { SetupWizardScreen } from './SetupWizardScreen';
+import { VaultKeyGateScreen } from './VaultKeyGateScreen';
 
 interface Props {
   uid: string;
@@ -115,17 +125,25 @@ export const DashboardScreen: React.FC<Props> = ({
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
+  const [keyBundle, setKeyBundle] = useState<UserKeyBundle | null>(null);
+  const [ownerRootDEK, setOwnerRootDEK] = useState<string | null>(null);
+  const [subScreen, setSubScreen] = useState<
+    null | 'files' | 'view' | 'search' | 'trash' | 'wizard' | 'keyGate'
+  >(null);
+  const [selectedFile, setSelectedFile] = useState<VaultFileRecord | null>(null);
 
   useEffect(() => {
     (async () => {
-      const [hasPin, avail, enabled] = await Promise.all([
+      const [hasPin, avail, enabled, bundle] = await Promise.all([
         isPinConfigured(uid),
         isBiometricAvailable(),
         isBiometricEnabled(uid),
+        fetchUserKeyBundle(uid).catch(() => null),
       ]);
       setPinConfigured(hasPin);
       setBioAvailable(avail);
       setBioEnabled(enabled);
+      setKeyBundle(bundle);
     })();
   }, [uid]);
 
@@ -187,6 +205,70 @@ export const DashboardScreen: React.FC<Props> = ({
     </View>
   );
 
+  if (subScreen === 'keyGate') {
+    return (
+      <VaultKeyGateScreen
+        uid={uid}
+        existingBundle={keyBundle}
+        onUnlocked={(bundle, dek) => {
+          setKeyBundle(bundle);
+          setOwnerRootDEK(dek);
+          setSubScreen(null);
+        }}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+  if (subScreen === 'files') {
+    return (
+      <VaultFilesScreen
+        uid={uid}
+        onOpenFile={(f) => {
+          setSelectedFile(f);
+          setSubScreen('view');
+        }}
+        onOpenSearch={() => setSubScreen('search')}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+  if (subScreen === 'view' && selectedFile) {
+    return (
+      <FileViewScreen
+        file={selectedFile}
+        ownerRootDEKBase64={ownerRootDEK}
+        onRequireKeyUnlock={() => setSubScreen('keyGate')}
+        onBack={() => setSubScreen('files')}
+      />
+    );
+  }
+  if (subScreen === 'search') {
+    return (
+      <SearchScreen
+        uid={uid}
+        onSelectFile={(f) => {
+          setSelectedFile(f);
+          setSubScreen('view');
+        }}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+  if (subScreen === 'trash') {
+    return <TrashScreen uid={uid} onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'wizard') {
+    return (
+      <SetupWizardScreen
+        emailVerified={true}
+        rootKeyEnrolled={Boolean(keyBundle)}
+        pinConfigured={pinConfigured}
+        onEnrollKey={() => setSubScreen('keyGate')}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Original Flutter AppBar */}
@@ -202,7 +284,7 @@ export const DashboardScreen: React.FC<Props> = ({
         <View style={styles.appBarActions}>
           <TouchableOpacity
             style={styles.iconAction}
-            onPress={() => notifyPendingModule('Search', 'search_screen.dart')}
+            onPress={() => setSubScreen('search')}
           >
             <Ionicons name="search" size={22} color={CryptafColors.textSecondary} />
           </TouchableOpacity>
@@ -252,9 +334,7 @@ export const DashboardScreen: React.FC<Props> = ({
               </Text>
               <TouchableOpacity
                 style={styles.wizardBtn}
-                onPress={() =>
-                  notifyPendingModule('Setup Wizard', 'setup_wizard_screen.dart')
-                }
+                onPress={() => setSubScreen('wizard')}
               >
                 <Ionicons name="sparkles" size={16} color={CryptafColors.cyan} />
                 <Text style={styles.wizardBtnText}>Open Setup Wizard</Text>
@@ -293,9 +373,11 @@ export const DashboardScreen: React.FC<Props> = ({
                 <TouchableOpacity
                   key={mod.key}
                   style={styles.gridCard}
-                  onPress={() =>
-                    notifyPendingModule(mod.label, mod.flutterSource)
-                  }
+                  onPress={() => {
+                    if (mod.key === 'documents') setSubScreen('files');
+                    else if (mod.key === 'trash') setSubScreen('trash');
+                    else notifyPendingModule(mod.label, mod.flutterSource);
+                  }}
                 >
                   <View style={styles.gridIconWrap}>
                     <Ionicons
@@ -310,11 +392,12 @@ export const DashboardScreen: React.FC<Props> = ({
             </View>
           </>
         ) : activeTab === 'upload' ? (
-          renderPendingTab(
-            'Encrypted File Upload',
-            'lib/screens/file_upload_screen.dart + lib/services/vault_upload_service.dart',
-            'Will support client-side AES-256-GCM encryption, optional inheritable nominee DEK wrapping, and pre-upload nominee key confirmation.'
-          )
+          <FileUploadScreen
+            uid={uid}
+            ownerRootDEKBase64={ownerRootDEK}
+            onRequireKeyUnlock={() => setSubScreen('keyGate')}
+            onUploadComplete={() => setSubScreen('files')}
+          />
         ) : activeTab === 'nominees' ? (
           renderPendingTab(
             'Nominee Management',

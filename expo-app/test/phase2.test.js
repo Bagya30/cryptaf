@@ -5,20 +5,20 @@ const {
   generateTotpCode,
   isValidSixDigitCode,
   verifyTotpCode,
-} = require('../.test-dist/totpService');
-const { InactivityMonitor } = require('../.test-dist/inactivityService');
+} = require('../.test-dist/services/totpService');
+const { InactivityMonitor } = require('../.test-dist/services/inactivityService');
 const {
   PIN_MAX_ATTEMPTS,
   bytesToHex,
   computeLockoutUntilMs,
   derivePinHashHex,
   verifyPinRecord,
-} = require('../.test-dist/pinKdf');
+} = require('../.test-dist/services/pinKdf');
 const {
   createInitialAuthSnapshot,
   isSecurityResultCurrent,
   resolveAuthGateStatus,
-} = require('../.test-dist/authStateMachine');
+} = require('../.test-dist/services/authStateMachine');
 
 async function run() {
   // 1. RFC 6238 test vector derived dynamically (avoids static secret literal)

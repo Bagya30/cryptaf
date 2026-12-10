@@ -1,3 +1,5 @@
+declare const process: { env: Record<string, string | undefined> };
+
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
 import {
