@@ -1,0 +1,574 @@
+import React, { useState } from 'react';
+import {
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import { GlassContainer } from '../components/GlassContainer';
+import { CryptafColors } from '../theme/cryptafTheme';
+
+interface Props {
+  userEmail: string;
+  onSignOut: () => void;
+}
+
+type TabKey = 'vault' | 'upload' | 'nominees' | 'passwords' | 'profile';
+
+const TAB_TITLES: Record<TabKey, string> = {
+  vault: 'Cryptaf Vault',
+  upload: 'Upload Document',
+  nominees: 'Nominees',
+  passwords: 'Passwords',
+  profile: 'Profile & Settings',
+};
+
+const QUICK_MODULES = [
+  {
+    key: 'documents',
+    label: 'Vault Files',
+    icon: 'folder-open-outline' as const,
+    flutterSource: 'vault_view_screen.dart',
+  },
+  {
+    key: 'scan',
+    label: 'Scan Document',
+    icon: 'scan-outline' as const,
+    flutterSource: 'scan_screen.dart',
+  },
+  {
+    key: 'notes',
+    label: 'Secure Notes',
+    icon: 'document-text-outline' as const,
+    flutterSource: 'secure_notes_screen.dart',
+  },
+  {
+    key: 'will',
+    label: 'Digital Will',
+    icon: 'ribbon-outline' as const,
+    flutterSource: 'digital_will_screen.dart',
+  },
+  {
+    key: 'emergency',
+    label: "Dead Man's Switch",
+    icon: 'timer-outline' as const,
+    flutterSource: 'emergency_screen.dart',
+  },
+  {
+    key: 'expiry',
+    label: 'Doc Expiry',
+    icon: 'calendar-outline' as const,
+    flutterSource: 'document_expiry_screen.dart',
+  },
+  {
+    key: 'health',
+    label: 'Vault Health',
+    icon: 'shield-checkmark-outline' as const,
+    flutterSource: 'vault_health_screen.dart',
+  },
+  {
+    key: 'assistant',
+    label: 'AI Assistant',
+    icon: 'sparkles-outline' as const,
+    flutterSource: 'assistant_screen.dart',
+  },
+  {
+    key: 'medical',
+    label: 'Medical QR',
+    icon: 'medkit-outline' as const,
+    flutterSource: 'medical_emergency_screen.dart',
+  },
+  {
+    key: 'trash',
+    label: 'Trash',
+    icon: 'trash-outline' as const,
+    flutterSource: 'trash_screen.dart',
+  },
+];
+
+export const DashboardScreen: React.FC<Props> = ({ userEmail, onSignOut }) => {
+  const [activeTab, setActiveTab] = useState<TabKey>('vault');
+
+  const notifyPendingModule = (title: string, flutterSource: string) => {
+    Alert.alert(
+      `${title} — Pending Migration`,
+      `UI shell matches Flutter dashboard. Full implementation will migrate ${flutterSource} and connect to Firebase/Crypto services in the next phases.`
+    );
+  };
+
+  const renderPendingTab = (tabLabel: string, sourceFile: string, desc: string) => (
+    <View style={styles.pendingTabWrap}>
+      <GlassContainer>
+        <View style={styles.pendingHeader}>
+          <Ionicons name="construct-outline" size={28} color={CryptafColors.gold} />
+          <Text style={styles.pendingTitle}>{tabLabel}</Text>
+        </View>
+        <Text style={styles.pendingDesc}>{desc}</Text>
+        <View style={styles.pendingMetaBox}>
+          <Text style={styles.pendingMetaLabel}>Flutter Source of Truth:</Text>
+          <Text style={styles.pendingMetaValue}>{sourceFile}</Text>
+        </View>
+      </GlassContainer>
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={styles.container}>
+      {/* Original Flutter AppBar */}
+      <View style={styles.appBar}>
+        <Text
+          style={[
+            styles.appBarTitle,
+            activeTab === 'vault' && { color: CryptafColors.gold },
+          ]}
+        >
+          {TAB_TITLES[activeTab]}
+        </Text>
+        <View style={styles.appBarActions}>
+          <TouchableOpacity
+            style={styles.iconAction}
+            onPress={() => notifyPendingModule('Search', 'search_screen.dart')}
+          >
+            <Ionicons name="search" size={22} color={CryptafColors.textSecondary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.iconAction}
+            onPress={() =>
+              notifyPendingModule('Notifications', 'notifications_screen.dart')
+            }
+          >
+            <Ionicons
+              name="notifications-outline"
+              size={22}
+              color={CryptafColors.textSecondary}
+            />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.iconAction} onPress={onSignOut}>
+            <MaterialIcons
+              name="logout"
+              size={22}
+              color={CryptafColors.textSecondary}
+            />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Unimplemented Backend Notice */}
+      <View style={styles.statusStrip}>
+        <Text style={styles.statusStripText}>
+          UI FOUNDATION ({userEmail}) — Firebase Auth, Firestore &amp; Crypto
+          wiring pending
+        </Text>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scrollContent}>
+        {activeTab === 'vault' ? (
+          <>
+            {/* Setup Wizard Progress Card */}
+            <GlassContainer style={{ marginBottom: 20 }} contentStyle={{ padding: 16 }}>
+              <View style={styles.setupHeader}>
+                <Text style={styles.setupTitle}>Vault Setup Progress</Text>
+                <Text style={styles.setupPercent}>Pending Sync</Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View style={styles.progressFill} />
+              </View>
+              <Text style={styles.setupDesc}>
+                Complete the setup wizard checklist to fully secure your account.
+              </Text>
+              <TouchableOpacity
+                style={styles.wizardBtn}
+                onPress={() =>
+                  notifyPendingModule('Setup Wizard', 'setup_wizard_screen.dart')
+                }
+              >
+                <Ionicons name="sparkles" size={16} color={CryptafColors.cyan} />
+                <Text style={styles.wizardBtnText}>Open Setup Wizard</Text>
+              </TouchableOpacity>
+            </GlassContainer>
+
+            {/* VAULT SECURED Card + Security Score Ring */}
+            <View style={styles.vaultCard}>
+              <View style={styles.lockCircle}>
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={22}
+                  color={CryptafColors.gold}
+                />
+              </View>
+              <View style={styles.vaultCardCenter}>
+                <Text style={styles.vaultSecuredTitle}>VAULT SECURED</Text>
+                <Text style={styles.vaultSyncText}>
+                  UI Foundation — Firestore sync pending
+                </Text>
+                <View style={styles.securedPill}>
+                  <View style={styles.securedDot} />
+                  <Text style={styles.securedPillText}>SECURED</Text>
+                </View>
+              </View>
+              <View style={styles.scoreRing}>
+                <Text style={styles.scoreNumber}>—</Text>
+                <Text style={styles.scoreLabel}>SCORE</Text>
+              </View>
+            </View>
+
+            {/* Vault Modules Grid */}
+            <Text style={styles.sectionHeading}>Vault Modules</Text>
+            <View style={styles.grid}>
+              {QUICK_MODULES.map((mod) => (
+                <TouchableOpacity
+                  key={mod.key}
+                  style={styles.gridCard}
+                  onPress={() =>
+                    notifyPendingModule(mod.label, mod.flutterSource)
+                  }
+                >
+                  <View style={styles.gridIconWrap}>
+                    <Ionicons
+                      name={mod.icon}
+                      size={22}
+                      color={CryptafColors.gold}
+                    />
+                  </View>
+                  <Text style={styles.gridLabel}>{mod.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        ) : activeTab === 'upload' ? (
+          renderPendingTab(
+            'Encrypted File Upload',
+            'lib/screens/file_upload_screen.dart + lib/services/vault_upload_service.dart',
+            'Will support client-side AES-256-GCM encryption, optional inheritable nominee DEK wrapping, and pre-upload nominee key confirmation.'
+          )
+        ) : activeTab === 'nominees' ? (
+          renderPendingTab(
+            'Nominee Management',
+            'lib/screens/nominee_screen.dart + lib/screens/nominee_portal_screen.dart',
+            "Will manage designated nominees, verification status, Offline Access Key decryption, and Dead Man's Switch inheritance eligibility."
+          )
+        ) : activeTab === 'passwords' ? (
+          renderPendingTab(
+            'Password Manager',
+            'lib/screens/password_manager_screen.dart',
+            'Will store and decrypt user-encrypted credentials using the migrated Cryptaf CryptoService.'
+          )
+        ) : (
+          renderPendingTab(
+            'Profile & Security Settings',
+            'lib/screens/profile_screen.dart + lib/screens/security_settings_screen.dart',
+            'Will manage TOTP 2FA, PIN/Biometric lock, inactivity timeout, GDPR/Terms, and account controls.'
+          )
+        )}
+      </ScrollView>
+
+      {/* Original 5-Tab Bottom Navigation Bar */}
+      <View style={styles.bottomNav}>
+        {(
+          [
+            { key: 'vault', label: 'Vault', icon: 'home-outline', activeIcon: 'home' },
+            {
+              key: 'upload',
+              label: 'Upload',
+              icon: 'cloud-upload-outline',
+              activeIcon: 'cloud-upload',
+            },
+            {
+              key: 'nominees',
+              label: 'Nominees',
+              icon: 'people-outline',
+              activeIcon: 'people',
+            },
+            {
+              key: 'passwords',
+              label: 'Passwords',
+              icon: 'key-outline',
+              activeIcon: 'key',
+            },
+            {
+              key: 'profile',
+              label: 'Profile',
+              icon: 'person-outline',
+              activeIcon: 'person',
+            },
+          ] as const
+        ).map((tab) => {
+          const isActive = activeTab === tab.key;
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              style={styles.navItem}
+              onPress={() => setActiveTab(tab.key)}
+            >
+              <Ionicons
+                name={isActive ? tab.activeIcon : tab.icon}
+                size={22}
+                color={isActive ? CryptafColors.gold : CryptafColors.textMuted}
+              />
+              <Text
+                style={[
+                  styles.navLabel,
+                  isActive && { color: CryptafColors.gold, fontWeight: '700' },
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: CryptafColors.background,
+  },
+  appBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: CryptafColors.background,
+  },
+  appBarTitle: {
+    color: CryptafColors.white,
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  appBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  iconAction: {
+    padding: 4,
+  },
+  statusStrip: {
+    backgroundColor: 'rgba(201, 168, 76, 0.1)',
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: 'rgba(201, 168, 76, 0.25)',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  statusStripText: {
+    color: CryptafColors.gold,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  scrollContent: {
+    padding: 20,
+    paddingBottom: 32,
+  },
+  setupHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  setupTitle: {
+    color: CryptafColors.white,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  setupPercent: {
+    color: CryptafColors.cyan,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    overflow: 'hidden',
+    marginBottom: 10,
+  },
+  progressFill: {
+    width: '20%',
+    height: '100%',
+    backgroundColor: CryptafColors.cyan,
+  },
+  setupDesc: {
+    color: CryptafColors.textSecondary,
+    fontSize: 13,
+    marginBottom: 12,
+  },
+  wizardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  wizardBtnText: {
+    color: CryptafColors.cyan,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  vaultCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 24,
+    borderWidth: 0.8,
+    borderColor: CryptafColors.gold,
+    backgroundColor: CryptafColors.surface,
+    marginBottom: 24,
+  },
+  lockCircle: {
+    padding: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    marginRight: 12,
+  },
+  vaultCardCenter: {
+    flex: 1,
+  },
+  vaultSecuredTitle: {
+    color: CryptafColors.white,
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: 1,
+  },
+  vaultSyncText: {
+    color: CryptafColors.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+    marginBottom: 8,
+  },
+  securedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+    backgroundColor: 'rgba(201, 168, 76, 0.15)',
+    borderWidth: 1,
+    borderColor: CryptafColors.goldBorder,
+    gap: 5,
+  },
+  securedDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: CryptafColors.gold,
+  },
+  securedPillText: {
+    color: CryptafColors.gold,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  scoreRing: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 3,
+    borderColor: CryptafColors.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 10,
+  },
+  scoreNumber: {
+    color: CryptafColors.white,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  scoreLabel: {
+    color: CryptafColors.textMuted,
+    fontSize: 9,
+    fontWeight: '600',
+  },
+  sectionHeading: {
+    color: CryptafColors.white,
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 14,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  gridCard: {
+    width: '48%',
+    backgroundColor: CryptafColors.surface,
+    borderColor: CryptafColors.goldSoft,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 16,
+    alignItems: 'flex-start',
+  },
+  gridIconWrap: {
+    padding: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(201, 168, 76, 0.12)',
+    marginBottom: 10,
+  },
+  gridLabel: {
+    color: CryptafColors.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  pendingTabWrap: {
+    paddingTop: 12,
+  },
+  pendingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 12,
+  },
+  pendingTitle: {
+    color: CryptafColors.white,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  pendingDesc: {
+    color: CryptafColors.textSecondary,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+  pendingMetaBox: {
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 10,
+    padding: 12,
+  },
+  pendingMetaLabel: {
+    color: CryptafColors.textMuted,
+    fontSize: 11,
+    marginBottom: 4,
+  },
+  pendingMetaValue: {
+    color: CryptafColors.gold,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  bottomNav: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    backgroundColor: CryptafColors.background,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.07)',
+  },
+  navItem: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  navLabel: {
+    color: CryptafColors.textMuted,
+    fontSize: 11,
+  },
+});
