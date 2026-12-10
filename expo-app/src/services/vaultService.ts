@@ -1,3 +1,5 @@
+declare var require: (id: string) => any;
+
 import {
   addDoc,
   collection,
@@ -34,37 +36,80 @@ export interface StorageAdapter {
 }
 
 /**
- * Isolated synthetic storage adapter for Expo Go / Emulator testing.
+ * Isolated persistent local storage adapter for Expo Go / Emulator testing.
+ * Persists encrypted blobs in FileSystem.documentDirectory when running in Expo Go,
+ * and falls back to in-memory storage in Node unit tests.
  * Never uploads real files or connects to production Cloudinary.
  */
-export class SyntheticMemoryStorageAdapter implements StorageAdapter {
-  private store = new Map<string, Uint8Array>();
+export class PersistentExpoFileStorageAdapter implements StorageAdapter {
+  private memoryFallback = new Map<string, Uint8Array>();
+
+  private getFileSystem(): any {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      return require('expo-file-system');
+    } catch {
+      return null;
+    }
+  }
+
+  private sanitizeId(raw: string): string {
+    return raw.replace(/[^a-zA-Z0-9._-]/g, '_');
+  }
 
   async uploadEncryptedBytes(
     fileId: string,
     encryptedBytes: Uint8Array,
     fileName: string
   ): Promise<StorageUploadResult> {
-    const publicId = `synthetic_${fileId}_${fileName}`;
-    const downloadUrl = `synthetic://vault/${publicId}`;
-    this.store.set(downloadUrl, new Uint8Array(encryptedBytes));
-    return { downloadUrl, publicId };
+    const safeName = this.sanitizeId(`${fileId}_${fileName}`);
+    const fs = this.getFileSystem();
+    if (fs?.documentDirectory) {
+      const dir = `${fs.documentDirectory}cryptaf_vault_blobs/`;
+      await fs.makeDirectoryAsync(dir, { intermediates: true });
+      const fileUri = `${dir}${safeName}.enc`;
+      await fs.writeAsStringAsync(fileUri, bytesToBase64(encryptedBytes), {
+        encoding: fs.EncodingType.Base64,
+      });
+      return { downloadUrl: fileUri, publicId: safeName };
+    }
+    const downloadUrl = `synthetic://vault/${safeName}`;
+    this.memoryFallback.set(downloadUrl, new Uint8Array(encryptedBytes));
+    return { downloadUrl, publicId: safeName };
   }
 
   async downloadEncryptedBytes(downloadUrl: string): Promise<Uint8Array> {
-    const data = this.store.get(downloadUrl);
+    if (downloadUrl.startsWith('file://') || downloadUrl.startsWith('content://')) {
+      const fs = this.getFileSystem();
+      if (!fs) {
+        throw new Error('expo-file-system unavailable to read persisted blob.');
+      }
+      const b64 = await fs.readAsStringAsync(downloadUrl, {
+        encoding: fs.EncodingType.Base64,
+      });
+      return base64ToBytes(b64);
+    }
+    const data = this.memoryFallback.get(downloadUrl);
     if (!data) {
-      throw new Error(`Synthetic blob not found: ${downloadUrl}`);
+      throw new Error(`Persisted blob not found: ${downloadUrl}`);
     }
     return new Uint8Array(data);
   }
 
   async deleteOrphanedBlob(publicId: string): Promise<void> {
-    this.store.delete(`synthetic://vault/${publicId}`);
+    const fs = this.getFileSystem();
+    if (fs?.documentDirectory) {
+      const fileUri = `${fs.documentDirectory}cryptaf_vault_blobs/${publicId}.enc`;
+      await fs.deleteAsync(fileUri, { idempotent: true });
+      return;
+    }
+    this.memoryFallback.delete(`synthetic://vault/${publicId}`);
   }
 }
 
-export const sharedSyntheticStorage = new SyntheticMemoryStorageAdapter();
+export class SyntheticMemoryStorageAdapter extends PersistentExpoFileStorageAdapter {}
+
+export const sharedSyntheticStorage = new PersistentExpoFileStorageAdapter();
 
 export interface VaultFileRecord {
   id: string;

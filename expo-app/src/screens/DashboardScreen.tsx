@@ -31,6 +31,10 @@ import { SearchScreen } from './SearchScreen';
 import { TrashScreen } from './TrashScreen';
 import { SetupWizardScreen } from './SetupWizardScreen';
 import { VaultKeyGateScreen } from './VaultKeyGateScreen';
+import { NomineeScreen } from './NomineeScreen';
+import { AddNomineeScreen } from './AddNomineeScreen';
+import { EmergencyScreen } from './EmergencyScreen';
+import { NomineePortalScreen } from './NomineePortalScreen';
 
 interface Props {
   uid: string;
@@ -128,7 +132,16 @@ export const DashboardScreen: React.FC<Props> = ({
   const [keyBundle, setKeyBundle] = useState<UserKeyBundle | null>(null);
   const [ownerRootDEK, setOwnerRootDEK] = useState<string | null>(null);
   const [subScreen, setSubScreen] = useState<
-    null | 'files' | 'view' | 'search' | 'trash' | 'wizard' | 'keyGate'
+    | null
+    | 'files'
+    | 'view'
+    | 'search'
+    | 'trash'
+    | 'wizard'
+    | 'keyGate'
+    | 'addNominee'
+    | 'emergency'
+    | 'nomineePortal'
   >(null);
   const [selectedFile, setSelectedFile] = useState<VaultFileRecord | null>(null);
 
@@ -268,6 +281,28 @@ export const DashboardScreen: React.FC<Props> = ({
       />
     );
   }
+  if (subScreen === 'addNominee') {
+    return (
+      <AddNomineeScreen
+        uid={uid}
+        onAdded={() => setSubScreen(null)}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+  if (subScreen === 'emergency') {
+    return <EmergencyScreen uid={uid} onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'nomineePortal') {
+    return (
+      <NomineePortalScreen
+        nomineeUid={uid}
+        nomineeEmail={userEmail}
+        emailVerified={true}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -376,6 +411,7 @@ export const DashboardScreen: React.FC<Props> = ({
                   onPress={() => {
                     if (mod.key === 'documents') setSubScreen('files');
                     else if (mod.key === 'trash') setSubScreen('trash');
+                    else if (mod.key === 'emergency') setSubScreen('emergency');
                     else notifyPendingModule(mod.label, mod.flutterSource);
                   }}
                 >
@@ -399,11 +435,11 @@ export const DashboardScreen: React.FC<Props> = ({
             onUploadComplete={() => setSubScreen('files')}
           />
         ) : activeTab === 'nominees' ? (
-          renderPendingTab(
-            'Nominee Management',
-            'lib/screens/nominee_screen.dart + lib/screens/nominee_portal_screen.dart',
-            "Will manage designated nominees, verification status, Offline Access Key decryption, and Dead Man's Switch inheritance eligibility."
-          )
+          <NomineeScreen
+            uid={uid}
+            onAddNominee={() => setSubScreen('addNominee')}
+            onOpenPortal={() => setSubScreen('nomineePortal')}
+          />
         ) : activeTab === 'passwords' ? (
           renderPendingTab(
             'Password Manager',

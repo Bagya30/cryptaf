@@ -1,3 +1,7 @@
 # Exact historical false-positive fingerprint for RFC 6238 test vector in commit cef2eeb2
 # (Removed from current source tree in 64c49e24)
 cef2eeb2bfb3f125571f164f0f7b138d08fe959d:expo-app/test/phase2.test.js:generic-api-key:12
+
+# Exact deterministic synthetic test vector fingerprints in commit 99c9352e
+99c9352efb4a9a008d9b82163c67efeec856d9ff:test/crypto_test.dart:generic-api-key:164
+99c9352efb4a9a008d9b82163c67efeec856d9ff:expo-app/test/phase3a.test.js:generic-api-key:21

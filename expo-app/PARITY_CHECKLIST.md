@@ -18,8 +18,10 @@ Source of Truth: `lib/` (Flutter application)
 | `search_screen.dart` | `SearchScreen.tsx` | Migrated | Live search across non-deleted files & categories |
 | `trash_screen.dart` | `TrashScreen.tsx` | Migrated | Restore & permanent delete |
 | `setup_wizard_screen.dart` | `SetupWizardScreen.tsx` | Migrated | 5-step security checklist + root key enrollment trigger |
-| `nominee_screen.dart`, `add_nominee_screen.dart`, `nominee_portal_screen.dart` | — | Pending Phase 4 | Nominee management & Dead Man's Switch portal |
-| `emergency_screen.dart` | — | Pending Phase 4 | Atomic server-anchored Dead Man's Switch settings |
+| `nominee_screen.dart` | `NomineeScreen.tsx` | Migrated | Trusted nominee list, remove nominee, add & portal actions |
+| `add_nominee_screen.dart` | `AddNomineeScreen.tsx` | Migrated | Deterministic lowercase email nominee creation |
+| `nominee_portal_screen.dart` | `NomineePortalScreen.tsx` | Migrated | Verified email + expired deadline check + Offline Access Key decryption |
+| `emergency_screen.dart` | `EmergencyScreen.tsx` | Migrated | Atomic server-anchored Dead Man's Switch enable/disable/check-in |
 | `password_manager_screen.dart`, `secure_notes_screen.dart`, `digital_will_screen.dart` | — | Pending Phase 4 | Per-user `rootDEK` encrypted modules |
 | `document_expiry_screen.dart`, `vault_health_screen.dart`, `security_settings_screen.dart` | — | Pending Phase 4 | Expiry tracking, health scoring, TOTP enrollment |
 | `scan_screen.dart`, `medical_emergency_screen.dart`, `assistant_screen.dart` | — | Pending Phase 4 | `expo-camera`, Medical QR, `askGemini` |
