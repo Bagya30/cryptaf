@@ -11,10 +11,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import { CryptoService } from '../services/cryptoService';
+import { getActiveStorageAdapter } from '../services/cloudinaryService';
 import {
   VaultFileRecord,
   decryptVaultFileForOwner,
-  sharedSyntheticStorage,
 } from '../services/vaultService';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
@@ -49,7 +49,7 @@ export const FileViewScreen: React.FC<Props> = ({
       const plainBytes = await decryptVaultFileForOwner({
         record: file,
         ownerRootDEKBase64,
-        storage: sharedSyntheticStorage,
+        storage: getActiveStorageAdapter(),
       });
       const text = new TextDecoder('utf-8', { fatal: false }).decode(
         plainBytes.slice(0, 2000)

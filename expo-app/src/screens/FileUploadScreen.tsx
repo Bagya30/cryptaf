@@ -15,10 +15,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import { CryptoService } from '../services/cryptoService';
+import { getActiveStorageAdapter } from '../services/cloudinaryService';
 import {
   BatchUploadItem,
   executeBatchEncryptedUpload,
-  sharedSyntheticStorage,
 } from '../services/vaultService';
 import {
   CryptafCategories,
@@ -97,7 +97,7 @@ export const FileUploadScreen: React.FC<Props> = ({
         ownerRootDEKBase64,
         isInheritable,
         nomineeOfflineKey: confirmedKey ?? batchNomineeKey ?? undefined,
-        storage: sharedSyntheticStorage,
+        storage: getActiveStorageAdapter(),
       });
 
       setSucceededIds(new Set(outcome.succeededIds));

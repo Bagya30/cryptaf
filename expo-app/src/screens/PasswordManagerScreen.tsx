@@ -1,0 +1,248 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { GlassContainer } from '../components/GlassContainer';
+import { GradientButton } from '../components/GradientButton';
+import {
+  PasswordEntry,
+  addPasswordEntry,
+  decryptFieldV2,
+  deletePasswordEntry,
+  fetchPasswords,
+} from '../services/personalSecurityService';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
+
+interface Props {
+  uid: string;
+  ownerRootDEKBase64: string | null;
+  onRequireKeyUnlock: () => void;
+}
+
+export const PasswordManagerScreen: React.FC<Props> = ({
+  uid,
+  ownerRootDEKBase64,
+  onRequireKeyUnlock,
+}) => {
+  const [entries, setEntries] = useState<PasswordEntry[]>([]);
+  const [revealedIds, setRevealedIds] = useState<Record<string, string>>({});
+  const [title, setTitle] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setEntries(await fetchPasswords(uid));
+    } catch (err: any) {
+      Alert.alert('Load Error', err?.message || String(err));
+    }
+  }, [uid]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleAdd = async () => {
+    if (!ownerRootDEKBase64) {
+      onRequireKeyUnlock();
+      return;
+    }
+    if (!title.trim() || !password) {
+      Alert.alert('Required', 'Enter a title and password.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await addPasswordEntry(uid, ownerRootDEKBase64, {
+        title,
+        username,
+        password,
+      });
+      setTitle('');
+      setUsername('');
+      setPassword('');
+      await load();
+    } catch (err: any) {
+      Alert.alert('Save Failed', err?.message || String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleReveal = (entry: PasswordEntry) => {
+    if (revealedIds[entry.id]) {
+      const next = { ...revealedIds };
+      delete next[entry.id];
+      setRevealedIds(next);
+      return;
+    }
+    if (!ownerRootDEKBase64) {
+      onRequireKeyUnlock();
+      return;
+    }
+    try {
+      const plain = decryptFieldV2(entry.encryptedPassword, ownerRootDEKBase64);
+      setRevealedIds((prev) => ({ ...prev, [entry.id]: plain }));
+    } catch (err: any) {
+      Alert.alert('Decrypt Failed', err?.message || 'Unable to decrypt password.');
+    }
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <GlassContainer style={{ marginBottom: 16 }}>
+        <Text style={styles.title}>Password Manager</Text>
+        <Text style={styles.subtitle}>
+          Encrypted with your per-user AES-256-GCM root DEK.
+        </Text>
+
+        {!ownerRootDEKBase64 ? (
+          <TouchableOpacity style={styles.warnBox} onPress={onRequireKeyUnlock}>
+            <Text style={styles.warnText}>
+              Vault Root Key locked — Tap to unlock
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+
+        <TextInput
+          style={styles.input}
+          placeholder="Service / Title"
+          placeholderTextColor={CryptafColors.textSubtle}
+          value={title}
+          onChangeText={setTitle}
+        />
+        <TextInput
+          style={styles.input}
+          placeholder="Username / Email"
+          placeholderTextColor={CryptafColors.textSubtle}
+          autoCapitalize="none"
+          value={username}
+          onChangeText={setUsername}
+        />
+        <TextInput
+          style={styles.input}
+          placeholder="Password"
+          placeholderTextColor={CryptafColors.textSubtle}
+          secureTextEntry
+          value={password}
+          onChangeText={setPassword}
+        />
+        <GradientButton
+          text="Save Encrypted Password"
+          isLoading={saving}
+          onPressed={handleAdd}
+        />
+      </GlassContainer>
+
+      {entries.map((item) => (
+        <View key={item.id} style={styles.card}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle}>{item.title}</Text>
+            <Text style={styles.cardSub}>{item.username}</Text>
+            <Text style={styles.secretText}>
+              {revealedIds[item.id] ? revealedIds[item.id] : '••••••••••••'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => toggleReveal(item)}
+            style={styles.iconBtn}
+          >
+            <Ionicons
+              name={revealedIds[item.id] ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color={CryptafColors.gold}
+            />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={async () => {
+              await deletePasswordEntry(uid, item.id);
+              setEntries((prev) => prev.filter((p) => p.id !== item.id));
+            }}
+            style={styles.iconBtn}
+          >
+            <Ionicons
+              name="trash-outline"
+              size={20}
+              color={CryptafColors.danger}
+            />
+          </TouchableOpacity>
+        </View>
+      ))}
+    </ScrollView>
+  );
+};
+
+const styles = StyleSheet.create({
+  content: { padding: 16, gap: 12 },
+  title: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
+    fontSize: 20,
+    marginBottom: 4,
+  },
+  subtitle: {
+    color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 12,
+    marginBottom: 14,
+  },
+  warnBox: {
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: CryptafColors.goldSoft,
+    borderWidth: 1,
+    borderColor: CryptafColors.gold,
+    marginBottom: 12,
+  },
+  warnText: {
+    color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  input: {
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderColor: CryptafColors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: 12,
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.regular,
+    paddingHorizontal: 14,
+    height: 46,
+    marginBottom: 12,
+  },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: CryptafColors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: CryptafColors.goldSoft,
+    padding: 14,
+  },
+  cardTitle: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
+    fontSize: 15,
+  },
+  cardSub: {
+    color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 12,
+  },
+  secretText: {
+    color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 13,
+    marginTop: 4,
+  },
+  iconBtn: { padding: 6 },
+});

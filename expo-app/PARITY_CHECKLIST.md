@@ -22,7 +22,13 @@ Source of Truth: `lib/` (Flutter application)
 | `add_nominee_screen.dart` | `AddNomineeScreen.tsx` | Migrated | Deterministic lowercase email nominee creation |
 | `nominee_portal_screen.dart` | `NomineePortalScreen.tsx` | Migrated | Verified email + expired deadline check + Offline Access Key decryption |
 | `emergency_screen.dart` | `EmergencyScreen.tsx` | Migrated | Atomic server-anchored Dead Man's Switch enable/disable/check-in |
-| `password_manager_screen.dart`, `secure_notes_screen.dart`, `digital_will_screen.dart` | — | Pending Phase 4 | Per-user `rootDEK` encrypted modules |
-| `document_expiry_screen.dart`, `vault_health_screen.dart`, `security_settings_screen.dart` | — | Pending Phase 4 | Expiry tracking, health scoring, TOTP enrollment |
-| `scan_screen.dart`, `medical_emergency_screen.dart`, `assistant_screen.dart` | — | Pending Phase 4 | `expo-camera`, Medical QR, `askGemini` |
-| `activity_log_screen.dart`, `notifications_screen.dart`, `backup_screen.dart`, `profile_screen.dart`, `share_screen.dart`, legal screens | — | Pending Phase 4 | Logs, notifications, backup, legal copy |
+| `password_manager_screen.dart` | `PasswordManagerScreen.tsx` | Migrated | Per-user `rootDEK` AES-GCM encrypted passwords CRUD |
+| `secure_notes_screen.dart` | `SecureNotesScreen.tsx` | Migrated | Per-user `rootDEK` AES-GCM encrypted notes CRUD |
+| `digital_will_screen.dart` | `DigitalWillScreen.tsx` | Migrated | Per-user `rootDEK` AES-GCM encrypted Digital Will |
+| `document_expiry_screen.dart` | `DocumentExpiryScreen.tsx` | Migrated | Document expiry tracking CRUD |
+| `vault_health_screen.dart` | `VaultHealthScreen.tsx` | Migrated | Exact `SecurityScoreHelper` scoring & recommendations |
+| `activity_log_screen.dart` | `ActivityLogScreen.tsx` | Migrated | Firestore `activity_logs` viewer |
+| `backup_screen.dart` | `BackupScreen.tsx` | Migrated | PBKDF2 v2 + AES-GCM encrypted backup export & restore verification |
+| `security_settings_screen.dart` | `SecuritySettingsScreen.tsx` | Migrated | Per-user Root DEK password-change rewrapping |
+| `scan_screen.dart`, `medical_emergency_screen.dart`, `assistant_screen.dart` | — | Pending Phase 6 | `expo-camera`, Medical QR, `askGemini` |
+| `notifications_screen.dart`, `profile_screen.dart`, `share_screen.dart`, legal screens | — | Pending Phase 6 | Notifications, profile details, legal copy |

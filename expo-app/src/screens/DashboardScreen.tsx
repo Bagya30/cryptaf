@@ -35,6 +35,14 @@ import { NomineeScreen } from './NomineeScreen';
 import { AddNomineeScreen } from './AddNomineeScreen';
 import { EmergencyScreen } from './EmergencyScreen';
 import { NomineePortalScreen } from './NomineePortalScreen';
+import { PasswordManagerScreen } from './PasswordManagerScreen';
+import { SecureNotesScreen } from './SecureNotesScreen';
+import { DigitalWillScreen } from './DigitalWillScreen';
+import { DocumentExpiryScreen } from './DocumentExpiryScreen';
+import { VaultHealthScreen } from './VaultHealthScreen';
+import { ActivityLogScreen } from './ActivityLogScreen';
+import { BackupScreen } from './BackupScreen';
+import { SecuritySettingsScreen } from './SecuritySettingsScreen';
 
 interface Props {
   uid: string;
@@ -142,6 +150,13 @@ export const DashboardScreen: React.FC<Props> = ({
     | 'addNominee'
     | 'emergency'
     | 'nomineePortal'
+    | 'notes'
+    | 'will'
+    | 'expiry'
+    | 'health'
+    | 'logs'
+    | 'backup'
+    | 'securitySettings'
   >(null);
   const [selectedFile, setSelectedFile] = useState<VaultFileRecord | null>(null);
 
@@ -303,6 +318,48 @@ export const DashboardScreen: React.FC<Props> = ({
       />
     );
   }
+  if (subScreen === 'notes') {
+    return (
+      <SecureNotesScreen
+        uid={uid}
+        ownerRootDEKBase64={ownerRootDEK}
+        onRequireKeyUnlock={() => setSubScreen('keyGate')}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+  if (subScreen === 'will') {
+    return (
+      <DigitalWillScreen
+        uid={uid}
+        ownerRootDEKBase64={ownerRootDEK}
+        onRequireKeyUnlock={() => setSubScreen('keyGate')}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+  if (subScreen === 'expiry') {
+    return <DocumentExpiryScreen uid={uid} onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'health') {
+    return <VaultHealthScreen uid={uid} onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'logs') {
+    return <ActivityLogScreen uid={uid} onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'backup') {
+    return <BackupScreen uid={uid} onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'securitySettings') {
+    return (
+      <SecuritySettingsScreen
+        uid={uid}
+        keyBundle={keyBundle}
+        onBundleUpdated={(b) => setKeyBundle(b)}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -412,6 +469,10 @@ export const DashboardScreen: React.FC<Props> = ({
                     if (mod.key === 'documents') setSubScreen('files');
                     else if (mod.key === 'trash') setSubScreen('trash');
                     else if (mod.key === 'emergency') setSubScreen('emergency');
+                    else if (mod.key === 'notes') setSubScreen('notes');
+                    else if (mod.key === 'will') setSubScreen('will');
+                    else if (mod.key === 'expiry') setSubScreen('expiry');
+                    else if (mod.key === 'health') setSubScreen('health');
                     else notifyPendingModule(mod.label, mod.flutterSource);
                   }}
                 >
@@ -441,11 +502,11 @@ export const DashboardScreen: React.FC<Props> = ({
             onOpenPortal={() => setSubScreen('nomineePortal')}
           />
         ) : activeTab === 'passwords' ? (
-          renderPendingTab(
-            'Password Manager',
-            'lib/screens/password_manager_screen.dart',
-            'Will store and decrypt user-encrypted credentials using the migrated Cryptaf CryptoService.'
-          )
+          <PasswordManagerScreen
+            uid={uid}
+            ownerRootDEKBase64={ownerRootDEK}
+            onRequireKeyUnlock={() => setSubScreen('keyGate')}
+          />
         ) : (
           <View style={styles.pendingTabWrap}>
             <GlassContainer style={{ marginBottom: 16 }}>
@@ -501,7 +562,7 @@ export const DashboardScreen: React.FC<Props> = ({
               />
             </GlassContainer>
 
-            <GlassContainer>
+            <GlassContainer style={{ marginBottom: 16 }}>
               <View style={styles.settingRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.settingTitle}>Biometric Unlock</Text>
@@ -522,6 +583,27 @@ export const DashboardScreen: React.FC<Props> = ({
                 />
               </View>
             </GlassContainer>
+
+            <View style={{ gap: 10 }}>
+              <TouchableOpacity
+                style={styles.profileLinkBtn}
+                onPress={() => setSubScreen('securitySettings')}
+              >
+                <Text style={styles.profileLinkText}>Security Settings (Rewrap Root Key)</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.profileLinkBtn}
+                onPress={() => setSubScreen('backup')}
+              >
+                <Text style={styles.profileLinkText}>Backup &amp; Recovery</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.profileLinkBtn}
+                onPress={() => setSubScreen('logs')}
+              >
+                <Text style={styles.profileLinkText}>Activity Logs</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
       </ScrollView>
@@ -879,5 +961,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 46,
     marginBottom: 12,
+  },
+  profileLinkBtn: {
+    backgroundColor: CryptafColors.surface,
+    borderColor: CryptafColors.goldSoft,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    alignItems: 'center',
+  },
+  profileLinkText: {
+    color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 13,
   },
 });
