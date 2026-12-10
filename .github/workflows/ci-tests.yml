@@ -319,3 +319,36 @@ jobs:
 
       - name: Run expo-doctor
         run: npx expo-doctor
+
+  expo-emulator-integration:
+    name: Expo Live Firebase Emulator Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: expo-app/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Root Firebase Tools
+        run: npm ci
+
+      - name: Install & Build Expo Test Modules
+        working-directory: expo-app
+        run: |
+          npm ci
+          npm test
+
+      - name: Run Phase 7 Live Emulator Integration
+        run: npx firebase emulators:exec --only auth,firestore --project demo-cryptaf "node expo-app/test/phase7.integration.test.js"

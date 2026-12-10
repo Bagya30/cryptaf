@@ -1,6 +1,6 @@
 declare var process: { env: Record<string, string | undefined> };
 
-import { getFirebaseServices } from '../config/firebase';
+import { USE_FIREBASE_EMULATOR, getFirebaseServices } from '../config/firebase';
 
 export async function askCryptafAssistant(params: {
   message: string;
@@ -19,6 +19,15 @@ export async function askCryptafAssistant(params: {
     throw new Error(
       'AI Assistant endpoint (EXPO_PUBLIC_ASK_GEMINI_URL) is not configured in isolated emulator mode.'
     );
+  }
+  if (
+    USE_FIREBASE_EMULATOR &&
+    !endpoint.includes('127.0.0.1') &&
+    !endpoint.includes('localhost') &&
+    !endpoint.includes('192.168.') &&
+    !params.fetchImpl
+  ) {
+    throw new Error('Production AI Assistant endpoint blocked in emulator mode.');
   }
 
   let token = params.idToken;

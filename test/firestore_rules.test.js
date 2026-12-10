@@ -442,4 +442,22 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
       iv: 'test_iv',
     }));
   });
+
+  it('28. Medical profile public read requires publicEmergencyEnabled == true', async () => {
+    const ownerId = 'owner_med';
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'med@example.com' }).firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').set({
+      bloodGroup: 'O+',
+      publicEmergencyEnabled: false,
+    }));
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').get());
+
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').set({
+      bloodGroup: 'O+',
+      publicEmergencyEnabled: true,
+    }));
+    await assertSucceeds(unauthDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').get());
+  });
 });
