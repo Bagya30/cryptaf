@@ -64,12 +64,52 @@ class LegacyMigrationOutcome {
   });
 }
 
+class UserRootKeySession {
+  static final Map<String, String> _unlockedByUid = {};
+
+  static void setUnlockedKey(String uid, String rootDEKBase64) {
+    _unlockedByUid[uid] = rootDEKBase64;
+  }
+
+  static String? getUnlockedKey(String uid) => _unlockedByUid[uid];
+
+  static void clear([String? uid]) {
+    if (uid != null) {
+      _unlockedByUid.remove(uid);
+    } else {
+      _unlockedByUid.clear();
+    }
+  }
+}
+
 /// Compatible per-user root DEK enrollment, unwrapping, password-change rewrap,
-/// and resumable legacy migration matching Expo's UserKeyBundle schema.
+/// salted PIN verifier, and resumable legacy migration matching Expo's schema.
 class UserKeyService {
   final CryptoService _crypto;
 
   UserKeyService([CryptoService? crypto]) : _crypto = crypto ?? CryptoService();
+
+  Future<String> createSaltedPinVerifier(String pin) async {
+    final saltBase64 = _crypto.generateSalt();
+    final hashBase64 =
+        await _crypto.deriveKeyV2(pin, saltBase64, iterations: 50000);
+    return 'pbkdf2_sha256:$saltBase64:$hashBase64';
+  }
+
+  Future<bool> verifySaltedPinVerifier(String pin, String storedRecord) async {
+    final parts = storedRecord.split(':');
+    if (parts.length != 3 || parts[0] != 'pbkdf2_sha256') return false;
+    final actualHash =
+        await _crypto.deriveKeyV2(pin, parts[1], iterations: 50000);
+    final a = utf8.encode(actualHash);
+    final b = utf8.encode(parts[2]);
+    if (a.length != b.length) return false;
+    int diff = 0;
+    for (int i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
 
   Future<({UserKeyBundle bundle, String rootDEKBase64})> createUserKeyBundle(
     String masterPassword,

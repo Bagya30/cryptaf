@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
+import 'package:cryptaf/services/user_key_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -100,13 +103,28 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                     setDialogState(() => isSaving = true);
 
                     try {
-                      final encryptedTitle = _crypto.encryptString(
-                          titleCtrl.text.trim(), _crypto.masterAppKey);
-                      final encryptedContent = _crypto.encryptString(
-                          contentCtrl.text.trim(), _crypto.masterAppKey);
-
-                      await _firestore.addNoteEntry(
-                          encryptedTitle, encryptedContent);
+                      final uid = FirebaseAuth.instance.currentUser?.uid;
+                      final rootDEK = uid != null
+                          ? UserRootKeySession.getUnlockedKey(uid)
+                          : null;
+                      if (rootDEK != null && rootDEK.isNotEmpty) {
+                        final helper = PersonalVaultCryptoHelper(_crypto);
+                        await FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(uid)
+                            .collection('notes')
+                            .add({
+                          'encryptedTitle':
+                              helper.encryptFieldV2(titleCtrl.text.trim(), rootDEK),
+                          'encryptedContent': helper.encryptFieldV2(
+                              contentCtrl.text.trim(), rootDEK),
+                          'cryptoVersion': 2,
+                          'createdAt': FieldValue.serverTimestamp(),
+                        });
+                      } else {
+                        throw Exception(
+                            'Per-user Root DEK must be unlocked before saving notes.');
+                      }
                       if (!mounted) return;
                       // ignore: use_build_context_synchronously
                       Navigator.pop(context);
@@ -377,13 +395,26 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                 itemBuilder: (context, index) {
                   final doc = docs[index];
                   final data = doc.data() as Map<String, dynamic>;
-                  final encTitle = data['title'] ?? '';
-                  final encContent = data['content'] ?? '';
-
-                  final decTitle =
-                      _crypto.decryptString(encTitle, _crypto.masterAppKey);
-                  final decContent =
-                      _crypto.decryptString(encContent, _crypto.masterAppKey);
+                  final uid = FirebaseAuth.instance.currentUser?.uid;
+                  final rootDEK = uid != null
+                      ? UserRootKeySession.getUnlockedKey(uid)
+                      : null;
+                  final helper = PersonalVaultCryptoHelper(_crypto);
+                  final v2Title = data['encryptedTitle'] as Map<String, dynamic>?;
+                  final v2Content =
+                      data['encryptedContent'] as Map<String, dynamic>?;
+                  final decTitle = v2Title != null
+                      ? helper.decryptField(
+                          v2Envelope: v2Title, rootDEKBase64: rootDEK)
+                      : helper.decryptField(
+                          legacyCiphertext: data['title']?.toString(),
+                          legacyMasterKeyBase64: _crypto.masterAppKey);
+                  final decContent = v2Content != null
+                      ? helper.decryptField(
+                          v2Envelope: v2Content, rootDEKBase64: rootDEK)
+                      : helper.decryptField(
+                          legacyCiphertext: data['content']?.toString(),
+                          legacyMasterKeyBase64: _crypto.masterAppKey);
 
                   final isRevealed = _revealedNotes.contains(doc.id);
 

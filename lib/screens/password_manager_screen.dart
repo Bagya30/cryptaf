@@ -3,8 +3,11 @@ import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
+import 'package:cryptaf/services/user_key_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -198,10 +201,28 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                     setDialogState(() => isSaving = true);
 
                     try {
-                      final encryptedPass = _crypto.encryptString(
-                          passwordCtrl.text, _crypto.masterAppKey);
-                      await _firestore.addPasswordEntry(websiteCtrl.text.trim(),
-                          usernameCtrl.text.trim(), encryptedPass);
+                      final uid = FirebaseAuth.instance.currentUser?.uid;
+                      final rootDEK = uid != null
+                          ? UserRootKeySession.getUnlockedKey(uid)
+                          : null;
+                      if (rootDEK != null && rootDEK.isNotEmpty) {
+                        final v2Env = PersonalVaultCryptoHelper(_crypto)
+                            .encryptFieldV2(passwordCtrl.text, rootDEK);
+                        await FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(uid)
+                            .collection('passwords')
+                            .add({
+                          'website': websiteCtrl.text.trim(),
+                          'username': usernameCtrl.text.trim(),
+                          'encryptedPassword': v2Env,
+                          'cryptoVersion': 2,
+                          'createdAt': FieldValue.serverTimestamp(),
+                        });
+                      } else {
+                        throw Exception(
+                            'Per-user Root DEK must be unlocked before saving passwords.');
+                      }
                       if (!mounted) return;
                       // ignore: use_build_context_synchronously
                       Navigator.pop(context);
@@ -445,14 +466,29 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                   final docId = doc.id;
                   final website = data['website'] ?? 'Unknown';
                   final username = data['username'] ?? '';
-                  final encryptedPass = data['encryptedPassword'] ?? '';
+                  final encryptedPassRaw = data['encryptedPassword'];
                   final isRevealed = _revealedPasswords.contains(docId);
 
                   String displayPass = '••••••••••••';
                   if (isRevealed) {
                     if (!_decryptedPasswordsCache.containsKey(docId)) {
-                      _decryptedPasswordsCache[docId] = _crypto.decryptString(
-                          encryptedPass, _crypto.masterAppKey);
+                      final uid = FirebaseAuth.instance.currentUser?.uid;
+                      final rootDEK = uid != null
+                          ? UserRootKeySession.getUnlockedKey(uid)
+                          : null;
+                      if (encryptedPassRaw is Map<String, dynamic>) {
+                        _decryptedPasswordsCache[docId] =
+                            PersonalVaultCryptoHelper(_crypto).decryptField(
+                          v2Envelope: encryptedPassRaw,
+                          rootDEKBase64: rootDEK,
+                        );
+                      } else {
+                        _decryptedPasswordsCache[docId] =
+                            PersonalVaultCryptoHelper(_crypto).decryptField(
+                          legacyCiphertext: encryptedPassRaw?.toString(),
+                          legacyMasterKeyBase64: _crypto.masterAppKey,
+                        );
+                      }
                     }
                     displayPass = _decryptedPasswordsCache[docId]!;
                   }

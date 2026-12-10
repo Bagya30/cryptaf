@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../services/crypto_service.dart';
+import '../services/user_key_service.dart';
 import '../widgets/animated_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
@@ -21,6 +22,7 @@ class PinLockScreenState extends State<PinLockScreen> {
   bool hasError = false;
   bool isChecking = false;
   String? savedPin;
+  String? savedPinVerifier;
   bool hasCustomPin = false;
 
   int failedAttempts = 0;
@@ -98,12 +100,19 @@ class PinLockScreenState extends State<PinLockScreen> {
       if (uid != null) {
         final doc =
             await FirebaseFirestore.instance.collection('users').doc(uid).get();
-        if (doc.exists && doc.data()?.containsKey('vaultPin') == true) {
-          final encPin = doc.data()!['vaultPin'];
-          if (encPin != null && encPin.toString().isNotEmpty) {
-            savedPin = CryptoService()
-                .decryptString(encPin, CryptoService().masterAppKey);
+        if (doc.exists) {
+          final data = doc.data()!;
+          final verifier = data['pinHash'] as String?;
+          if (verifier != null && verifier.startsWith('pbkdf2_sha256:')) {
+            savedPinVerifier = verifier;
             hasCustomPin = true;
+          } else if (data.containsKey('vaultPin')) {
+            final encPin = data['vaultPin'];
+            if (encPin != null && encPin.toString().isNotEmpty) {
+              savedPin = CryptoService()
+                  .decryptString(encPin, CryptoService().masterAppKey);
+              hasCustomPin = true;
+            }
           }
         }
       }
@@ -152,7 +161,12 @@ class PinLockScreenState extends State<PinLockScreen> {
     await Future.delayed(
         const Duration(milliseconds: 300)); // slight delay for smooth UX
 
-    if (enteredPin == savedPin) {
+    final bool isMatch = savedPinVerifier != null
+        ? await UserKeyService()
+            .verifySaltedPinVerifier(enteredPin, savedPinVerifier!)
+        : enteredPin == savedPin;
+
+    if (isMatch) {
       if (mounted) {
         setState(() {
           failedAttempts = 0;
