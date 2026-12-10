@@ -10,11 +10,11 @@ import {
   View,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system';
+import { File as ExpoFile } from 'expo-file-system';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
-import { CryptoService, base64ToBytes } from '../services/cryptoService';
+import { CryptoService } from '../services/cryptoService';
 import {
   BatchUploadItem,
   executeBatchEncryptedUpload,
@@ -52,28 +52,34 @@ export const FileUploadScreen: React.FC<Props> = ({
 
   const handlePickFiles = async () => {
     if (uploading) return;
-    const res = await DocumentPicker.getDocumentAsync({
-      multiple: true,
-      copyToCacheDirectory: true,
-    });
-    if (res.canceled || !res.assets) return;
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets) return;
 
-    const picked: BatchUploadItem[] = [];
-    for (let i = 0; i < res.assets.length; i++) {
-      const a = res.assets[i];
-      const b64 = await FileSystem.readAsStringAsync(a.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      picked.push({
-        localId: `${Date.now()}_${i}_${a.name}`,
-        fileName: a.name,
-        fileType: a.mimeType || 'application/octet-stream',
-        bytes: base64ToBytes(b64),
-      });
+      const picked: BatchUploadItem[] = [];
+      for (let i = 0; i < res.assets.length; i++) {
+        const a = res.assets[i];
+        const fileHandle = new ExpoFile(a.uri);
+        const bytes = await fileHandle.bytes();
+        picked.push({
+          localId: `${Date.now()}_${i}_${a.name}`,
+          fileName: a.name,
+          fileType: a.mimeType || 'application/octet-stream',
+          bytes: new Uint8Array(bytes),
+        });
+      }
+      setItems(picked);
+      setSucceededIds(new Set());
+      setBatchNomineeKey(null);
+    } catch (err: any) {
+      Alert.alert(
+        'File Read Error',
+        err?.message || 'Unable to read the selected document.'
+      );
     }
-    setItems(picked);
-    setSucceededIds(new Set());
-    setBatchNomineeKey(null);
   };
 
   const runBatchUpload = async (confirmedKey?: string) => {

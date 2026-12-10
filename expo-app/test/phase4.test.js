@@ -158,6 +158,12 @@ async function run() {
     })
   );
 
+  // 4. Binary integrity check across PersistentExpoFileStorageAdapter (0x00..0xFF)
+  const binaryPayload = Uint8Array.from({ length: 256 }, (_, i) => i);
+  const binUpload = await storage.uploadEncryptedBytes('bin_1', binaryPayload, 'raw.bin');
+  const binRead = await storage.downloadEncryptedBytes(binUpload.downloadUrl);
+  assert.deepStrictEqual(binRead, binaryPayload, 'Binary bytes must roundtrip identically');
+
   console.log('✅ Expo Phase 4 nominee management, emergency deadline, and inheritance decryption tests passed!');
 }
 

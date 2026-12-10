@@ -37,7 +37,7 @@ export interface StorageAdapter {
 
 /**
  * Isolated persistent local storage adapter for Expo Go / Emulator testing.
- * Persists encrypted blobs in FileSystem.documentDirectory when running in Expo Go,
+ * Uses modern Expo SDK 58 File/Directory/Paths APIs when running in Expo Go,
  * and falls back to in-memory storage in Node unit tests.
  * Never uploads real files or connects to production Cloudinary.
  */
@@ -46,8 +46,11 @@ export class PersistentExpoFileStorageAdapter implements StorageAdapter {
 
   private getFileSystem(): any {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      return require('expo-file-system');
+      const mod = require('expo-file-system');
+      if (mod?.File && mod?.Directory && mod?.Paths?.document) {
+        return mod;
+      }
+      return null;
     } catch {
       return null;
     }
@@ -64,14 +67,14 @@ export class PersistentExpoFileStorageAdapter implements StorageAdapter {
   ): Promise<StorageUploadResult> {
     const safeName = this.sanitizeId(`${fileId}_${fileName}`);
     const fs = this.getFileSystem();
-    if (fs?.documentDirectory) {
-      const dir = `${fs.documentDirectory}cryptaf_vault_blobs/`;
-      await fs.makeDirectoryAsync(dir, { intermediates: true });
-      const fileUri = `${dir}${safeName}.enc`;
-      await fs.writeAsStringAsync(fileUri, bytesToBase64(encryptedBytes), {
-        encoding: fs.EncodingType.Base64,
-      });
-      return { downloadUrl: fileUri, publicId: safeName };
+    if (fs) {
+      const dir = new fs.Directory(fs.Paths.document, 'cryptaf_vault_blobs');
+      if (!dir.exists) {
+        dir.create({ intermediates: true, idempotent: true });
+      }
+      const outFile = new fs.File(dir, `${safeName}.enc`);
+      outFile.write(encryptedBytes);
+      return { downloadUrl: outFile.uri, publicId: safeName };
     }
     const downloadUrl = `synthetic://vault/${safeName}`;
     this.memoryFallback.set(downloadUrl, new Uint8Array(encryptedBytes));
@@ -82,12 +85,11 @@ export class PersistentExpoFileStorageAdapter implements StorageAdapter {
     if (downloadUrl.startsWith('file://') || downloadUrl.startsWith('content://')) {
       const fs = this.getFileSystem();
       if (!fs) {
-        throw new Error('expo-file-system unavailable to read persisted blob.');
+        throw new Error('expo-file-system File API unavailable to read persisted blob.');
       }
-      const b64 = await fs.readAsStringAsync(downloadUrl, {
-        encoding: fs.EncodingType.Base64,
-      });
-      return base64ToBytes(b64);
+      const inFile = new fs.File(downloadUrl);
+      const bytes = await inFile.bytes();
+      return new Uint8Array(bytes);
     }
     const data = this.memoryFallback.get(downloadUrl);
     if (!data) {
@@ -98,9 +100,12 @@ export class PersistentExpoFileStorageAdapter implements StorageAdapter {
 
   async deleteOrphanedBlob(publicId: string): Promise<void> {
     const fs = this.getFileSystem();
-    if (fs?.documentDirectory) {
-      const fileUri = `${fs.documentDirectory}cryptaf_vault_blobs/${publicId}.enc`;
-      await fs.deleteAsync(fileUri, { idempotent: true });
+    if (fs) {
+      const dir = new fs.Directory(fs.Paths.document, 'cryptaf_vault_blobs');
+      const target = new fs.File(dir, `${publicId}.enc`);
+      if (target.exists) {
+        target.delete();
+      }
       return;
     }
     this.memoryFallback.delete(`synthetic://vault/${publicId}`);
