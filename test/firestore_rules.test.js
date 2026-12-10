@@ -439,6 +439,7 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
       isEncrypted: true,
       ownerWrappedDEK: 'wrapped_owner',
       nomineeWrappedDEK: 'wrapped_nominee',
+      iv: 'test_iv',
     }));
   });
 });
