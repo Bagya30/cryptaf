@@ -580,9 +580,27 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                               color: Color(0xFFC9A84C)),
                           onPressed: () {
                             if (!_decryptedPasswordsCache.containsKey(docId)) {
-                              _decryptedPasswordsCache[docId] =
-                                  _crypto.decryptString(
-                                      encryptedPass, _crypto.masterAppKey);
+                              final uid =
+                                  FirebaseAuth.instance.currentUser?.uid;
+                              final rootDEK = uid != null
+                                  ? UserRootKeySession.getUnlockedKey(uid)
+                                  : null;
+                              if (encryptedPassRaw is Map<String, dynamic>) {
+                                _decryptedPasswordsCache[docId] =
+                                    PersonalVaultCryptoHelper(_crypto)
+                                        .decryptField(
+                                  v2Envelope: encryptedPassRaw,
+                                  rootDEKBase64: rootDEK,
+                                );
+                              } else {
+                                _decryptedPasswordsCache[docId] =
+                                    PersonalVaultCryptoHelper(_crypto)
+                                        .decryptField(
+                                  legacyCiphertext:
+                                      encryptedPassRaw?.toString(),
+                                  legacyMasterKeyBase64: _crypto.masterAppKey,
+                                );
+                              }
                             }
                             final decrypted = _decryptedPasswordsCache[docId]!;
                             Clipboard.setData(ClipboardData(text: decrypted));
