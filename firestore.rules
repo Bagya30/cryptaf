@@ -92,14 +92,35 @@ service cloud.firestore {
                     effectiveDeadlinePassed(get(/databases/$(database)/documents/users/$(userId)/publicMeta/info).data) &&
                     isActiveNominee(userId)
                   );
-      allow create, update: if request.auth != null && request.auth.uid == userId && (
+      allow create: if request.auth != null && request.auth.uid == userId && (
         request.resource.data.get('isInheritable', false) != true ||
         (
           request.resource.data.get('isEncrypted', false) == true &&
           request.resource.data.get('ownerWrappedDEK', '') is string &&
           request.resource.data.ownerWrappedDEK.size() > 0 &&
           request.resource.data.get('nomineeWrappedDEK', '') is string &&
-          request.resource.data.nomineeWrappedDEK.size() > 0
+          request.resource.data.nomineeWrappedDEK.size() > 0 &&
+          request.resource.data.get('iv', '') is string &&
+          request.resource.data.iv.size() > 0
+        )
+      );
+      allow update: if request.auth != null && request.auth.uid == userId && (
+        request.resource.data.get('isInheritable', false) != true ||
+        (
+          // Preserve legitimate metadata-only updates to existing legacy files without allowing downgrades
+          resource.data.get('isInheritable', false) == true &&
+          resource.data.get('isEncrypted', false) == request.resource.data.get('isEncrypted', false) &&
+          resource.data.get('ownerWrappedDEK', '') == request.resource.data.get('ownerWrappedDEK', '') &&
+          resource.data.get('nomineeWrappedDEK', '') == request.resource.data.get('nomineeWrappedDEK', '')
+        ) ||
+        (
+          request.resource.data.get('isEncrypted', false) == true &&
+          request.resource.data.get('ownerWrappedDEK', '') is string &&
+          request.resource.data.ownerWrappedDEK.size() > 0 &&
+          request.resource.data.get('nomineeWrappedDEK', '') is string &&
+          request.resource.data.nomineeWrappedDEK.size() > 0 &&
+          request.resource.data.get('iv', '') is string &&
+          request.resource.data.iv.size() > 0
         )
       );
       allow delete: if request.auth != null && request.auth.uid == userId;
