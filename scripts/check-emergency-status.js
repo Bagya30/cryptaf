@@ -152,6 +152,9 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
       }
 
       const cycleMs = deadlineDate.getTime();
+      const anchorTs = infoData.emergencyResetAt || infoData.emergencyDeadline;
+      const cycleNs = anchorTs && typeof anchorTs.nanoseconds === 'number' ? anchorTs.nanoseconds : 0;
+      const cycleId = `${cycleMs}_${cycleNs}`;
       if (now < deadlineDate) {
         continue;
       }
@@ -196,7 +199,7 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
             }
 
             const notifiedMap = latestNom.notifiedDeadlines || {};
-            if (notifiedMap[cycleMs] === true) return false;
+            if (notifiedMap[cycleMs] === true || notifiedMap[cycleId] === true) return false;
 
             const outboxSnap = await tx.get(outboxRef);
             if (outboxSnap.exists) return false;
@@ -204,6 +207,7 @@ async function checkEmergencyStatus(dbMock = null, fetchMock = null) {
             await tx.set(outboxRef, {
               status: 'claimed',
               cycleMs,
+              cycleId,
               claimedAt: new Date().toISOString(),
             }, { merge: false });
             return true;

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 import 'package:cryptaf/services/user_key_service.dart';
 
 void main() {
@@ -67,6 +68,18 @@ void main() {
       final env = GCMEnvelope.fromMap(b2.records[0].gcmEnvelope!);
       final dec = crypto.decryptFileGCM(env.ciphertext, created.rootDEKBase64, ivBase64: env.ivBase64);
       expect(utf8.decode(dec), 'secret-1');
+    });
+
+    test('PersonalVaultCryptoHelper encrypts v2 with rootDEK and preserves legacy read fallback', () async {
+      final helper = PersonalVaultCryptoHelper(crypto);
+      final created = await keyService.createUserKeyBundle('Pass!2', 'rec phrase');
+      final v2Env = helper.encryptFieldV2('V2Secret!', created.rootDEKBase64);
+      expect(v2Env['v'], 2);
+      expect(helper.decryptField(v2Envelope: v2Env, rootDEKBase64: created.rootDEKBase64), 'V2Secret!');
+
+      final legacyKey = crypto.generateDEK();
+      final legacyStr = crypto.encryptString('LegacySecret!', legacyKey);
+      expect(helper.decryptField(legacyCiphertext: legacyStr, legacyMasterKeyBase64: legacyKey), 'LegacySecret!');
     });
   });
 }

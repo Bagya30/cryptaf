@@ -12,7 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import { getFirebaseServices } from '../config/firebase';
@@ -56,8 +56,9 @@ export const MedicalEmergencyScreen: React.FC<Props> = ({ uid, onBack }) => {
     if (!db) return;
     setSaving(true);
     try {
+      const prevToken = publicToken;
       const token =
-        rotateToken || !publicToken ? crypto.generateSalt().slice(0, 16) : publicToken;
+        rotateToken || !publicToken ? crypto.generateSalt().replace(/[^a-zA-Z0-9]/g, '').slice(0, 20) : publicToken;
       await setDoc(doc(db, 'users', uid, 'medicalProfile', 'profile'), {
         bloodGroup: bloodGroup.trim(),
         allergies: allergies.trim(),
@@ -66,6 +67,20 @@ export const MedicalEmergencyScreen: React.FC<Props> = ({ uid, onBack }) => {
         publicToken: token,
         updatedAt: serverTimestamp(),
       });
+      if (rotateToken && prevToken && prevToken !== token) {
+        await deleteDoc(doc(db, 'users', uid, 'publicMedical', prevToken)).catch(() => {});
+      }
+      if (publicEnabled && token) {
+        await setDoc(doc(db, 'users', uid, 'publicMedical', token), {
+          bloodGroup: bloodGroup.trim() || 'N/A',
+          allergies: allergies.trim() || 'None reported',
+          ice: emergencyContact.trim() || 'N/A',
+          publicEmergencyEnabled: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (token) {
+        await deleteDoc(doc(db, 'users', uid, 'publicMedical', token)).catch(() => {});
+      }
       setPublicToken(token);
       Alert.alert(
         'Medical Profile Saved',

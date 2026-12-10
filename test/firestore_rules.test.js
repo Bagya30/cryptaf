@@ -443,21 +443,28 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     }));
   });
 
-  it('28. Medical profile public read requires publicEmergencyEnabled == true', async () => {
+  it('28. Medical profile is owner-only; publicMedical requires exact token and publicEmergencyEnabled == true', async () => {
     const ownerId = 'owner_med';
     const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'med@example.com' }).firestore();
     const unauthDb = testEnv.unauthenticatedContext().firestore();
 
     await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').set({
       bloodGroup: 'O+',
-      publicEmergencyEnabled: false,
     }));
     await assertFails(unauthDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').get());
 
-    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').set({
+    // Public token doc: list denied for unauth, get allowed only when enabled
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').set({
+      bloodGroup: 'O+',
+      publicEmergencyEnabled: false,
+    }));
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').get());
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('publicMedical').get());
+
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').set({
       bloodGroup: 'O+',
       publicEmergencyEnabled: true,
     }));
-    await assertSucceeds(unauthDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').get());
+    await assertSucceeds(unauthDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').get());
   });
 });
