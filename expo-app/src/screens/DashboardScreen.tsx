@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { CryptafColors } from '../theme/cryptafTheme';
@@ -157,11 +157,10 @@ export const DashboardScreen: React.FC<Props> = ({ userEmail, onSignOut }) => {
         </View>
       </View>
 
-      {/* Unimplemented Backend Notice */}
+      {/* Authenticated Session Status */}
       <View style={styles.statusStrip}>
         <Text style={styles.statusStripText}>
-          UI FOUNDATION ({userEmail}) — Firebase Auth, Firestore &amp; Crypto
-          wiring pending
+          Authenticated: {userEmail} — Vault &amp; Crypto modules pending Phase 3
         </Text>
       </View>
 

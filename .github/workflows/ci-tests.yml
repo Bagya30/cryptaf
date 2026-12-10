@@ -289,3 +289,33 @@ jobs:
         with:
           name: backend-emergency-test-log
           path: backend-test-output.log
+
+  expo-checks:
+    name: Expo TypeScript, Tests & Doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: expo-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: expo-app/package-lock.json
+
+      - name: Install Expo dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Expo unit tests
+        run: npm test
+
+      - name: Run expo-doctor
+        run: npx expo-doctor

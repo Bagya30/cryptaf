@@ -4,7 +4,6 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,14 +11,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { User } from 'firebase/auth';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
+import { signUpWithEmail } from '../services/authService';
 import { CryptafColors } from '../theme/cryptafTheme';
 
 interface Props {
-  onSignupSuccess: (email: string) => void;
+  onSignupSuccess: (user: User) => void;
   onGoLogin: () => void;
 }
 
@@ -34,7 +36,7 @@ export const SignupScreen: React.FC<Props> = ({
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSignup = () => {
+  const handleSignup = async () => {
     const trimmed = email.trim();
     if (!trimmed || !trimmed.includes('@')) {
       setError('Please enter a valid email address.');
@@ -50,10 +52,14 @@ export const SignupScreen: React.FC<Props> = ({
     }
     setError('');
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      const user = await signUpWithEmail(trimmed, password);
+      onSignupSuccess(user);
+    } catch (err: any) {
+      setError(err?.message || 'Registration failed.');
+    } finally {
       setIsLoading(false);
-      onSignupSuccess(trimmed);
-    }, 350);
+    }
   };
 
   return (
@@ -179,8 +185,8 @@ export const SignupScreen: React.FC<Props> = ({
 
               <View style={styles.backendNotice}>
                 <Text style={styles.backendNoticeText}>
-                  UI Foundation: Local validation only — Firebase Auth &amp;
-                  24-word recovery key generation pending backend phase.
+                  Firebase Auth active (Emulator/Dev config). Email
+                  verification is sent automatically on registration.
                 </Text>
               </View>
             </GlassContainer>

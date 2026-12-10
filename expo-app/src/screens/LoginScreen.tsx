@@ -4,7 +4,6 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,14 +11,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { User } from 'firebase/auth';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
+import { sendPasswordReset, signInWithEmail } from '../services/authService';
 import { CryptafColors } from '../theme/cryptafTheme';
 
 interface Props {
-  onLoginSuccess: (email: string) => void;
+  onLoginSuccess: (user: User) => void;
   onGoSignup: () => void;
   onGoOnboarding: () => void;
 }
@@ -35,7 +37,7 @@ export const LoginScreen: React.FC<Props> = ({
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSignIn = () => {
+  const handleSignIn = async () => {
     const trimmed = email.trim();
     if (!trimmed || !trimmed.includes('@')) {
       setError('Please enter a valid email address.');
@@ -47,10 +49,34 @@ export const LoginScreen: React.FC<Props> = ({
     }
     setError('');
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      const user = await signInWithEmail(trimmed, password);
+      onLoginSuccess(user);
+    } catch (err: any) {
+      setError(err?.message || 'Authentication failed.');
+    } finally {
       setIsLoading(false);
-      onLoginSuccess(trimmed);
-    }, 350);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const trimmed = email.trim();
+    if (!trimmed || !trimmed.includes('@')) {
+      Alert.alert(
+        'Enter Email First',
+        'Please enter your account email address in the Email field, then tap Forgot Password.'
+      );
+      return;
+    }
+    try {
+      await sendPasswordReset(trimmed);
+      Alert.alert(
+        'Password Reset Sent',
+        `If an account exists for ${trimmed}, a password reset link has been sent.`
+      );
+    } catch (err: any) {
+      Alert.alert('Password Reset Failed', err?.message || String(err));
+    }
   };
 
   return (
@@ -137,12 +163,7 @@ export const LoginScreen: React.FC<Props> = ({
 
               <TouchableOpacity
                 style={styles.forgotRow}
-                onPress={() =>
-                  Alert.alert(
-                    'Password Reset (Pending Backend)',
-                    'Firebase password reset and 24-word recovery flow will be wired in the Auth & Crypto backend phase.'
-                  )
-                }
+                onPress={handleForgotPassword}
               >
                 <Text style={styles.forgotText}>Forgot Password?</Text>
               </TouchableOpacity>
@@ -178,8 +199,8 @@ export const LoginScreen: React.FC<Props> = ({
 
               <View style={styles.backendNotice}>
                 <Text style={styles.backendNoticeText}>
-                  UI Foundation: Local validation only — Firebase Auth not yet
-                  connected.
+                  Firebase Auth active (Emulator/Dev config). Google Sign-In
+                  requires a custom build with registered OAuth redirect URIs.
                 </Text>
               </View>
             </GlassContainer>
