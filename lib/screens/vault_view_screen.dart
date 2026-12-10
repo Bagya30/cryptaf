@@ -137,6 +137,9 @@ class VaultViewScreenState extends State<VaultViewScreen> {
   }
 
   Future<void> _generateShareLink(String fileUrl, String fileName) async {
+    final userId = _firestore.currentUserId;
+    if (userId == null) return;
+
     const chars =
         'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     final rnd = Random.secure();
@@ -144,6 +147,7 @@ class VaultViewScreenState extends State<VaultViewScreen> {
         16, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));
 
     await FirebaseFirestore.instance.collection('share_links').doc(token).set({
+      'userId': userId,
       'fileUrl': fileUrl,
       'fileName': fileName,
       'expiryTime': DateTime.now().add(const Duration(hours: 24)),

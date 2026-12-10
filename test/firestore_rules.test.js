@@ -1,5 +1,5 @@
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require('@firebase/rules-unit-testing');
-const { setLogLevel, serverTimestamp, Timestamp } = require('firebase/firestore');
+const { increment, setLogLevel, serverTimestamp, Timestamp } = require('firebase/firestore');
 const fs = require('fs');
 const path = require('path');
 
@@ -461,6 +461,11 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     const stranger = testEnv.authenticatedContext(unrelatedUid).firestore();
     const link = owner.collection('share_links').doc('valid-link');
     await assertSucceeds(link.set(fixture(ownerId)));
+    await assertSucceeds(link.get());
+    await assertSucceeds(link.update({ downloadCount: increment(1) }));
+    const strangerLink = stranger.collection('share_links').doc('valid-link');
+    await assertFails(strangerLink.get());
+    await assertFails(strangerLink.update({ downloadCount: increment(1) }));
     await assertFails(link.update({ userId: unrelatedUid }));
     await assertFails(stranger.collection('share_links').doc('forged-link').set(fixture(ownerId)));
     const { userId, ...withoutOwner } = fixture(ownerId);

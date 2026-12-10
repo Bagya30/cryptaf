@@ -158,11 +158,15 @@ class FileViewScreenState extends State<FileViewScreen> {
   }
 
   Future<void> _copySecureLink() async {
+    final userId = FirebaseAuth.instance.currentUser?.uid;
+    if (userId == null) return;
+
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     final rnd = Random.secure();
     final token = String.fromCharCodes(Iterable.generate(16, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));
 
     await FirebaseFirestore.instance.collection('share_links').doc(token).set({
+      'userId': userId,
       'fileUrl': widget.downloadUrl,
       'fileName': widget.name,
       'expiryTime': DateTime.now().add(const Duration(hours: 24)),
