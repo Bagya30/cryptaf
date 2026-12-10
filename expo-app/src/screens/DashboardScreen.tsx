@@ -441,13 +441,6 @@ export const DashboardScreen: React.FC<Props> = ({
         </View>
       </View>
 
-      {/* Authenticated Session Status */}
-      <View style={styles.statusStrip}>
-        <Text style={styles.statusStripText}>
-          Authenticated: {userEmail} — Vault &amp; Crypto modules pending Phase 3
-        </Text>
-      </View>
-
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {activeTab === 'vault' ? (
           <>
@@ -482,13 +475,19 @@ export const DashboardScreen: React.FC<Props> = ({
                 />
               </View>
               <View style={styles.vaultCardCenter}>
-                <Text style={styles.vaultSecuredTitle}>VAULT FOUNDATION</Text>
+                <Text style={styles.vaultSecuredTitle}>
+                  {ownerRootDEK ? 'VAULT SECURED' : 'VAULT LOCKED'}
+                </Text>
                 <Text style={styles.vaultSyncText}>
-                  Auth verified — Firestore vault sync pending
+                  {ownerRootDEK
+                    ? 'Per-user AES-256-GCM key active'
+                    : 'Tap Vault Files or Upload to unlock Root Key'}
                 </Text>
                 <View style={styles.securedPill}>
                   <View style={styles.securedDot} />
-                  <Text style={styles.securedPillText}>CRYPTO READY</Text>
+                  <Text style={styles.securedPillText}>
+                    {ownerRootDEK ? 'SECURED' : 'KEY LOCKED'}
+                  </Text>
                 </View>
               </View>
               <View style={styles.scoreRing}>

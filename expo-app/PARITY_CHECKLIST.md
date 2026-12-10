@@ -35,3 +35,10 @@ Source of Truth: `lib/` (Flutter application)
 | `assistant_screen.dart` | `AssistantScreen.tsx` | Migrated | Authenticated `askGemini` Cloud Function client (no client API key) |
 | `notifications_screen.dart` | `NotificationsScreen.tsx` | Migrated | Firestore inbox + `expo-notifications` local alerts (remote FCM requires custom build) |
 | `terms_screen.dart`, `privacy_policy_screen.dart`, `gdpr_screen.dart`, `app_info_screen.dart` | `InfoLegalScreen.tsx` | Migrated | Terms, Privacy Policy, GDPR & App Information |
+
+## Final Parity & Security Verification Summary
+- **Typography & Theme**: `Oxanium` (`400`, `500`, `600`, `700`), `#0A0A0A` background, `#111111` surface, `#C9A84C` gold accent, `#06B6D4` cyan progress, `AnimatedBackground` aurora orbs, `GlassContainer`, `GradientButton`, `SolidButton`.
+- **Cross-Platform Crypto & Storage**: Byte-for-byte PBKDF2 v1/v2, AES-256-CBC, AES-256-GCM, `GCMEnvelope` parity verified; live Cloudinary sandbox (`dbkwa74hv`, `cryptaf_vault` preset) upload & AES-256-GCM decrypt verified.
+- **Genuine Expo Go SDK 58 Limitations**: Native Google Sign-In OAuth redirects, remote FCM push notifications, and ML Kit document edge-detection require custom native builds outside official Expo Go.
+- **Unresolved Infrastructure Requirements**: Server-enforced TOTP verification and authenticated Cloudinary asset deletion require server-side execution (Blaze Cloud Functions or dedicated backend holding `CLOUDINARY_API_SECRET`).
+- **Remaining Legacy `masterAppKey` References (Flutter)**: `backup_screen.dart`, `security_settings_screen.dart`, `login_screen.dart`, `signup_screen.dart`, `two_factor_verification_screen.dart`.
