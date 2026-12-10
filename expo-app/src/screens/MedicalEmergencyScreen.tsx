@@ -78,15 +78,15 @@ export const MedicalEmergencyScreen: React.FC<Props> = ({ uid, onBack }) => {
     }
   };
 
-  const qrPayload = publicEnabled
-    ? JSON.stringify({
-        type: 'cryptaf_medical_v2',
-        token: publicToken,
-        bloodGroup: bloodGroup.trim() || 'N/A',
-        allergies: allergies.trim() || 'None reported',
-        ice: emergencyContact.trim() || 'N/A',
-      })
-    : '';
+  // Opaque, revocable QR payload — never embeds sensitive medical data directly in the QR code
+  const qrPayload =
+    publicEnabled && publicToken
+      ? JSON.stringify({
+          type: 'cryptaf_medical_v2',
+          uid,
+          token: publicToken,
+        })
+      : '';
 
   return (
     <SafeAreaView style={styles.container}>

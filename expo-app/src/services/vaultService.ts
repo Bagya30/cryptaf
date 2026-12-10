@@ -321,17 +321,28 @@ export async function decryptVaultFileForOwner(params: {
   }
 
   // AES-256-GCM v2 path (fail-closed, never fall back to CBC on auth failure)
+  // Supports both Expo split fields (ownerWrappedDEK + ownerWrapIv) and Flutter JSON GCMEnvelope
   if (
     record.encryptionVersion === 2 ||
-    (record.ownerWrappedDEK && record.ownerWrapIv)
+    (record.ownerWrappedDEK && (record.ownerWrapIv || record.ownerWrappedDEK.startsWith('{')))
   ) {
-    if (!record.ownerWrappedDEK || !record.ownerWrapIv || !record.iv) {
+    if (!record.ownerWrappedDEK || !record.iv) {
       throw new Error('Malformed v2 GCM encryption metadata.');
     }
+    let wrappedCipher = record.ownerWrappedDEK;
+    let wrapIv = record.ownerWrapIv || '';
+    if (wrappedCipher.startsWith('{')) {
+      const parsed = JSON.parse(wrappedCipher);
+      wrappedCipher = parsed.ciphertext;
+      wrapIv = parsed.iv;
+    }
+    if (!wrapIv) {
+      throw new Error('Missing ownerWrapIv for v2 GCM decryption.');
+    }
     const dekBytes = crypto.decryptFileGCM(
-      base64ToBytes(record.ownerWrappedDEK),
+      base64ToBytes(wrappedCipher),
       ownerRootDEKBase64,
-      record.ownerWrapIv
+      wrapIv
     );
     return crypto.decryptFileGCM(
       encryptedBytes,
@@ -356,23 +367,27 @@ export async function decryptVaultFileForNominee(params: {
   if (!record.isInheritable) {
     throw new Error('File is not marked inheritable.');
   }
-  if (
-    !record.nomineeWrappedDEK ||
-    !record.nomineeWrapIv ||
-    !record.nomineeSalt ||
-    !record.iv
-  ) {
+  if (!record.nomineeWrappedDEK || !record.iv) {
+    throw new Error('Malformed nominee encryption metadata.');
+  }
+  let wrappedCipher = record.nomineeWrappedDEK;
+  let wrapIv = record.nomineeWrapIv || '';
+  let wrapSalt = record.nomineeSalt || '';
+  if (wrappedCipher.startsWith('{')) {
+    const parsed = JSON.parse(wrappedCipher);
+    wrappedCipher = parsed.ciphertext;
+    wrapIv = parsed.iv;
+    wrapSalt = parsed.salt || wrapSalt;
+  }
+  if (!wrapIv || !wrapSalt) {
     throw new Error('Malformed nominee encryption metadata.');
   }
   const encryptedBytes = await storage.downloadEncryptedBytes(record.downloadUrl);
-  const nomineeKEK = await crypto.deriveKeyV2(
-    nomineeOfflineKey,
-    record.nomineeSalt
-  );
+  const nomineeKEK = await crypto.deriveKeyV2(nomineeOfflineKey, wrapSalt);
   const dekBytes = crypto.decryptFileGCM(
-    base64ToBytes(record.nomineeWrappedDEK),
+    base64ToBytes(wrappedCipher),
     nomineeKEK,
-    record.nomineeWrapIv
+    wrapIv
   );
   return crypto.decryptFileGCM(
     encryptedBytes,

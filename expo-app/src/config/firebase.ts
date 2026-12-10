@@ -85,6 +85,9 @@ export function getFirebaseServices(): {
   }
 
   if (USE_FIREBASE_EMULATOR && !emulatorsConnected && auth && db) {
+    if (firebaseConfig.projectId !== 'demo-cryptaf') {
+      throw new Error('Emulator mode must only target demo-cryptaf.');
+    }
     connectAuthEmulator(auth, `http://${EMULATOR_HOST}:9099`, {
       disableWarnings: true,
     });
