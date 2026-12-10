@@ -83,7 +83,7 @@ export const SplashScreen: React.FC<Props> = ({ onComplete }) => {
       <Text style={styles.title}>{APP_NAME.slice(0, typedCount)}</Text>
       <View style={styles.spacer10} />
       <Animated.Text style={[styles.tagline, { opacity: taglineOpacity }]}>
-        Zero Knowledge Vault
+        Encrypted Digital Vault
       </Animated.Text>
     </View>
   );

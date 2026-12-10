@@ -94,7 +94,7 @@ export const LoginScreen: React.FC<Props> = ({
                 resizeMode="contain"
               />
               <Text style={styles.brandTitle}>Cryptaf</Text>
-              <Text style={styles.brandSubtitle}>Zero Knowledge Vault</Text>
+              <Text style={styles.brandSubtitle}>Encrypted Digital Vault</Text>
             </View>
 
             <GlassContainer>

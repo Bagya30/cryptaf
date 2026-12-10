@@ -27,7 +27,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsc --ignoreConfig --outDir .test-dist --module commonjs --target es2022 --moduleResolution bundler --esModuleInterop --skipLibCheck src/services/totpService.ts src/services/inactivityService.ts && node test/phase2.test.js"
+    "test": "tsc --ignoreConfig --outDir .test-dist --module commonjs --target es2022 --moduleResolution bundler --esModuleInterop --skipLibCheck src/services/totpService.ts src/services/inactivityService.ts src/services/pinKdf.ts src/services/authStateMachine.ts && node test/phase2.test.js"
   },
   "private": true
 }

@@ -1,44 +1,98 @@
 import * as Crypto from 'expo-crypto';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
+import {
+  bytesToHex,
+  computeLockoutUntilMs,
+  derivePinHashHex,
+  verifyPinRecord,
+} from './pinKdf';
 
-const PIN_HASH_KEY = 'cryptaf_pin_hash_v1';
-const BIOMETRIC_ENABLED_KEY = 'cryptaf_biometric_enabled_v1';
-
-async function hashPinWithSalt(pin: string, saltHex: string): Promise<string> {
-  return Crypto.digestStringAsync(
-    Crypto.CryptoDigestAlgorithm.SHA256,
-    `${saltHex}:${pin}`
-  );
+function pinKey(uid: string): string {
+  return `cryptaf_pin_hash_v2_${uid}`;
 }
 
-export async function isPinConfigured(): Promise<boolean> {
-  const stored = await SecureStore.getItemAsync(PIN_HASH_KEY);
-  return Boolean(stored && stored.includes(':'));
+function attemptsKey(uid: string): string {
+  return `cryptaf_pin_attempts_v2_${uid}`;
 }
 
-export async function setVaultPin(pin: string): Promise<void> {
+function bioKey(uid: string): string {
+  return `cryptaf_biometric_v2_${uid}`;
+}
+
+function totpKey(uid: string): string {
+  return `cryptaf_totp_secret_v1_${uid}`;
+}
+
+interface AttemptState {
+  failedAttempts: number;
+  lockedUntilMs: number;
+}
+
+async function getAttemptState(uid: string): Promise<AttemptState> {
+  const raw = await SecureStore.getItemAsync(attemptsKey(uid));
+  if (!raw) return { failedAttempts: 0, lockedUntilMs: 0 };
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      failedAttempts: Number(parsed.failedAttempts) || 0,
+      lockedUntilMs: Number(parsed.lockedUntilMs) || 0,
+    };
+  } catch {
+    return { failedAttempts: 0, lockedUntilMs: 0 };
+  }
+}
+
+export async function isPinConfigured(uid: string): Promise<boolean> {
+  const stored = await SecureStore.getItemAsync(pinKey(uid));
+  return Boolean(stored && stored.startsWith('pbkdf2_sha256:'));
+}
+
+export async function setVaultPin(uid: string, pin: string): Promise<void> {
   if (!/^[0-9]{4,6}$/.test(pin)) {
     throw new Error('PIN must be 4 to 6 digits.');
   }
-  const saltBytes = Crypto.getRandomBytes(16);
-  const saltHex = Array.from(saltBytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  const digest = await hashPinWithSalt(pin, saltHex);
-  await SecureStore.setItemAsync(PIN_HASH_KEY, `${saltHex}:${digest}`);
+  const saltHex = bytesToHex(Crypto.getRandomBytes(16));
+  const hashHex = derivePinHashHex(pin, saltHex);
+  await SecureStore.setItemAsync(pinKey(uid), `pbkdf2_sha256:${saltHex}:${hashHex}`);
+  await SecureStore.deleteItemAsync(attemptsKey(uid));
 }
 
-export async function verifyVaultPin(pin: string): Promise<boolean> {
-  const stored = await SecureStore.getItemAsync(PIN_HASH_KEY);
-  if (!stored || !stored.includes(':')) return false;
-  const [saltHex, expectedHash] = stored.split(':');
-  const actualHash = await hashPinWithSalt(pin, saltHex);
-  return actualHash === expectedHash;
-}
+export async function verifyVaultPin(
+  uid: string,
+  pin: string
+): Promise<{ ok: boolean; lockedRemainingSec: number }> {
+  const state = await getAttemptState(uid);
+  const now = Date.now();
+  if (state.lockedUntilMs > now) {
+    return {
+      ok: false,
+      lockedRemainingSec: Math.ceil((state.lockedUntilMs - now) / 1000),
+    };
+  }
 
-export async function clearVaultPin(): Promise<void> {
-  await SecureStore.deleteItemAsync(PIN_HASH_KEY);
+  const stored = await SecureStore.getItemAsync(pinKey(uid));
+  if (!stored) {
+    return { ok: false, lockedRemainingSec: 0 };
+  }
+
+  const match = verifyPinRecord(pin, stored);
+  if (match) {
+    await SecureStore.deleteItemAsync(attemptsKey(uid));
+    return { ok: true, lockedRemainingSec: 0 };
+  }
+
+  const nextAttempts = state.failedAttempts + 1;
+  const lockedUntilMs = computeLockoutUntilMs(nextAttempts, now);
+  await SecureStore.setItemAsync(
+    attemptsKey(uid),
+    JSON.stringify({ failedAttempts: nextAttempts, lockedUntilMs })
+  );
+  return {
+    ok: false,
+    lockedRemainingSec:
+      lockedUntilMs > now ? Math.ceil((lockedUntilMs - now) / 1000) : 0,
+  };
 }
 
 export async function isBiometricAvailable(): Promise<boolean> {
@@ -47,16 +101,16 @@ export async function isBiometricAvailable(): Promise<boolean> {
   return hasHardware && isEnrolled;
 }
 
-export async function isBiometricEnabled(): Promise<boolean> {
-  const val = await SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY);
+export async function isBiometricEnabled(uid: string): Promise<boolean> {
+  const val = await SecureStore.getItemAsync(bioKey(uid));
   return val === 'true';
 }
 
-export async function setBiometricEnabled(enabled: boolean): Promise<void> {
-  await SecureStore.setItemAsync(
-    BIOMETRIC_ENABLED_KEY,
-    enabled ? 'true' : 'false'
-  );
+export async function setBiometricEnabled(
+  uid: string,
+  enabled: boolean
+): Promise<void> {
+  await SecureStore.setItemAsync(bioKey(uid), enabled ? 'true' : 'false');
 }
 
 export async function authenticateWithBiometrics(): Promise<boolean> {
@@ -68,4 +122,20 @@ export async function authenticateWithBiometrics(): Promise<boolean> {
     disableDeviceFallback: true,
   });
   return result.success;
+}
+
+/**
+ * Local device TOTP secret storage scoped by UID (no MASTER_APP_KEY).
+ * Note: Client-side SecureStore TOTP provides a local device gate only,
+ * not server-enforced authorization.
+ */
+export async function getLocalTotpSecret(uid: string): Promise<string | null> {
+  return SecureStore.getItemAsync(totpKey(uid));
+}
+
+export async function setLocalTotpSecret(
+  uid: string,
+  base32Secret: string
+): Promise<void> {
+  await SecureStore.setItemAsync(totpKey(uid), base32Secret);
 }

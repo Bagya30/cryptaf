@@ -20,11 +20,12 @@ import {
 import { CryptafColors } from '../theme/cryptafTheme';
 
 interface Props {
+  uid: string;
   onUnlock: () => void;
   onSignOut: () => void;
 }
 
-export const PinLockScreen: React.FC<Props> = ({ onUnlock, onSignOut }) => {
+export const PinLockScreen: React.FC<Props> = ({ uid, onUnlock, onSignOut }) => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [bioReady, setBioReady] = useState(false);
@@ -32,19 +33,23 @@ export const PinLockScreen: React.FC<Props> = ({ onUnlock, onSignOut }) => {
   useEffect(() => {
     (async () => {
       const avail = await isBiometricAvailable();
-      const enabled = await isBiometricEnabled();
+      const enabled = await isBiometricEnabled(uid);
       setBioReady(avail && enabled);
     })();
-  }, []);
+  }, [uid]);
 
   const handlePinUnlock = async () => {
     if (!/^[0-9]{4,6}$/.test(pin)) {
       setError('Enter your 4 to 6 digit vault PIN.');
       return;
     }
-    const ok = await verifyVaultPin(pin);
-    if (!ok) {
-      setError('Incorrect PIN.');
+    const res = await verifyVaultPin(uid, pin);
+    if (!res.ok) {
+      setError(
+        res.lockedRemainingSec > 0
+          ? `Too many failed attempts. Try again in ${res.lockedRemainingSec}s.`
+          : 'Incorrect PIN.'
+      );
       setPin('');
       return;
     }

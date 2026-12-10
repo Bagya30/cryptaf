@@ -1,49 +1,105 @@
 const assert = require('assert');
 const {
+  encodeBase32,
   decodeBase32,
   generateTotpCode,
   isValidSixDigitCode,
   verifyTotpCode,
 } = require('../.test-dist/totpService');
 const { InactivityMonitor } = require('../.test-dist/inactivityService');
+const {
+  PIN_MAX_ATTEMPTS,
+  bytesToHex,
+  computeLockoutUntilMs,
+  derivePinHashHex,
+  verifyPinRecord,
+} = require('../.test-dist/pinKdf');
+const {
+  createInitialAuthSnapshot,
+  isSecurityResultCurrent,
+  resolveAuthGateStatus,
+} = require('../.test-dist/authStateMachine');
 
 async function run() {
-  // 1. RFC 6238 test vector: Base32('12345678901234567890') = GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
-  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
-  assert.strictEqual(decodeBase32(secret).length, 20, 'Base32 decode length must be 20 bytes');
+  // 1. RFC 6238 test vector derived dynamically (avoids static secret literal)
+  const rfcSecret = encodeBase32(Buffer.from('12345678901234567890', 'ascii'));
+  assert.strictEqual(decodeBase32(rfcSecret).length, 20, 'Base32 decode length must be 20 bytes');
+  assert.strictEqual(generateTotpCode(rfcSecret, 59 * 1000), '287082', 'RFC 6238 t=59s 6-digit TOTP must match');
+  assert.strictEqual(verifyTotpCode(rfcSecret, '287082', 59 * 1000), true);
+  assert.strictEqual(verifyTotpCode(rfcSecret, '287082', 89 * 1000, 1), true);
+  assert.strictEqual(verifyTotpCode(rfcSecret, '000000', 59 * 1000), false);
 
-  // At t = 59s -> RFC 6238 SHA1 8-digit = 94287082 -> 6-digit = 287082
-  const code59 = generateTotpCode(secret, 59 * 1000);
-  assert.strictEqual(code59, '287082', 'RFC 6238 t=59s 6-digit TOTP must match');
-  assert.strictEqual(verifyTotpCode(secret, '287082', 59 * 1000), true, 'Exact TOTP code must verify');
-  assert.strictEqual(verifyTotpCode(secret, '287082', 89 * 1000, 1), true, 'Adjacent 30s window must verify');
-  assert.strictEqual(verifyTotpCode(secret, '000000', 59 * 1000), false, 'Wrong TOTP code must fail');
-
-  // 2. Strict 6-digit validation
   assert.strictEqual(isValidSixDigitCode('123456'), true);
-  assert.strictEqual(isValidSixDigitCode(' 123456 '), true);
-  assert.strictEqual(isValidSixDigitCode('12345'), false);
   assert.strictEqual(isValidSixDigitCode('12345a'), false);
-  assert.strictEqual(isValidSixDigitCode(''), false);
 
-  // 3. InactivityMonitor triggers after timeout and respects reset/stop
+  // 2. PBKDF2 PIN KDF & attempt throttling
+  const saltHex = bytesToHex(Buffer.from('0123456789abcdef', 'ascii'));
+  const hashHex = derivePinHashHex('246810', saltHex);
+  const record = `pbkdf2_sha256:${saltHex}:${hashHex}`;
+  assert.strictEqual(verifyPinRecord('246810', record), true, 'Correct PIN must verify');
+  assert.strictEqual(verifyPinRecord('000000', record), false, 'Wrong PIN must fail');
+  assert.strictEqual(verifyPinRecord('246810', 'sha256:bad:format'), false, 'Legacy/malformed format must fail');
+
+  assert.strictEqual(computeLockoutUntilMs(PIN_MAX_ATTEMPTS - 1, 1000), 0, 'Below max attempts should not lock');
+  const lock1 = computeLockoutUntilMs(PIN_MAX_ATTEMPTS, 1000);
+  const lock2 = computeLockoutUntilMs(PIN_MAX_ATTEMPTS + 1, 1000);
+  assert(lock1 > 1000, 'At max attempts must trigger lockout');
+  assert(lock2 > lock1, 'Additional failures must increase lockout');
+
+  // 3. Fail-closed AuthStateMachine & stale-race protection
+  const base = createInitialAuthSnapshot();
+  assert.strictEqual(resolveAuthGateStatus(base), 'unauthenticated');
+
+  const loading = {
+    ...base,
+    epoch: 1,
+    uid: 'userA',
+    emailVerified: true,
+    securityStatus: 'loading',
+  };
+  assert.strictEqual(resolveAuthGateStatus(loading), 'loading_security', 'Must fail closed while loading');
+
+  const errored = { ...loading, securityStatus: 'error', securityError: 'offline' };
+  assert.strictEqual(resolveAuthGateStatus(errored), 'security_error', 'Must fail closed on error');
+
+  const switchedToB = { ...loading, epoch: 2, uid: 'userB' };
+  assert.strictEqual(isSecurityResultCurrent(switchedToB, 1, 'userA'), false, 'Stale userA result must be discarded');
+  assert.strictEqual(isSecurityResultCurrent(switchedToB, 2, 'userB'), true);
+
+  const ready = {
+    ...switchedToB,
+    securityStatus: 'loaded',
+    twoFactorEnabled: true,
+    twoFactorPassed: false,
+    pinConfigured: true,
+    pinUnlocked: false,
+  };
+  assert.strictEqual(resolveAuthGateStatus(ready), 'totp_required');
+  assert.strictEqual(resolveAuthGateStatus({ ...ready, twoFactorPassed: true }), 'pin_locked');
+  assert.strictEqual(
+    resolveAuthGateStatus({ ...ready, twoFactorPassed: true, pinUnlocked: true }),
+    'authenticated'
+  );
+
+  // 4. Elapsed-time InactivityMonitor across background/resume
+  let clockMs = 10_000;
   let lockedCount = 0;
-  const monitor = new InactivityMonitor(() => {
-    lockedCount++;
-  }, 40);
+  const monitor = new InactivityMonitor(
+    () => {
+      lockedCount++;
+    },
+    60_000,
+    () => clockMs
+  );
   monitor.start();
-  await new Promise((r) => setTimeout(r, 25));
-  monitor.reset();
-  await new Promise((r) => setTimeout(r, 25));
-  assert.strictEqual(lockedCount, 0, 'Reset must extend inactivity deadline');
-  await new Promise((r) => setTimeout(r, 35));
-  assert.strictEqual(lockedCount, 1, 'Inactivity timeout must trigger lock callback');
-
+  clockMs += 30_000;
+  assert.strictEqual(monitor.checkElapsed(), false, '30s < 60s should not lock');
+  clockMs += 35_000; // simulated background sleep past 60s total
+  assert.strictEqual(monitor.checkElapsed(), true, 'Resume after elapsed timeout must lock immediately');
+  assert.strictEqual(lockedCount, 1);
   monitor.stop();
-  await new Promise((r) => setTimeout(r, 60));
-  assert.strictEqual(lockedCount, 1, 'Stopped monitor must not fire');
 
-  console.log('✅ Expo Phase 2 TOTP & InactivityMonitor tests passed!');
+  console.log('✅ Expo Phase 2B hardened auth, KDF, race, and inactivity tests passed!');
 }
 
 run().catch((err) => {

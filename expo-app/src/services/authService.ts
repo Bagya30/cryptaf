@@ -111,19 +111,15 @@ export async function fetchUserSecurityState(
 ): Promise<UserSecurityState> {
   const { db } = getFirebaseServices();
   if (!db) {
+    throw new Error('Firestore is unavailable to verify security settings.');
+  }
+  const snap = await getDoc(doc(db, 'users', uid));
+  if (!snap.exists()) {
     return { twoFactorEnabled: false, biometricsEnabled: false };
   }
-  try {
-    const snap = await getDoc(doc(db, 'users', uid));
-    if (!snap.exists()) {
-      return { twoFactorEnabled: false, biometricsEnabled: false };
-    }
-    const data = snap.data();
-    return {
-      twoFactorEnabled: data?.twoFactorEnabled === true,
-      biometricsEnabled: data?.biometricsEnabled === true,
-    };
-  } catch {
-    return { twoFactorEnabled: false, biometricsEnabled: false };
-  }
+  const data = snap.data();
+  return {
+    twoFactorEnabled: data?.twoFactorEnabled === true,
+    biometricsEnabled: data?.biometricsEnabled === true,
+  };
 }

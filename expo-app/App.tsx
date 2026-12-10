@@ -1,8 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { User } from 'firebase/auth';
+import { AnimatedBackground } from './src/components/AnimatedBackground';
+import { GlassContainer } from './src/components/GlassContainer';
+import { GradientButton } from './src/components/GradientButton';
 import { SplashScreen } from './src/screens/SplashScreen';
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -16,55 +26,127 @@ import {
   signOutUser,
   subscribeAuthChanges,
 } from './src/services/authService';
+import {
+  AuthSessionSnapshot,
+  createInitialAuthSnapshot,
+  isSecurityResultCurrent,
+  resolveAuthGateStatus,
+} from './src/services/authStateMachine';
 import { InactivityMonitor } from './src/services/inactivityService';
-import { isPinConfigured } from './src/services/pinBiometricService';
+import {
+  getLocalTotpSecret,
+  isPinConfigured,
+} from './src/services/pinBiometricService';
+import { CryptafColors } from './src/theme/cryptafTheme';
 
 type UnauthRoute = 'splash' | 'onboarding' | 'login' | 'signup';
 
 export default function App() {
   const [unauthRoute, setUnauthRoute] = useState<UnauthRoute>('splash');
   const [user, setUser] = useState<User | null>(null);
-  const [emailVerified, setEmailVerified] = useState(false);
-  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
-  const [twoFactorPassed, setTwoFactorPassed] = useState(false);
-  const [pinLocked, setPinLocked] = useState(false);
+  const [session, setSession] = useState<AuthSessionSnapshot>(
+    createInitialAuthSnapshot
+  );
+  const [localTotpSecret, setLocalTotpSecret] = useState<string | null>(null);
 
+  const sessionRef = useRef<AuthSessionSnapshot>(session);
+  sessionRef.current = session;
   const monitorRef = useRef<InactivityMonitor | null>(null);
 
-  useEffect(() => {
-    const unsubscribe = subscribeAuthChanges(async (nextUser) => {
-      setUser(nextUser);
-      if (!nextUser) {
-        setEmailVerified(false);
-        setTwoFactorRequired(false);
-        setTwoFactorPassed(false);
-        setPinLocked(false);
-        monitorRef.current?.stop();
-        return;
+  const loadSecurityForUser = useCallback(async (u: User) => {
+    const nextEpoch = sessionRef.current.epoch + 1;
+    const loadingSnap: AuthSessionSnapshot = {
+      epoch: nextEpoch,
+      uid: u.uid,
+      emailVerified: u.emailVerified,
+      twoFactorEnabled: false,
+      twoFactorPassed: false,
+      pinConfigured: false,
+      pinUnlocked: false,
+      securityStatus: 'loading',
+      securityError: null,
+    };
+    sessionRef.current = loadingSnap;
+    setSession(loadingSnap);
+    setLocalTotpSecret(null);
+
+    if (!u.emailVerified) {
+      return;
+    }
+
+    try {
+      const [secState, hasPin, totpSecret] = await Promise.all([
+        fetchUserSecurityState(u.uid),
+        isPinConfigured(u.uid),
+        getLocalTotpSecret(u.uid),
+      ]);
+
+      if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) {
+        return; // Discard stale async result from previous account/epoch
       }
 
-      setEmailVerified(nextUser.emailVerified);
-      const secState = await fetchUserSecurityState(nextUser.uid);
-      setTwoFactorRequired(secState.twoFactorEnabled);
-      setTwoFactorPassed(!secState.twoFactorEnabled);
-
-      const hasPin = await isPinConfigured();
-      setPinLocked(hasPin);
-    });
-
-    return unsubscribe;
+      setLocalTotpSecret(totpSecret);
+      const loadedSnap: AuthSessionSnapshot = {
+        ...sessionRef.current,
+        twoFactorEnabled: secState.twoFactorEnabled,
+        twoFactorPassed: !secState.twoFactorEnabled,
+        pinConfigured: hasPin,
+        pinUnlocked: !hasPin,
+        securityStatus: 'loaded',
+        securityError: null,
+      };
+      sessionRef.current = loadedSnap;
+      setSession(loadedSnap);
+    } catch (err: any) {
+      if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) {
+        return;
+      }
+      const errSnap: AuthSessionSnapshot = {
+        ...sessionRef.current,
+        securityStatus: 'error',
+        securityError:
+          err?.message || 'Unable to verify account security settings.',
+      };
+      sessionRef.current = errSnap;
+      setSession(errSnap);
+    }
   }, []);
 
   useEffect(() => {
-    if (!user || !emailVerified || (twoFactorRequired && !twoFactorPassed) || pinLocked) {
+    const unsubscribe = subscribeAuthChanges((nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        const empty: AuthSessionSnapshot = {
+          ...createInitialAuthSnapshot(),
+          epoch: sessionRef.current.epoch + 1,
+        };
+        sessionRef.current = empty;
+        setSession(empty);
+        setLocalTotpSecret(null);
+        monitorRef.current?.stop();
+        return;
+      }
+      loadSecurityForUser(nextUser);
+    });
+
+    return unsubscribe;
+  }, [loadSecurityForUser]);
+
+  const gateStatus = resolveAuthGateStatus(session);
+
+  useEffect(() => {
+    if (gateStatus !== 'authenticated' || !user) {
       monitorRef.current?.stop();
       return;
     }
 
+    const activeUid = user.uid;
     const monitor = new InactivityMonitor(async () => {
-      const hasPin = await isPinConfigured();
+      const hasPin = await isPinConfigured(activeUid);
       if (hasPin) {
-        setPinLocked(true);
+        setSession((prev) =>
+          prev.uid === activeUid ? { ...prev, pinUnlocked: false } : prev
+        );
       } else {
         await signOutUser();
         setUnauthRoute('login');
@@ -76,7 +158,7 @@ export default function App() {
 
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        monitor.reset();
+        monitor.checkElapsed();
       }
     });
 
@@ -84,7 +166,7 @@ export default function App() {
       monitor.stop();
       appStateSub.remove();
     };
-  }, [user, emailVerified, twoFactorRequired, twoFactorPassed, pinLocked]);
+  }, [gateStatus, user]);
 
   const handleSignOut = async () => {
     await signOutUser();
@@ -94,7 +176,7 @@ export default function App() {
 
   let activeScreen: React.ReactNode;
 
-  if (!user) {
+  if (gateStatus === 'unauthenticated' || !user) {
     if (unauthRoute === 'splash') {
       activeScreen = (
         <SplashScreen onComplete={(next) => setUnauthRoute(next)} />
@@ -108,7 +190,7 @@ export default function App() {
         <SignupScreen
           onSignupSuccess={(u) => {
             setUser(u);
-            setEmailVerified(u.emailVerified);
+            loadSecurityForUser(u);
           }}
           onGoLogin={() => setUnauthRoute('login')}
         />
@@ -118,33 +200,66 @@ export default function App() {
         <LoginScreen
           onLoginSuccess={(u) => {
             setUser(u);
-            setEmailVerified(u.emailVerified);
+            loadSecurityForUser(u);
           }}
           onGoSignup={() => setUnauthRoute('signup')}
           onGoOnboarding={() => setUnauthRoute('onboarding')}
         />
       );
     }
-  } else if (!emailVerified) {
+  } else if (gateStatus === 'email_unverified') {
     activeScreen = (
       <EmailVerificationScreen
         email={user.email || ''}
-        onVerified={() => setEmailVerified(true)}
+        onVerified={() => loadSecurityForUser(user)}
         onSignOut={handleSignOut}
       />
     );
-  } else if (twoFactorRequired && !twoFactorPassed) {
+  } else if (gateStatus === 'loading_security') {
+    activeScreen = (
+      <AnimatedBackground>
+        <View style={styles.gateCenter}>
+          <ActivityIndicator size="large" color={CryptafColors.gold} />
+          <Text style={styles.gateText}>Verifying vault security state...</Text>
+        </View>
+      </AnimatedBackground>
+    );
+  } else if (gateStatus === 'security_error') {
+    activeScreen = (
+      <AnimatedBackground>
+        <View style={styles.gateCenter}>
+          <GlassContainer>
+            <Text style={styles.errorTitle}>Security Verification Failed</Text>
+            <Text style={styles.errorDesc}>
+              {session.securityError ||
+                'Unable to load security settings. Vault access is blocked.'}
+            </Text>
+            <GradientButton
+              text="Retry"
+              onPressed={() => loadSecurityForUser(user)}
+            />
+            <TouchableOpacity style={styles.signOutLink} onPress={handleSignOut}>
+              <Text style={styles.signOutText}>Sign Out</Text>
+            </TouchableOpacity>
+          </GlassContainer>
+        </View>
+      </AnimatedBackground>
+    );
+  } else if (gateStatus === 'totp_required') {
     activeScreen = (
       <TwoFactorVerificationScreen
-        totpSecret={null}
-        onSuccess={() => setTwoFactorPassed(true)}
+        totpSecret={localTotpSecret}
+        onSuccess={() =>
+          setSession((prev) => ({ ...prev, twoFactorPassed: true }))
+        }
         onCancel={handleSignOut}
       />
     );
-  } else if (pinLocked) {
+  } else if (gateStatus === 'pin_locked') {
     activeScreen = (
       <PinLockScreen
-        onUnlock={() => setPinLocked(false)}
+        uid={user.uid}
+        onUnlock={() => setSession((prev) => ({ ...prev, pinUnlocked: true }))}
         onSignOut={handleSignOut}
       />
     );
@@ -169,3 +284,39 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  gateCenter: {
+    flex: 1,
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gateText: {
+    color: CryptafColors.gold,
+    marginTop: 14,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  errorTitle: {
+    color: CryptafColors.white,
+    fontSize: 20,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  errorDesc: {
+    color: CryptafColors.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  signOutLink: {
+    marginTop: 16,
+    alignItems: 'center',
+  },
+  signOutText: {
+    color: CryptafColors.textMuted,
+    fontSize: 13,
+  },
+});

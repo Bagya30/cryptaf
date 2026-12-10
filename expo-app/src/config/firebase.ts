@@ -17,7 +17,8 @@ import {
 export const USE_FIREBASE_EMULATOR =
   process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATOR === 'true';
 
-const EMULATOR_HOST = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST || '127.0.0.1';
+const EMULATOR_HOST =
+  process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST || '192.168.31.203';
 
 const firebaseConfig = USE_FIREBASE_EMULATOR
   ? {

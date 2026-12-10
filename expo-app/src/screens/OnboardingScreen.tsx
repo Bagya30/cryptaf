@@ -33,9 +33,9 @@ const SLIDES = [
   {
     icon: 'lock-closed-outline' as const,
     secondIcon: 'finger-print-outline' as const,
-    title: 'Zero Knowledge Security',
+    title: 'Client-Side File Encryption',
     subtitle:
-      'Only YOU can decrypt your files. Not even Cryptaf can access your data',
+      'Encrypt your sensitive vault documents on your device with AES-256-GCM before upload',
   },
   {
     icon: 'people-outline' as const,

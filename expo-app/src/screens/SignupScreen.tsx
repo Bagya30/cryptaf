@@ -78,7 +78,7 @@ export const SignupScreen: React.FC<Props> = ({
               />
               <Text style={styles.brandTitle}>Create Account</Text>
               <Text style={styles.brandSubtitle}>
-                Initialize your zero-knowledge digital vault
+                Initialize your encrypted digital vault
               </Text>
             </View>
 
