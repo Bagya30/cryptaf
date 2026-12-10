@@ -30,5 +30,8 @@ Source of Truth: `lib/` (Flutter application)
 | `activity_log_screen.dart` | `ActivityLogScreen.tsx` | Migrated | Firestore `activity_logs` viewer |
 | `backup_screen.dart` | `BackupScreen.tsx` | Migrated | PBKDF2 v2 + AES-GCM encrypted backup export & restore verification |
 | `security_settings_screen.dart` | `SecuritySettingsScreen.tsx` | Migrated | Per-user Root DEK password-change rewrapping |
-| `scan_screen.dart`, `medical_emergency_screen.dart`, `assistant_screen.dart` | — | Pending Phase 6 | `expo-camera`, Medical QR, `askGemini` |
-| `notifications_screen.dart`, `profile_screen.dart`, `share_screen.dart`, legal screens | — | Pending Phase 6 | Notifications, profile details, legal copy |
+| `scan_screen.dart` | `ScanScreen.tsx` | Migrated | `expo-camera` + `expo-image-manipulator` + AES-256-GCM upload (no ML auto-edge-crop in Expo Go) |
+| `medical_emergency_screen.dart` | `MedicalEmergencyScreen.tsx` | Migrated | Owner-controlled, revocable minimal Medical QR (`react-native-qrcode-svg`) |
+| `assistant_screen.dart` | `AssistantScreen.tsx` | Migrated | Authenticated `askGemini` Cloud Function client (no client API key) |
+| `notifications_screen.dart` | `NotificationsScreen.tsx` | Migrated | Firestore inbox + `expo-notifications` local alerts (remote FCM requires custom build) |
+| `terms_screen.dart`, `privacy_policy_screen.dart`, `gdpr_screen.dart`, `app_info_screen.dart` | `InfoLegalScreen.tsx` | Migrated | Terms, Privacy Policy, GDPR & App Information |

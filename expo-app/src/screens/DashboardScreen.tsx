@@ -43,6 +43,11 @@ import { VaultHealthScreen } from './VaultHealthScreen';
 import { ActivityLogScreen } from './ActivityLogScreen';
 import { BackupScreen } from './BackupScreen';
 import { SecuritySettingsScreen } from './SecuritySettingsScreen';
+import { ScanScreen } from './ScanScreen';
+import { MedicalEmergencyScreen } from './MedicalEmergencyScreen';
+import { AssistantScreen } from './AssistantScreen';
+import { NotificationsScreen } from './NotificationsScreen';
+import { InfoLegalScreen, LegalTopic } from './InfoLegalScreen';
 
 interface Props {
   uid: string;
@@ -157,7 +162,13 @@ export const DashboardScreen: React.FC<Props> = ({
     | 'logs'
     | 'backup'
     | 'securitySettings'
+    | 'scan'
+    | 'medical'
+    | 'assistant'
+    | 'notifications'
+    | 'legal'
   >(null);
+  const [legalTopic, setLegalTopic] = useState<LegalTopic>('info');
   const [selectedFile, setSelectedFile] = useState<VaultFileRecord | null>(null);
 
   useEffect(() => {
@@ -360,6 +371,36 @@ export const DashboardScreen: React.FC<Props> = ({
       />
     );
   }
+  if (subScreen === 'scan') {
+    return (
+      <ScanScreen
+        uid={uid}
+        ownerRootDEKBase64={ownerRootDEK}
+        onRequireKeyUnlock={() => setSubScreen('keyGate')}
+        onScanUploaded={() => setSubScreen('files')}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
+  if (subScreen === 'medical') {
+    return (
+      <MedicalEmergencyScreen uid={uid} onBack={() => setSubScreen(null)} />
+    );
+  }
+  if (subScreen === 'assistant') {
+    return <AssistantScreen onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'notifications') {
+    return <NotificationsScreen uid={uid} onBack={() => setSubScreen(null)} />;
+  }
+  if (subScreen === 'legal') {
+    return (
+      <InfoLegalScreen
+        topic={legalTopic}
+        onBack={() => setSubScreen(null)}
+      />
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -382,9 +423,7 @@ export const DashboardScreen: React.FC<Props> = ({
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.iconAction}
-            onPress={() =>
-              notifyPendingModule('Notifications', 'notifications_screen.dart')
-            }
+            onPress={() => setSubScreen('notifications')}
           >
             <Ionicons
               name="notifications-outline"
@@ -473,6 +512,9 @@ export const DashboardScreen: React.FC<Props> = ({
                     else if (mod.key === 'will') setSubScreen('will');
                     else if (mod.key === 'expiry') setSubScreen('expiry');
                     else if (mod.key === 'health') setSubScreen('health');
+                    else if (mod.key === 'scan') setSubScreen('scan');
+                    else if (mod.key === 'medical') setSubScreen('medical');
+                    else if (mod.key === 'assistant') setSubScreen('assistant');
                     else notifyPendingModule(mod.label, mod.flutterSource);
                   }}
                 >
@@ -602,6 +644,42 @@ export const DashboardScreen: React.FC<Props> = ({
                 onPress={() => setSubScreen('logs')}
               >
                 <Text style={styles.profileLinkText}>Activity Logs</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.profileLinkBtn}
+                onPress={() => {
+                  setLegalTopic('terms');
+                  setSubScreen('legal');
+                }}
+              >
+                <Text style={styles.profileLinkText}>Terms &amp; Conditions</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.profileLinkBtn}
+                onPress={() => {
+                  setLegalTopic('privacy');
+                  setSubScreen('legal');
+                }}
+              >
+                <Text style={styles.profileLinkText}>Privacy Policy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.profileLinkBtn}
+                onPress={() => {
+                  setLegalTopic('gdpr');
+                  setSubScreen('legal');
+                }}
+              >
+                <Text style={styles.profileLinkText}>GDPR &amp; Data Management</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.profileLinkBtn}
+                onPress={() => {
+                  setLegalTopic('info');
+                  setSubScreen('legal');
+                }}
+              >
+                <Text style={styles.profileLinkText}>App Information</Text>
               </TouchableOpacity>
             </View>
           </View>
