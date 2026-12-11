@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cryptaf/utils/web_helper.dart';
+import 'package:cryptaf/utils/security_score_helper.dart';
 
 class VaultHealthScreen extends StatefulWidget {
   const VaultHealthScreen({super.key});
@@ -22,25 +23,6 @@ class _VaultHealthScreenState extends State<VaultHealthScreen> {
   static const _gold = Color(0xFFC9A84C);
   final FirestoreService _firestore = FirestoreService();
   bool _isGenerating = false;
-
-  int _calculateScore(bool has2FA, bool hasEmerg, int nomineeCount, int fileCount) {
-    int score = 50; // Base score
-    if (has2FA) { score += 20; }
-    if (hasEmerg) { score += 10; }
-    if (nomineeCount > 0) { score += 15; }
-    if (fileCount > 0) { score += 5; }
-    return score.clamp(0, 100);
-  }
-
-  List<String> _getRecommendations(bool has2FA, bool hasEmerg, int nomineeCount, int fileCount) {
-    List<String> recs = [];
-    if (!has2FA) { recs.add('Enable Two-Factor Authentication in Security Settings.'); }
-    if (!hasEmerg) { recs.add('Enable Dead Man\'s Switch (Emergency Protocol).'); }
-    if (nomineeCount == 0) { recs.add('Add at least one Trusted Nominee for inheritance.'); }
-    if (fileCount == 0) { recs.add('Upload your first secure document.'); }
-    if (recs.isEmpty) { recs.add('Your vault is fully optimized and secure!'); }
-    return recs;
-  }
 
   Future<void> _generatePdfReport(int score, List<String> recs, int files, int nominees) async {
     setState(() => _isGenerating = true);
@@ -184,8 +166,8 @@ class _VaultHealthScreenState extends State<VaultHealthScreen> {
                           return data != null && data['deleted'] != true;
                         }).length ?? 0;
 
-                        final score = _calculateScore(has2FA, hasEmerg, nomineeCount, fileCount);
-                        final recs = _getRecommendations(has2FA, hasEmerg, nomineeCount, fileCount);
+                        final score = SecurityScoreHelper.calculateScore(has2FA: has2FA, hasEmergencyProtocol: hasEmerg, nomineeCount: nomineeCount, fileCount: fileCount);
+                        final recs = SecurityScoreHelper.getRecommendations(has2FA: has2FA, hasEmergencyProtocol: hasEmerg, nomineeCount: nomineeCount, fileCount: fileCount);
 
                         Color scoreColor = Colors.greenAccent;
                         if (score < 50) { scoreColor = Colors.redAccent; }

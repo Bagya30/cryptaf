@@ -144,7 +144,8 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Medical Emergency QR', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Medical Emergency QR',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -166,7 +167,9 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: redAccent.withOpacity(0.5)),
                         boxShadow: [
-                          BoxShadow(color: redAccent.withOpacity(0.15), blurRadius: 16),
+                          BoxShadow(
+                              color: redAccent.withOpacity(0.15),
+                              blurRadius: 16),
                         ],
                       ),
                       child: Row(
@@ -177,7 +180,8 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                               color: redAccent.withOpacity(0.2),
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.local_hospital_rounded, color: redAccent, size: 28),
+                            child: const Icon(Icons.local_hospital_rounded,
+                                color: redAccent, size: 28),
                           ),
                           const SizedBox(width: 14),
                           const Expanded(
@@ -186,12 +190,17 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                               children: [
                                 Text(
                                   'EMERGENCY MEDICAL CARD',
-                                  style: TextStyle(color: redAccent, fontWeight: FontWeight.bold, fontSize: 15, letterSpacing: 1),
+                                  style: TextStyle(
+                                      color: redAccent,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      letterSpacing: 1),
                                 ),
                                 SizedBox(height: 2),
                                 Text(
                                   'Critical health details for first responders',
-                                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                                  style: TextStyle(
+                                      color: Colors.white70, fontSize: 12),
                                 ),
                               ],
                             ),
@@ -207,16 +216,21 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                       decoration: BoxDecoration(
                         color: Colors.blueAccent.withOpacity(0.1),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.blueAccent.withOpacity(0.3)),
+                        border: Border.all(
+                            color: Colors.blueAccent.withOpacity(0.3)),
                       ),
                       child: const Row(
                         children: [
-                          Icon(Icons.info_outline, color: Colors.blueAccent, size: 20),
+                          Icon(Icons.info_outline,
+                              color: Colors.blueAccent, size: 20),
                           SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               'This information will be visible to anyone who scans your QR code - no login required.',
-                              style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.3),
+                              style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12.5,
+                                  height: 1.3),
                             ),
                           ),
                         ],
@@ -234,7 +248,8 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 10),
                                   decoration: BoxDecoration(
                                     color: redAccent.withOpacity(0.2),
                                     borderRadius: BorderRadius.circular(12),
@@ -242,33 +257,46 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                                   ),
                                   child: Row(
                                     children: [
-                                      const Icon(Icons.water_drop_outlined, color: redAccent, size: 20),
+                                      const Icon(Icons.water_drop_outlined,
+                                          color: redAccent, size: 20),
                                       const SizedBox(width: 6),
                                       Text(
                                         'Blood: ${_bloodGroupController.text.isEmpty ? "N/A" : _bloodGroupController.text.toUpperCase()}',
-                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 15),
                                       ),
                                     ],
                                   ),
                                 ),
-                                if (_emergencyNameController.text.isNotEmpty) ...[
+                                if (_emergencyNameController
+                                    .text.isNotEmpty) ...[
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14, vertical: 10),
                                       decoration: BoxDecoration(
-                                        color: Colors.greenAccent.withOpacity(0.15),
+                                        color: Colors.greenAccent
+                                            .withOpacity(0.15),
                                         borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: Colors.greenAccent),
+                                        border: Border.all(
+                                            color: Colors.greenAccent),
                                       ),
                                       child: Row(
                                         children: [
-                                          const Icon(Icons.person_outline, color: Colors.greenAccent, size: 18),
+                                          const Icon(Icons.person_outline,
+                                              color: Colors.greenAccent,
+                                              size: 18),
                                           const SizedBox(width: 6),
                                           Expanded(
                                             child: Text(
                                               _emergencyNameController.text,
-                                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                                              style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 13),
                                               overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
@@ -282,13 +310,17 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                             const SizedBox(height: 24),
                             const Text(
                               'Your Public Emergency QR Code',
-                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 6),
                             const Text(
                               'Scan this QR code with any camera to view your public emergency card.',
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.white70, fontSize: 13),
+                              style: TextStyle(
+                                  color: Colors.white70, fontSize: 13),
                             ),
                             const SizedBox(height: 20),
                             Container(
@@ -297,7 +329,9 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(16),
                                 boxShadow: [
-                                  BoxShadow(color: redAccent.withOpacity(0.2), blurRadius: 20),
+                                  BoxShadow(
+                                      color: redAccent.withOpacity(0.2),
+                                      blurRadius: 20),
                                 ],
                               ),
                               child: QrImageView(
@@ -309,7 +343,10 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                             const SizedBox(height: 16),
                             SelectableText(
                               _qrUrl!,
-                              style: const TextStyle(color: redAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                              style: const TextStyle(
+                                  color: redAccent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 24),
                             SizedBox(
@@ -317,9 +354,11 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                               height: 48,
                               child: OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
-                                  side: BorderSide(color: Colors.white.withOpacity(0.3)),
+                                  side: BorderSide(
+                                      color: Colors.white.withOpacity(0.3)),
                                   foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12)),
                                 ),
                                 onPressed: () {
                                   setState(() {
@@ -327,7 +366,9 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                                   });
                                 },
                                 icon: const Icon(Icons.edit_outlined, size: 18),
-                                label: const Text('Edit Profile Details', style: TextStyle(fontWeight: FontWeight.bold)),
+                                label: const Text('Edit Profile Details',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold)),
                               ),
                             ),
                           ],
@@ -398,7 +439,6 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                               maxLines: 3,
                             ),
                             const SizedBox(height: 28),
-
                             SizedBox(
                               width: double.infinity,
                               height: 52,
@@ -406,27 +446,37 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: redAccent,
                                   foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14)),
                                   elevation: 4,
                                   shadowColor: redAccent.withOpacity(0.5),
                                 ),
-                                onPressed: _isSaving ? null : _saveMedicalProfile,
+                                onPressed:
+                                    _isSaving ? null : _saveMedicalProfile,
                                 child: _isSaving
-                                    ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                                    ? const SizedBox(
+                                        width: 24,
+                                        height: 24,
+                                        child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2.5))
                                     : const Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
                                         children: [
-                                          Icon(Icons.qr_code_2, color: Colors.white),
+                                          Icon(Icons.qr_code_2,
+                                              color: Colors.white),
                                           SizedBox(width: 8),
                                           Text(
                                             'Save & Generate Emergency QR',
-                                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                            style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold),
                                           ),
                                         ],
                                       ),
                               ),
                             ),
-
                             if (_profileExists) ...[
                               const SizedBox(height: 12),
                               Center(
@@ -436,7 +486,8 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
                                       _isEditing = false;
                                     });
                                   },
-                                  child: const Text('Cancel Edit', style: TextStyle(color: Colors.white54)),
+                                  child: const Text('Cancel Edit',
+                                      style: TextStyle(color: Colors.white54)),
                                 ),
                               ),
                             ],
@@ -469,7 +520,10 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
             const SizedBox(width: 8),
             Text(
               label,
-              style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 13, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                  color: Colors.white.withOpacity(0.9),
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold),
             ),
           ],
         ),
@@ -484,10 +538,12 @@ class _MedicalEmergencyScreenState extends State<MedicalEmergencyScreen> {
             hintStyle: TextStyle(color: Colors.white.withOpacity(0.25)),
             filled: true,
             fillColor: Colors.white.withOpacity(0.04),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: iconColor.withOpacity(0.3), width: 1),
+              borderSide:
+                  BorderSide(color: iconColor.withOpacity(0.3), width: 1),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),

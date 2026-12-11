@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/solid_button.dart';
@@ -290,20 +291,17 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
 
     if (userMetaDoc.exists) {
       final userData = userMetaDoc.data();
-      final isEnabled = userData?['emergencyEnabled'] ?? false;
-      final status = userData?['emergencyStatus'] ?? 'disabled';
-      final deadline = userData?['emergencyDeadline'] as Timestamp?;
+      final isEnabled = userData?['emergencyEnabled'] == true;
+      final effectiveDeadline =
+          FirestoreService.computeEffectiveDeadline(userData);
 
       if (!isEnabled) {
         throw Exception(
             'Emergency access is currently disabled for this vault.');
       }
 
-      bool isExpired = false;
-      if (status == 'expired' ||
-          (deadline != null && deadline.toDate().isBefore(DateTime.now()))) {
-        isExpired = true;
-      }
+      final bool isExpired = effectiveDeadline != null &&
+          !DateTime.now().isBefore(effectiveDeadline);
 
       setState(() {
         _verifiedEmail = email;

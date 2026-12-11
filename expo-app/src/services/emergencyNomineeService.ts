@@ -1,0 +1,257 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { getFirebaseServices } from '../config/firebase';
+import { VaultFileRecord } from './vaultService';
+
+export interface NomineeRecord {
+  id: string;
+  name: string;
+  email: string;
+  relationship: string;
+  uid?: string | null;
+  verified?: boolean;
+  migratedToCanonical?: boolean;
+}
+
+export interface EmergencySettingsState {
+  emergencyEnabled: boolean;
+  emergencyStatus: string;
+  emergencyDurationHours: number;
+  effectiveDeadline: Date | null;
+}
+
+export function parseTimestampDate(raw: any): Date | null {
+  if (!raw) return null;
+  if (typeof raw.toDate === 'function') {
+    const d = raw.toDate();
+    return d instanceof Date && Number.isFinite(d.getTime()) ? d : null;
+  }
+  if (raw instanceof Date && Number.isFinite(raw.getTime())) {
+    return raw;
+  }
+  return null;
+}
+
+/**
+ * Mirrors Flutter FirestoreService.computeEffectiveDeadline and Firestore Rules
+ * effectiveDeadlinePassed(): fails closed on conflicting legacy deadlines or invalid durations.
+ */
+export function computeEffectiveDeadline(data: Record<string, any> | null | undefined): Date | null {
+  if (!data || data.emergencyEnabled !== true) return null;
+
+  const resetRaw = data.emergencyResetAt ?? null;
+  const legacyRaw = data.emergencyDeadline ?? null;
+
+  // Fail closed if conflicting legacy and new deadline fields coexist
+  if (resetRaw != null && legacyRaw != null) {
+    return null;
+  }
+
+  if (resetRaw != null) {
+    const resetDate = parseTimestampDate(resetRaw);
+    const hours = data.emergencyDurationHours;
+    if (!resetDate || !Number.isInteger(hours) || hours <= 0 || hours > 87600) {
+      return null;
+    }
+    return new Date(resetDate.getTime() + hours * 3600 * 1000);
+  }
+
+  if (legacyRaw != null) {
+    return parseTimestampDate(legacyRaw);
+  }
+
+  return null;
+}
+
+export function evaluateNomineeEligibility(params: {
+  emailVerified: boolean;
+  nomineeUid: string;
+  nomineeDoc: Record<string, any> | null;
+  publicMetaInfo: Record<string, any> | null;
+  nowMs?: number;
+}): { allowed: boolean; reason?: string } {
+  const { emailVerified, nomineeUid, nomineeDoc, publicMetaInfo } = params;
+  const nowMs = params.nowMs ?? Date.now();
+
+  if (!emailVerified) {
+    return { allowed: false, reason: 'Verified email is required for nominee access.' };
+  }
+  if (!nomineeDoc || nomineeDoc.migratedToCanonical === true) {
+    return { allowed: false, reason: 'Nominee record not found or revoked/migrated.' };
+  }
+  if (nomineeDoc.uid != null && nomineeDoc.uid !== nomineeUid) {
+    return { allowed: false, reason: 'Nominee record is bound to another UID.' };
+  }
+  if (!publicMetaInfo || publicMetaInfo.emergencyEnabled !== true) {
+    return { allowed: false, reason: "Dead Man's Switch is not enabled." };
+  }
+  const deadline = computeEffectiveDeadline(publicMetaInfo);
+  if (!deadline) {
+    return { allowed: false, reason: 'Invalid or conflicting emergency deadline state.' };
+  }
+  if (nowMs < deadline.getTime()) {
+    return {
+      allowed: false,
+      reason: `Emergency deadline has not expired yet (${deadline.toISOString()}).`,
+    };
+  }
+  return { allowed: true };
+}
+
+export async function fetchNominees(uid: string): Promise<NomineeRecord[]> {
+  const { db } = getFirebaseServices();
+  if (!db) return [];
+  const snap = await getDocs(collection(db, 'users', uid, 'nominees'));
+  return snap.docs
+    .map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<NomineeRecord, 'id'>),
+    }))
+    .filter((n) => n.migratedToCanonical !== true);
+}
+
+export async function addNominee(
+  uid: string,
+  params: { name: string; email: string; relationship: string }
+): Promise<void> {
+  const { db } = getFirebaseServices();
+  if (!db) throw new Error('Firestore is unavailable.');
+  const normalizedEmail = params.email.trim().toLowerCase();
+  if (!normalizedEmail || !normalizedEmail.includes('@')) {
+    throw new Error('Valid nominee email is required.');
+  }
+  await setDoc(doc(db, 'users', uid, 'nominees', normalizedEmail), {
+    name: params.name.trim(),
+    email: normalizedEmail,
+    relationship: params.relationship.trim() || 'Trusted Contact',
+    uid: null,
+    verified: false,
+    addedAt: serverTimestamp(),
+  });
+}
+
+export async function removeNominee(uid: string, nomineeId: string): Promise<void> {
+  const { db } = getFirebaseServices();
+  if (!db) throw new Error('Firestore is unavailable.');
+  await deleteDoc(doc(db, 'users', uid, 'nominees', nomineeId));
+}
+
+export async function fetchEmergencySettings(
+  uid: string
+): Promise<EmergencySettingsState> {
+  const { db } = getFirebaseServices();
+  if (!db) {
+    return {
+      emergencyEnabled: false,
+      emergencyStatus: 'disabled',
+      emergencyDurationHours: 72,
+      effectiveDeadline: null,
+    };
+  }
+  const snap = await getDoc(doc(db, 'users', uid, 'publicMeta', 'info'));
+  if (!snap.exists()) {
+    return {
+      emergencyEnabled: false,
+      emergencyStatus: 'disabled',
+      emergencyDurationHours: 72,
+      effectiveDeadline: null,
+    };
+  }
+  const data = snap.data();
+  return {
+    emergencyEnabled: data?.emergencyEnabled === true,
+    emergencyStatus: String(data?.emergencyStatus || 'disabled'),
+    emergencyDurationHours: Number(data?.emergencyDurationHours) || 72,
+    effectiveDeadline: computeEffectiveDeadline(data),
+  };
+}
+
+export async function enableOrResetEmergencySwitch(
+  uid: string,
+  durationHours: number
+): Promise<void> {
+  const { db } = getFirebaseServices();
+  if (!db) throw new Error('Firestore is unavailable.');
+  if (!Number.isInteger(durationHours) || durationHours <= 0 || durationHours > 87600) {
+    throw new Error('Duration must be an integer between 1 and 87600 hours.');
+  }
+  await setDoc(doc(db, 'users', uid, 'publicMeta', 'info'), {
+    emergencyEnabled: true,
+    emergencyStatus: 'active',
+    emergencyResetAt: serverTimestamp(),
+    emergencyDurationHours: durationHours,
+  });
+}
+
+export async function disableEmergencySwitch(
+  uid: string,
+  durationHours?: number
+): Promise<void> {
+  const { db } = getFirebaseServices();
+  if (!db) throw new Error('Firestore is unavailable.');
+  await setDoc(doc(db, 'users', uid, 'publicMeta', 'info'), {
+    emergencyEnabled: false,
+    emergencyStatus: 'disabled',
+    ...(durationHours && Number.isInteger(durationHours)
+      ? { emergencyDurationHours: durationHours }
+      : {}),
+  });
+}
+
+export async function loadNomineePortalFiles(params: {
+  ownerUid: string;
+  nomineeUid: string;
+  nomineeEmail: string;
+  emailVerified: boolean;
+}): Promise<VaultFileRecord[]> {
+  const { db } = getFirebaseServices();
+  if (!db) throw new Error('Firestore is unavailable.');
+
+  const normalizedEmail = params.nomineeEmail.trim().toLowerCase();
+  const nomRef = doc(db, 'users', params.ownerUid, 'nominees', normalizedEmail);
+  const nomSnap = await getDoc(nomRef);
+  const nomData = nomSnap.exists() ? nomSnap.data() : null;
+
+  if (nomData && nomData.uid == null && params.emailVerified) {
+    await updateDoc(nomRef, { uid: params.nomineeUid });
+    nomData.uid = params.nomineeUid;
+  }
+
+  const infoSnap = await getDoc(
+    doc(db, 'users', params.ownerUid, 'publicMeta', 'info')
+  );
+  const infoData = infoSnap.exists() ? infoSnap.data() : null;
+
+  const check = evaluateNomineeEligibility({
+    emailVerified: params.emailVerified,
+    nomineeUid: params.nomineeUid,
+    nomineeDoc: nomData,
+    publicMetaInfo: infoData,
+  });
+  if (!check.allowed) {
+    throw new Error(check.reason || 'Nominee access denied.');
+  }
+
+  const filesSnap = await getDocs(
+    query(
+      collection(db, 'users', params.ownerUid, 'files'),
+      where('isInheritable', '==', true)
+    )
+  );
+  return filesSnap.docs
+    .map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<VaultFileRecord, 'id'>),
+    }))
+    .filter((f) => f.deleted !== true);
+}

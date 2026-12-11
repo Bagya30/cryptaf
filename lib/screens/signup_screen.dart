@@ -42,12 +42,16 @@ class _SignupScreenState extends State<SignupScreen> {
       }
 
       // Check if user document already exists in Firestore
-      final doc = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
       if (!doc.exists) {
         // First time Google Signup: generate recovery key
         final crypto = CryptoService();
         final recoveryKey = crypto.generate24WordRecoveryKey();
-        final encryptedRecoveryKey = crypto.encryptString(recoveryKey, crypto.masterAppKey);
+        final encryptedRecoveryKey =
+            crypto.encryptString(recoveryKey, crypto.masterAppKey);
 
         await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
           'email': user.email,
@@ -65,12 +69,19 @@ class _SignupScreenState extends State<SignupScreen> {
             barrierDismissible: false,
             builder: (context) => AlertDialog(
               backgroundColor: const Color(0xFF0A0A0A),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.white12)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: const BorderSide(color: Colors.white12)),
               title: const Row(
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: Colors.orangeAccent, size: 28),
+                  Icon(Icons.warning_amber_rounded,
+                      color: Colors.orangeAccent, size: 28),
                   SizedBox(width: 10),
-                  Text('Save Recovery Key', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+                  Text('Save Recovery Key',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18)),
                 ],
               ),
               content: Column(
@@ -79,7 +90,8 @@ class _SignupScreenState extends State<SignupScreen> {
                 children: [
                   const Text(
                     'IMPORTANT: Write down these 24 words and store them in a secure offline location. This is your ONLY way to recover your account if you lose your master password.',
-                    style: TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
+                    style: TextStyle(
+                        color: Colors.white70, fontSize: 14, height: 1.4),
                   ),
                   const SizedBox(height: 20),
                   Container(
@@ -87,11 +99,17 @@ class _SignupScreenState extends State<SignupScreen> {
                     decoration: BoxDecoration(
                       color: const Color(0xFFC9A84C).withOpacity(0.1),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFC9A84C).withOpacity(0.3)),
+                      border: Border.all(
+                          color: const Color(0xFFC9A84C).withOpacity(0.3)),
                     ),
                     child: SelectableText(
                       recoveryKey,
-                      style: const TextStyle(color: Color(0xFFC9A84C), fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.5, height: 1.5),
+                      style: const TextStyle(
+                          color: Color(0xFFC9A84C),
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.5,
+                          height: 1.5),
                     ),
                   ),
                 ],
@@ -102,7 +120,10 @@ class _SignupScreenState extends State<SignupScreen> {
                     Navigator.pop(context); // close dialog
                     _navigateAfterGoogleSignIn(user);
                   },
-                  child: const Text('I Have Saved It Securely', style: TextStyle(color: Color(0xFFC9A84C), fontWeight: FontWeight.bold)),
+                  child: const Text('I Have Saved It Securely',
+                      style: TextStyle(
+                          color: Color(0xFFC9A84C),
+                          fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
@@ -132,7 +153,8 @@ class _SignupScreenState extends State<SignupScreen> {
       );
     } else {
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => EmailVerificationScreen(email: user.email ?? '')),
+        MaterialPageRoute(
+            builder: (_) => EmailVerificationScreen(email: user.email ?? '')),
         (route) => false,
       );
     }
@@ -154,7 +176,11 @@ class _SignupScreenState extends State<SignupScreen> {
     if (password.isEmpty) return const SizedBox.shrink();
     final strength = _passwordStrength();
     final labels = ['Weak', 'Medium', 'Strong'];
-    final colors = [Colors.redAccent, Colors.orangeAccent, const Color(0xFFC9A84C)];
+    final colors = [
+      Colors.redAccent,
+      Colors.orangeAccent,
+      const Color(0xFFC9A84C)
+    ];
     return Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 8),
       child: Row(
@@ -169,7 +195,11 @@ class _SignupScreenState extends State<SignupScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          Text(labels[strength], style: TextStyle(color: colors[strength], fontSize: 13, fontWeight: FontWeight.w600)),
+          Text(labels[strength],
+              style: TextStyle(
+                  color: colors[strength],
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600)),
         ],
       ),
     );
@@ -207,8 +237,10 @@ class _SignupScreenState extends State<SignupScreen> {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-              child: Form(
-                key: _formKey,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Form(
+                  key: _formKey,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -222,13 +254,17 @@ class _SignupScreenState extends State<SignupScreen> {
                     Text(
                       'Create Account',
                       textAlign: TextAlign.center,
-                      style: GoogleFonts.oxanium(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white),
+                      style: GoogleFonts.oxanium(
+                          fontSize: 32,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white),
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'Join Cryptaf secure digital vault',
                       textAlign: TextAlign.center,
-                      style: GoogleFonts.oxanium(fontSize: 15, color: Colors.white54),
+                      style: GoogleFonts.oxanium(
+                          fontSize: 15, color: Colors.white54),
                     ),
                     const SizedBox(height: 36),
                     GlassContainer(
@@ -237,25 +273,33 @@ class _SignupScreenState extends State<SignupScreen> {
                         children: [
                           TextFormField(
                             style: const TextStyle(color: Colors.white),
-                            decoration: _inputDecoration('Email Address', Icons.email_outlined),
-                            validator: (val) => val!.isEmpty ? 'Enter email' : null,
+                            decoration: _inputDecoration(
+                                'Email Address', Icons.email_outlined),
+                            validator: (val) =>
+                                val!.isEmpty ? 'Enter email' : null,
                             onChanged: (val) => setState(() => email = val),
                           ),
                           const SizedBox(height: 16),
                           TextFormField(
                             obscureText: _obscurePassword,
                             style: const TextStyle(color: Colors.white),
-                            decoration: _inputDecoration('Password', Icons.lock_outline).copyWith(
+                            decoration:
+                                _inputDecoration('Password', Icons.lock_outline)
+                                    .copyWith(
                               suffixIcon: IconButton(
                                 icon: Icon(
-                                  _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                  _obscurePassword
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
                                   color: const Color(0xFFC9A84C),
                                   size: 20,
                                 ),
-                                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                                onPressed: () => setState(
+                                    () => _obscurePassword = !_obscurePassword),
                               ),
                             ),
-                            validator: (val) => val!.length < 6 ? 'Min 6 characters' : null,
+                            validator: (val) =>
+                                val!.length < 6 ? 'Min 6 characters' : null,
                             onChanged: (val) => setState(() => password = val),
                           ),
                           _buildStrengthBar(),
@@ -266,17 +310,26 @@ class _SignupScreenState extends State<SignupScreen> {
                             onPressed: () async {
                               if (_formKey.currentState!.validate()) {
                                 setState(() => _isLoading = true);
-                                dynamic result = await _auth.registerWithEmailAndPassword(email, password);
+                                dynamic result =
+                                    await _auth.registerWithEmailAndPassword(
+                                        email, password);
                                 if (mounted) {
                                   setState(() => _isLoading = false);
                                   if (result == null) {
-                                    setState(() => error = 'Could not sign up with those credentials.');
+                                    setState(() => error =
+                                        'Could not sign up with those credentials.');
                                   } else {
                                     final crypto = CryptoService();
-                                    final recoveryKey = crypto.generate24WordRecoveryKey();
-                                    final encryptedRecoveryKey = crypto.encryptString(recoveryKey, crypto.masterAppKey);
+                                    final recoveryKey =
+                                        crypto.generate24WordRecoveryKey();
+                                    final encryptedRecoveryKey =
+                                        crypto.encryptString(
+                                            recoveryKey, crypto.masterAppKey);
 
-                                    await FirebaseFirestore.instance.collection('users').doc(result.uid).set({
+                                    await FirebaseFirestore.instance
+                                        .collection('users')
+                                        .doc(result.uid)
+                                        .set({
                                       'email': email,
                                       'createdAt': FieldValue.serverTimestamp(),
                                       'twoFactorEnabled': false,
@@ -290,34 +343,62 @@ class _SignupScreenState extends State<SignupScreen> {
                                         context: context,
                                         barrierDismissible: false,
                                         builder: (context) => AlertDialog(
-                                          backgroundColor: const Color(0xFF0A0A0A),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.white12)),
+                                          backgroundColor:
+                                              const Color(0xFF0A0A0A),
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(20),
+                                              side: const BorderSide(
+                                                  color: Colors.white12)),
                                           title: const Row(
                                             children: [
-                                              Icon(Icons.warning_amber_rounded, color: Colors.orangeAccent, size: 28),
+                                              Icon(Icons.warning_amber_rounded,
+                                                  color: Colors.orangeAccent,
+                                                  size: 28),
                                               SizedBox(width: 10),
-                                              Text('Save Recovery Key', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+                                              Text('Save Recovery Key',
+                                                  style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 18)),
                                             ],
                                           ),
                                           content: Column(
                                             mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
                                               const Text(
                                                 'IMPORTANT: Write down these 24 words and store them in a secure offline location. This is your ONLY way to recover your account if you lose your master password.',
-                                                style: TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
+                                                style: TextStyle(
+                                                    color: Colors.white70,
+                                                    fontSize: 14,
+                                                    height: 1.4),
                                               ),
                                               const SizedBox(height: 20),
                                               Container(
-                                                padding: const EdgeInsets.all(16),
+                                                padding:
+                                                    const EdgeInsets.all(16),
                                                 decoration: BoxDecoration(
-                                                  color: const Color(0xFFC9A84C).withOpacity(0.1),
-                                                  borderRadius: BorderRadius.circular(12),
-                                                  border: Border.all(color: const Color(0xFFC9A84C).withOpacity(0.3)),
+                                                  color: const Color(0xFFC9A84C)
+                                                      .withOpacity(0.1),
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  border: Border.all(
+                                                      color: const Color(
+                                                              0xFFC9A84C)
+                                                          .withOpacity(0.3)),
                                                 ),
                                                 child: SelectableText(
                                                   recoveryKey,
-                                                  style: const TextStyle(color: Color(0xFFC9A84C), fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.5, height: 1.5),
+                                                  style: const TextStyle(
+                                                      color: Color(0xFFC9A84C),
+                                                      fontSize: 15,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      letterSpacing: 0.5,
+                                                      height: 1.5),
                                                 ),
                                               ),
                                             ],
@@ -325,28 +406,43 @@ class _SignupScreenState extends State<SignupScreen> {
                                           actions: [
                                             TextButton(
                                               onPressed: () async {
-                                                Navigator.pop(context); // Pop dialog
-                                                final user = FirebaseAuth.instance.currentUser;
+                                                Navigator.pop(
+                                                    context); // Pop dialog
+                                                final user = FirebaseAuth
+                                                    .instance.currentUser;
                                                 if (user != null) {
                                                   try {
-                                                    await user.sendEmailVerification();
+                                                    await user
+                                                        .sendEmailVerification();
                                                   } catch (e) {
-                                                    debugPrint('Error sending verification email: $e');
+                                                    debugPrint(
+                                                        'Error sending verification email: $e');
                                                   }
                                                   if (mounted) {
                                                     Navigator.pushReplacement(
                                                       // ignore: use_build_context_synchronously
                                                       context,
                                                       MaterialPageRoute(
-                                                        builder: (_) => EmailVerificationScreen(email: user.email ?? ''),
+                                                        builder: (_) =>
+                                                            EmailVerificationScreen(
+                                                                email:
+                                                                    user.email ??
+                                                                        ''),
                                                       ),
                                                     );
                                                   }
                                                 } else {
-                                                  if (mounted) Navigator.pop(context);
+                                                  if (mounted) {
+                                                    Navigator.pop(context);
+                                                  }
                                                 }
                                               },
-                                              child: const Text('I Have Saved It Securely', style: TextStyle(color: Color(0xFFC9A84C), fontWeight: FontWeight.bold)),
+                                              child: const Text(
+                                                  'I Have Saved It Securely',
+                                                  style: TextStyle(
+                                                      color: Color(0xFFC9A84C),
+                                                      fontWeight:
+                                                          FontWeight.bold)),
                                             ),
                                           ],
                                         ),
@@ -363,7 +459,11 @@ class _SignupScreenState extends State<SignupScreen> {
                               Expanded(child: Divider(color: Colors.white12)),
                               Padding(
                                 padding: EdgeInsets.symmetric(horizontal: 16),
-                                child: Text('OR', style: TextStyle(color: Colors.white38, fontSize: 13, fontWeight: FontWeight.bold)),
+                                child: Text('OR',
+                                    style: TextStyle(
+                                        color: Colors.white38,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold)),
                               ),
                               Expanded(child: Divider(color: Colors.white12)),
                             ],
@@ -374,14 +474,19 @@ class _SignupScreenState extends State<SignupScreen> {
                               foregroundColor: Colors.white,
                               side: const BorderSide(color: Colors.white24),
                               padding: const EdgeInsets.symmetric(vertical: 16),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
                             ),
                             icon: Image.network(
                               'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c1/Google_%22G%22_logo.svg/24px-Google_%22G%22_logo.svg.png',
                               height: 20,
-                              errorBuilder: (context, error, stackTrace) => const Icon(Icons.g_mobiledata, color: Colors.white),
+                              errorBuilder: (context, error, stackTrace) =>
+                                  const Icon(Icons.g_mobiledata,
+                                      color: Colors.white),
                             ),
-                            label: Text('Continue with Google', style: GoogleFonts.oxanium(fontWeight: FontWeight.bold)),
+                            label: Text('Continue with Google',
+                                style: GoogleFonts.oxanium(
+                                    fontWeight: FontWeight.bold)),
                             onPressed: _isLoading ? null : _handleGoogleSignIn,
                           ),
                         ],
@@ -389,7 +494,10 @@ class _SignupScreenState extends State<SignupScreen> {
                     ),
                     if (error.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      Text(error, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent, fontSize: 14)),
+                      Text(error,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              color: Colors.redAccent, fontSize: 14)),
                     ],
                     const SizedBox(height: 24),
                     Padding(
@@ -397,15 +505,36 @@ class _SignupScreenState extends State<SignupScreen> {
                       child: Wrap(
                         alignment: WrapAlignment.center,
                         children: [
-                          Text('By creating an account you agree to our ', style: GoogleFonts.oxanium(color: Colors.white54, fontSize: 12)),
+                          Text('By creating an account you agree to our ',
+                              style: GoogleFonts.oxanium(
+                                  color: Colors.white54, fontSize: 12)),
                           GestureDetector(
-                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TermsScreen())),
-                            child: Text('Terms of Service', style: GoogleFonts.oxanium(color: const Color(0xFFC9A84C), fontSize: 12, fontWeight: FontWeight.bold, decoration: TextDecoration.underline)),
+                            onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => const TermsScreen())),
+                            child: Text('Terms of Service',
+                                style: GoogleFonts.oxanium(
+                                    color: const Color(0xFFC9A84C),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    decoration: TextDecoration.underline)),
                           ),
-                          Text(' and ', style: GoogleFonts.oxanium(color: Colors.white54, fontSize: 12)),
+                          Text(' and ',
+                              style: GoogleFonts.oxanium(
+                                  color: Colors.white54, fontSize: 12)),
                           GestureDetector(
-                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen())),
-                            child: Text('Privacy Policy', style: GoogleFonts.oxanium(color: const Color(0xFFC9A84C), fontSize: 12, fontWeight: FontWeight.bold, decoration: TextDecoration.underline)),
+                            onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) =>
+                                        const PrivacyPolicyScreen())),
+                            child: Text('Privacy Policy',
+                                style: GoogleFonts.oxanium(
+                                    color: const Color(0xFFC9A84C),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    decoration: TextDecoration.underline)),
                           ),
                         ],
                       ),
@@ -416,11 +545,15 @@ class _SignupScreenState extends State<SignupScreen> {
                         onPressed: () => Navigator.pop(context),
                         child: Text(
                           'Already have an account? Log In',
-                          style: GoogleFonts.oxanium(color: const Color(0xFFC9A84C), fontWeight: FontWeight.w600, fontSize: 14),
+                          style: GoogleFonts.oxanium(
+                              color: const Color(0xFFC9A84C),
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14),
                         ),
                       ),
                     ),
                   ],
+                ),
                 ),
               ),
             ),

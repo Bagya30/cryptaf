@@ -2,9 +2,9 @@ name: CI Automated Tests
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, integration/application-recovery ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, integration/application-recovery ]
   workflow_dispatch:
 
 jobs:
@@ -53,6 +53,10 @@ jobs:
           set +e
           START_MS=$(date +%s%3N)
           flutter test --machine \
+            test/helpers_test.dart \
+            test/vault_upload_service_test.dart \
+            test/file_upload_screen_test.dart \
+            test/emergency_state_test.dart \
             test/crypto_test.dart \
             test/totp_test.dart \
             test/inactivity_timer_test.dart \
@@ -285,3 +289,66 @@ jobs:
         with:
           name: backend-emergency-test-log
           path: backend-test-output.log
+
+  expo-checks:
+    name: Expo TypeScript, Tests & Doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: expo-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: expo-app/package-lock.json
+
+      - name: Install Expo dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Expo unit tests
+        run: npm test
+
+      - name: Run expo-doctor
+        run: npx expo-doctor
+
+  expo-emulator-integration:
+    name: Expo Live Firebase Emulator Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: expo-app/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Root Firebase Tools
+        run: npm ci
+
+      - name: Install & Build Expo Test Modules
+        working-directory: expo-app
+        run: |
+          npm ci
+          npm test
+
+      - name: Run Phase 7 Live Emulator Integration
+        run: npx firebase emulators:exec --only auth,firestore --project demo-cryptaf "node expo-app/test/phase7.integration.test.js"

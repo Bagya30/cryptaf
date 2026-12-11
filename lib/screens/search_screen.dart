@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
@@ -45,7 +45,13 @@ class _SearchScreenState extends State<SearchScreen> {
         db.collection('users').doc(uid).collection('files').get(),
         db.collection('users').doc(uid).collection('nominees').get(),
         db.collection('users').doc(uid).collection('passwords').get(),
-        db.collection('users').doc(uid).collection('activity_logs').orderBy('timestamp', descending: true).limit(100).get(),
+        db
+            .collection('users')
+            .doc(uid)
+            .collection('activity_logs')
+            .orderBy('timestamp', descending: true)
+            .limit(100)
+            .get(),
       ]);
 
       if (mounted) {
@@ -140,15 +146,19 @@ class _SearchScreenState extends State<SearchScreen> {
       ),
       body: AnimatedBackground(
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: Color(0xFFC9A84C)))
+            ? const Center(
+                child: CircularProgressIndicator(color: Color(0xFFC9A84C)))
             : _query.isEmpty
                 ? Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.search_rounded, size: 72, color: Colors.white.withOpacity(0.1)),
+                        Icon(Icons.search_rounded,
+                            size: 72, color: Colors.white.withOpacity(0.1)),
                         const SizedBox(height: 16),
-                        const Text('Enter search query', style: TextStyle(color: Colors.white38, fontSize: 16)),
+                        const Text('Enter search query',
+                            style:
+                                TextStyle(color: Colors.white38, fontSize: 16)),
                       ],
                     ),
                   )
@@ -157,9 +167,12 @@ class _SearchScreenState extends State<SearchScreen> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.sentiment_dissatisfied_rounded, size: 72, color: Colors.white.withOpacity(0.1)),
+                            Icon(Icons.sentiment_dissatisfied_rounded,
+                                size: 72, color: Colors.white.withOpacity(0.1)),
                             const SizedBox(height: 16),
-                            const Text('No matches found', style: TextStyle(color: Colors.white38, fontSize: 16)),
+                            const Text('No matches found',
+                                style: TextStyle(
+                                    color: Colors.white38, fontSize: 16)),
                           ],
                         ),
                       )
@@ -167,7 +180,8 @@ class _SearchScreenState extends State<SearchScreen> {
                         padding: const EdgeInsets.all(16),
                         children: [
                           if (filteredFiles.isNotEmpty) ...[
-                            _buildSectionHeader('Files', Icons.insert_drive_file_outlined),
+                            _buildSectionHeader(
+                                'Files', Icons.insert_drive_file_outlined),
                             ...filteredFiles.map((doc) {
                               final data = doc.data() as Map<String, dynamic>;
                               return _buildResultTile(
@@ -182,7 +196,8 @@ class _SearchScreenState extends State<SearchScreen> {
                                         docId: doc.id,
                                         name: data['name'] ?? '',
                                         type: data['type'] ?? '',
-                                        category: data['category'] ?? 'Documents',
+                                        category:
+                                            data['category'] ?? 'Documents',
                                         downloadUrl: data['downloadUrl'] ?? '',
                                         uploadedAt: data['uploadedAt'],
                                         sizeBytes: data['sizeBytes'],
@@ -197,7 +212,8 @@ class _SearchScreenState extends State<SearchScreen> {
                             const SizedBox(height: 20),
                           ],
                           if (filteredNominees.isNotEmpty) ...[
-                            _buildSectionHeader('Nominees', Icons.people_outline_rounded),
+                            _buildSectionHeader(
+                                'Nominees', Icons.people_outline_rounded),
                             ...filteredNominees.map((doc) {
                               final data = doc.data() as Map<String, dynamic>;
                               return _buildResultTile(
@@ -208,7 +224,8 @@ class _SearchScreenState extends State<SearchScreen> {
                                   Navigator.push(
                                     context,
                                     MaterialPageRoute(
-                                      builder: (context) => const NomineeScreen(),
+                                      builder: (context) =>
+                                          const NomineeScreen(),
                                     ),
                                   );
                                 },
@@ -217,7 +234,8 @@ class _SearchScreenState extends State<SearchScreen> {
                             const SizedBox(height: 20),
                           ],
                           if (filteredPasswords.isNotEmpty) ...[
-                            _buildSectionHeader('Passwords', Icons.password_outlined),
+                            _buildSectionHeader(
+                                'Passwords', Icons.password_outlined),
                             ...filteredPasswords.map((doc) {
                               final data = doc.data() as Map<String, dynamic>;
                               return _buildResultTile(
@@ -228,7 +246,8 @@ class _SearchScreenState extends State<SearchScreen> {
                                   Navigator.push(
                                     context,
                                     MaterialPageRoute(
-                                      builder: (context) => const PasswordManagerScreen(),
+                                      builder: (context) =>
+                                          const PasswordManagerScreen(),
                                     ),
                                   );
                                 },
@@ -237,7 +256,8 @@ class _SearchScreenState extends State<SearchScreen> {
                             const SizedBox(height: 20),
                           ],
                           if (filteredLogs.isNotEmpty) ...[
-                            _buildSectionHeader('Activity Logs', Icons.history_rounded),
+                            _buildSectionHeader(
+                                'Activity Logs', Icons.history_rounded),
                             ...filteredLogs.map((doc) {
                               final data = doc.data() as Map<String, dynamic>;
                               return _buildResultTile(
@@ -307,7 +327,8 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           title: Text(
             title,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+            style: const TextStyle(
+                color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -317,7 +338,8 @@ class _SearchScreenState extends State<SearchScreen> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: const Icon(Icons.chevron_right, color: Colors.white24, size: 18),
+          trailing:
+              const Icon(Icons.chevron_right, color: Colors.white24, size: 18),
         ),
       ),
     );

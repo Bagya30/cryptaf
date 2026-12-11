@@ -34,7 +34,12 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('EMERGENCY MEDICAL PROFILE', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 16, letterSpacing: 1.2)),
+        title: const Text('EMERGENCY MEDICAL PROFILE',
+            style: TextStyle(
+                color: Colors.redAccent,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+                letterSpacing: 1.2)),
         centerTitle: true,
         automaticallyImplyLeading: false,
       ),
@@ -48,10 +53,15 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
               .get(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator(color: Colors.redAccent));
+              return const Center(
+                  child: CircularProgressIndicator(color: Colors.redAccent));
             }
 
-            if (snapshot.hasError || !snapshot.hasData || snapshot.data == null || !snapshot.data!.exists || snapshot.data!.data() == null) {
+            if (snapshot.hasError ||
+                !snapshot.hasData ||
+                snapshot.data == null ||
+                !snapshot.data!.exists ||
+                snapshot.data!.data() == null) {
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24.0),
@@ -59,11 +69,15 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.error_outline, size: 64, color: Colors.redAccent.withOpacity(0.8)),
+                        Icon(Icons.error_outline,
+                            size: 64, color: Colors.redAccent.withOpacity(0.8)),
                         const SizedBox(height: 16),
                         const Text(
                           'No Emergency Profile Found',
-                          style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 8),
                         const Text(
@@ -94,27 +108,39 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
                 children: [
                   // Blood Group Card (Large Red)
                   Container(
-                    padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 24, horizontal: 20),
                     decoration: BoxDecoration(
                       color: Colors.redAccent.withOpacity(0.2),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: Colors.redAccent, width: 2),
                       boxShadow: [
-                        BoxShadow(color: Colors.redAccent.withOpacity(0.3), blurRadius: 20),
+                        BoxShadow(
+                            color: Colors.redAccent.withOpacity(0.3),
+                            blurRadius: 20),
                       ],
                     ),
                     child: Column(
                       children: [
-                        const Icon(Icons.bloodtype, color: Colors.redAccent, size: 48),
+                        const Icon(Icons.bloodtype,
+                            color: Colors.redAccent, size: 48),
                         const SizedBox(height: 8),
                         const Text(
                           'BLOOD GROUP',
-                          style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.5),
+                          style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.5),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           bloodGroup.toUpperCase(),
-                          style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.bold, letterSpacing: 2),
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 36,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 2),
                         ),
                       ],
                     ),
@@ -131,27 +157,43 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
                           children: [
                             Container(
                               padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(color: Colors.greenAccent.withOpacity(0.2), shape: BoxShape.circle),
-                              child: const Icon(Icons.phone_in_talk, color: Colors.greenAccent, size: 20),
+                              decoration: BoxDecoration(
+                                  color: Colors.greenAccent.withOpacity(0.2),
+                                  shape: BoxShape.circle),
+                              child: const Icon(Icons.phone_in_talk,
+                                  color: Colors.greenAccent, size: 20),
                             ),
                             const SizedBox(width: 12),
-                            const Text('EMERGENCY CONTACT', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 1)),
+                            const Text('EMERGENCY CONTACT',
+                                style: TextStyle(
+                                    color: Colors.greenAccent,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    letterSpacing: 1)),
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Text(emergencyName, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                        Text(emergencyName,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold)),
                         if (emergencyPhone.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.greenAccent,
                               foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
                             ),
                             onPressed: () => _makeCall(emergencyPhone),
                             icon: const Icon(Icons.call, size: 18),
-                            label: Text('Call $emergencyPhone', style: const TextStyle(fontWeight: FontWeight.bold)),
+                            label: Text('Call $emergencyPhone',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold)),
                           ),
                         ],
                       ],
@@ -169,15 +211,27 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
                           children: [
                             Container(
                               padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(color: Colors.orangeAccent.withOpacity(0.2), shape: BoxShape.circle),
-                              child: const Icon(Icons.warning_amber_rounded, color: Colors.orangeAccent, size: 20),
+                              decoration: BoxDecoration(
+                                  color: Colors.orangeAccent.withOpacity(0.2),
+                                  shape: BoxShape.circle),
+                              child: const Icon(Icons.warning_amber_rounded,
+                                  color: Colors.orangeAccent, size: 20),
                             ),
                             const SizedBox(width: 12),
-                            const Text('ALLERGIES', style: TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 1)),
+                            const Text('ALLERGIES',
+                                style: TextStyle(
+                                    color: Colors.orangeAccent,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    letterSpacing: 1)),
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Text(allergies, style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.4)),
+                        Text(allergies,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                height: 1.4)),
                       ],
                     ),
                   ),
@@ -193,27 +247,43 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
                           children: [
                             Container(
                               padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(color: Colors.blueAccent.withOpacity(0.2), shape: BoxShape.circle),
-                              child: const Icon(Icons.medical_information, color: Colors.blueAccent, size: 20),
+                              decoration: BoxDecoration(
+                                  color: Colors.blueAccent.withOpacity(0.2),
+                                  shape: BoxShape.circle),
+                              child: const Icon(Icons.medical_information,
+                                  color: Colors.blueAccent, size: 20),
                             ),
                             const SizedBox(width: 12),
-                            const Text('PRIMARY DOCTOR', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 1)),
+                            const Text('PRIMARY DOCTOR',
+                                style: TextStyle(
+                                    color: Colors.blueAccent,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    letterSpacing: 1)),
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Text(doctorName, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                        Text(doctorName,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold)),
                         if (doctorPhone.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               side: const BorderSide(color: Colors.blueAccent),
                               foregroundColor: Colors.blueAccent,
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
                             ),
                             onPressed: () => _makeCall(doctorPhone),
                             icon: const Icon(Icons.call, size: 18),
-                            label: Text('Call Doctor: $doctorPhone', style: const TextStyle(fontWeight: FontWeight.bold)),
+                            label: Text('Call Doctor: $doctorPhone',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold)),
                           ),
                         ],
                       ],
@@ -230,11 +300,20 @@ class _EmergencyProfileScreenState extends State<EmergencyProfileScreen> {
                           children: [
                             Icon(Icons.notes, color: Colors.white70, size: 20),
                             SizedBox(width: 12),
-                            Text('MEDICAL CONDITIONS', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 1)),
+                            Text('MEDICAL CONDITIONS',
+                                style: TextStyle(
+                                    color: Colors.white70,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    letterSpacing: 1)),
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Text(conditions, style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.4)),
+                        Text(conditions,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                height: 1.4)),
                       ],
                     ),
                   ),

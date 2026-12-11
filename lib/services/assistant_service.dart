@@ -20,7 +20,7 @@ class AssistantService {
     'upload': [
       "To upload a file, tap the 'Upload' button on your dashboard. You can choose from Documents, Images, and PDFs. Once selected, manually choose a category from the dropdown, choose your encryption settings, and tap the upload button.",
       "Cryptaf supports common formats like PDF, JPG, PNG, DOC, and DOCX. You must manually select a category for each upload—Documents, Medical, Financial, or Legal—to keep your vault organized.",
-      "Uploading is simple: tap the '+' or 'Upload' button, pick your file, and assign a category. You can also toggle 'Zero Knowledge Encrypted' on or off for each file before uploading."
+      "Uploading is simple: tap the '+' or 'Upload' button, pick your file, and assign a category. You can also toggle 'Client-Side Encrypted' on or off for each file before uploading."
     ],
     'security': [
       "You can enhance your vault security by enabling Two-Factor Authentication (2FA) via a TOTP app in the 'Security Settings' screen.",
@@ -30,7 +30,7 @@ class AssistantService {
     'vault': [
       "Your Cryptaf vault is a secure, categorized space for your most important life documents. Everything is encrypted end-to-end.",
       "The vault organizes your files into four main pillars: Financial, Medical, Legal, and Documents. You can search and manage them all from the 'My Vault' view.",
-      "Think of the vault as your digital safe-deposit box. It's built on a zero-knowledge architecture, meaning only you have the keys.",
+      "Think of the vault as your digital safe-deposit box. It's built on client-side encryption, meaning you control the vault keys.",
       "Your vault lets you safely store your files and securely pass them on. Sharing is handled strictly through the Dead Man's Switch, which grants your verified nominees access in an emergency."
     ],
     'default': [

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/vault_upload_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -12,6 +13,7 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cryptaf/utils/web_helper.dart';
+import 'package:cryptaf/utils/app_constants.dart';
 
 class FileViewScreen extends StatefulWidget {
   final String docId;
@@ -106,17 +108,28 @@ class FileViewScreenState extends State<FileViewScreen> {
         throw Exception('Downloaded file payload is empty');
       }
 
-      // 2. Derive key using PBKDF2
-      final salt = (widget.salt != null && widget.salt!.isNotEmpty) 
-          ? widget.salt! 
-          : 'DefaultCryptafSalt123!@#';
-      final iv = (widget.iv != null && widget.iv!.isNotEmpty) 
-          ? widget.iv! 
-          : null;
-      final key = _crypto.deriveKey(_passwordController.text, salt);
+      // Fetch latest document data for envelope encryption fields
+      final docSnap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(FirebaseAuth.instance.currentUser!.uid)
+          .collection('files')
+          .doc(widget.docId)
+          .get();
+      final docData = docSnap.data() ?? {};
+      final isInheritable = docData['isInheritable'] == true;
+      final ownerWrappedDEK =
+          docData['ownerWrappedDEK'] as Map<String, dynamic>?;
 
-      // 3. Decrypt client-side
-      final Uint8List decryptedBytes = _crypto.decryptFile(encryptedBytes, key, ivBase64: iv);
+      // Decrypt client-side (explicitly selects GCM envelope vs legacy CBC)
+      final Uint8List decryptedBytes = VaultUploadService.decryptOwnerPayload(
+        crypto: _crypto,
+        encryptedBytes: encryptedBytes,
+        vaultPassword: _passwordController.text,
+        salt: widget.salt,
+        iv: widget.iv,
+        isInheritable: isInheritable,
+        ownerWrappedDEK: ownerWrappedDEK,
+      );
 
       setState(() {
         _decryptedBytes = decryptedBytes;
@@ -145,11 +158,15 @@ class FileViewScreenState extends State<FileViewScreen> {
   }
 
   Future<void> _copySecureLink() async {
+    final userId = FirebaseAuth.instance.currentUser?.uid;
+    if (userId == null) return;
+
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     final rnd = Random.secure();
     final token = String.fromCharCodes(Iterable.generate(16, (_) => chars.codeUnitAt(rnd.nextInt(chars.length))));
 
     await FirebaseFirestore.instance.collection('share_links').doc(token).set({
+      'userId': userId,
       'fileUrl': widget.downloadUrl,
       'fileName': widget.name,
       'expiryTime': DateTime.now().add(const Duration(hours: 24)),
@@ -168,7 +185,7 @@ class FileViewScreenState extends State<FileViewScreen> {
   }
 
   Future<void> _moveCategory() async {
-    final categories = ['Documents', 'Medical', 'Financial', 'Legal', 'Personal'];
+    const categories = AppConstants.fileCategories;
     final String? selected = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(

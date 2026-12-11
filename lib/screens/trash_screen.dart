@@ -102,7 +102,8 @@ class _TrashScreenState extends State<TrashScreen> {
           borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: Colors.white12),
         ),
-        title: const Text('Permanently Delete', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Permanently Delete',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         content: Text(
           'Are you sure you want to permanently delete "$name"? This action is irreversible and the file will be destroyed.',
           style: const TextStyle(color: Colors.white70),
@@ -110,11 +111,14 @@ class _TrashScreenState extends State<TrashScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            child:
+                const Text('Cancel', style: TextStyle(color: Colors.white54)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete Permanently', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            child: const Text('Delete Permanently',
+                style: TextStyle(
+                    color: Colors.redAccent, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -140,7 +144,8 @@ class _TrashScreenState extends State<TrashScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Trash Bin', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text('Trash Bin',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -157,16 +162,19 @@ class _TrashScreenState extends State<TrashScreen> {
                 decoration: BoxDecoration(
                   color: Colors.orangeAccent.withOpacity(0.05),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.orangeAccent.withOpacity(0.2)),
+                  border:
+                      Border.all(color: Colors.orangeAccent.withOpacity(0.2)),
                 ),
                 child: const Row(
                   children: [
-                    Icon(Icons.info_outline, color: Colors.orangeAccent, size: 24),
+                    Icon(Icons.info_outline,
+                        color: Colors.orangeAccent, size: 24),
                     SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         'Deleted files are kept in the trash bin for 30 days before being permanently deleted.',
-                        style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                        style: TextStyle(
+                            color: Colors.white70, fontSize: 13, height: 1.4),
                       ),
                     ),
                   ],
@@ -178,7 +186,8 @@ class _TrashScreenState extends State<TrashScreen> {
                 stream: _firestore.getTrashedFiles(),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator(color: _gold));
+                    return const Center(
+                        child: CircularProgressIndicator(color: _gold));
                   }
 
                   if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
@@ -192,18 +201,21 @@ class _TrashScreenState extends State<TrashScreen> {
                   }
 
                   return ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     itemCount: trashedDocs.length,
                     itemBuilder: (context, index) {
                       final doc = trashedDocs[index];
                       final data = doc.data() as Map<String, dynamic>;
                       final String name = data['name'] ?? 'Unknown File';
                       final String type = data['type'] ?? 'Unknown';
-                      final Timestamp? deletedAt = data['deletedAt'] as Timestamp?;
+                      final Timestamp? deletedAt =
+                          data['deletedAt'] as Timestamp?;
 
                       String deletedDateStr = 'Unknown date';
                       if (deletedAt != null) {
-                        deletedDateStr = DateFormat('MMM dd, yyyy').format(deletedAt.toDate());
+                        deletedDateStr = DateFormat('MMM dd, yyyy')
+                            .format(deletedAt.toDate());
                       }
 
                       return Container(
@@ -214,18 +226,23 @@ class _TrashScreenState extends State<TrashScreen> {
                           border: Border.all(color: _gold.withOpacity(0.3)),
                         ),
                         child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
                           leading: Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
                               color: _getFileColor(type).withOpacity(0.12),
                               shape: BoxShape.circle,
                             ),
-                            child: Icon(_getFileIcon(type), color: _getFileColor(type)),
+                            child: Icon(_getFileIcon(type),
+                                color: _getFileColor(type)),
                           ),
                           title: Text(
                             name,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -233,21 +250,25 @@ class _TrashScreenState extends State<TrashScreen> {
                             padding: const EdgeInsets.only(top: 4.0),
                             child: Text(
                               'Deleted on: $deletedDateStr',
-                              style: const TextStyle(color: Colors.white54, fontSize: 12),
+                              style: const TextStyle(
+                                  color: Colors.white54, fontSize: 12),
                             ),
                           ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
-                                icon: const Icon(Icons.settings_backup_restore, color: Colors.greenAccent),
+                                icon: const Icon(Icons.settings_backup_restore,
+                                    color: Colors.greenAccent),
                                 tooltip: 'Restore file',
                                 onPressed: () => _restoreFile(doc.id, name),
                               ),
                               IconButton(
-                                icon: const Icon(Icons.delete_forever, color: Colors.redAccent),
+                                icon: const Icon(Icons.delete_forever,
+                                    color: Colors.redAccent),
                                 tooltip: 'Delete permanently',
-                                onPressed: () => _permanentlyDeleteFile(doc.id, name),
+                                onPressed: () =>
+                                    _permanentlyDeleteFile(doc.id, name),
                               ),
                             ],
                           ),
@@ -269,9 +290,11 @@ class _TrashScreenState extends State<TrashScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.delete_outline, size: 72, color: Colors.white.withOpacity(0.1)),
+          Icon(Icons.delete_outline,
+              size: 72, color: Colors.white.withOpacity(0.1)),
           const SizedBox(height: 16),
-          const Text('Trash is empty', style: TextStyle(color: Colors.white38, fontSize: 16)),
+          const Text('Trash is empty',
+              style: TextStyle(color: Colors.white38, fontSize: 16)),
         ],
       ),
     );

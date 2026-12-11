@@ -159,5 +159,27 @@ void main() {
       expect(map.containsKey('iv'), true);
       expect(map.containsKey('salt'), true);
     });
+
+    test('Cross-platform Expo golden vector parity (PBKDF2, CBC, GCM)', () {
+      const expectedKey = 'thTnBo1Wc8b+M5BMvUZMNBVcolYvWkNPQ5x6zWyDIpo=';
+      const cbcIv = 'BwcHBwcHBwcHBwcHBwcHBw==';
+      const expectedCbcCt = 'KTQ7WITNtHJFxAKOIurnh/KfKdXyoJAwA6XhwoXCuXU=';
+      const gcmIv = 'CQkJCQkJCQkJCQkJ';
+      const expectedGcmCt = 'sh2Le1+uefWaNEaPL+RBJR0cn0D9MBCT7CavV+K7VVC44Xf4YQ==';
+
+      final derived = cryptoService.deriveKey('CryptafVectorPass!', 'CryptafSalt12345');
+      expect(derived, equals(expectedKey));
+
+      final pt = Uint8List.fromList(utf8.encode('Cryptaf Golden Vector'));
+      final cbcEnc = cryptoService.encryptFile(pt, derived, ivBase64: cbcIv);
+      expect(base64.encode(cbcEnc.encryptedBytes), equals(expectedCbcCt));
+      expect(utf8.decode(cryptoService.decryptFile(base64.decode(expectedCbcCt), derived, ivBase64: cbcIv)),
+          equals('Cryptaf Golden Vector'));
+
+      final gcmEnc = cryptoService.encryptFileGCM(pt, derived, ivBase64: gcmIv);
+      expect(base64.encode(gcmEnc.ciphertext), equals(expectedGcmCt));
+      expect(utf8.decode(cryptoService.decryptFileGCM(base64.decode(expectedGcmCt), derived, ivBase64: gcmIv)),
+          equals('Cryptaf Golden Vector'));
+    });
   });
 }

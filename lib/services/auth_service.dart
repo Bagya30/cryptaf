@@ -11,18 +11,21 @@ class AuthService {
       if (kIsWeb) {
         final GoogleAuthProvider googleProvider = GoogleAuthProvider();
         googleProvider.addScope('email');
-        final UserCredential result = await _auth.signInWithPopup(googleProvider);
+        final UserCredential result =
+            await _auth.signInWithPopup(googleProvider);
         return result.user;
       } else {
         final GoogleSignIn googleSignIn = GoogleSignIn();
         final GoogleSignInAccount? googleUser = await googleSignIn.signIn();
         if (googleUser == null) return null;
-        final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
+        final GoogleSignInAuthentication googleAuth =
+            await googleUser.authentication;
         final OAuthCredential credential = GoogleAuthProvider.credential(
           accessToken: googleAuth.accessToken,
           idToken: googleAuth.idToken,
         );
-        final UserCredential result = await _auth.signInWithCredential(credential);
+        final UserCredential result =
+            await _auth.signInWithCredential(credential);
         return result.user;
       }
     } catch (e) {
@@ -32,9 +35,11 @@ class AuthService {
   }
 
   // Sign in with email and password
-  Future<User?> signInWithEmailAndPassword(String email, String password) async {
+  Future<User?> signInWithEmailAndPassword(
+      String email, String password) async {
     try {
-      UserCredential result = await _auth.signInWithEmailAndPassword(email: email, password: password);
+      UserCredential result = await _auth.signInWithEmailAndPassword(
+          email: email, password: password);
       return result.user;
     } catch (e) {
       debugPrint(e.toString());
@@ -43,9 +48,11 @@ class AuthService {
   }
 
   // Register with email and password
-  Future<User?> registerWithEmailAndPassword(String email, String password) async {
+  Future<User?> registerWithEmailAndPassword(
+      String email, String password) async {
     try {
-      UserCredential result = await _auth.createUserWithEmailAndPassword(email: email, password: password);
+      UserCredential result = await _auth.createUserWithEmailAndPassword(
+          email: email, password: password);
       return result.user;
     } catch (e) {
       debugPrint(e.toString());
@@ -70,6 +77,47 @@ class AuthService {
 
   // Get current user
   User? get currentUser => _auth.currentUser;
+
+  static const Set<String> _invalidSessionCodes = {
+    'invalid-refresh-token',
+    'user-token-expired',
+    'user-not-found',
+    'user-disabled',
+    'invalid-user-token',
+    'token-expired',
+  };
+
+  static bool isInvalidSessionError(Object error) {
+    if (error is FirebaseAuthException) {
+      final code = error.code.toLowerCase();
+      if (_invalidSessionCodes.contains(code)) return true;
+    }
+    final msg = error.toString().toLowerCase();
+    return msg.contains('invalid-refresh-token') ||
+        msg.contains('user-token-expired') ||
+        msg.contains('invalid-user-token') ||
+        msg.contains('user-not-found');
+  }
+
+  /// Validates any persisted Firebase Auth session by forcing a token refresh
+  /// and user reload. Clears stale sessions (e.g. after emulator restart)
+  /// and returns false when the session is invalid.
+  Future<bool> validateCurrentSession() async {
+    final user = _auth.currentUser;
+    if (user == null) return false;
+    try {
+      await user.getIdToken(true);
+      await user.reload();
+      return true;
+    } catch (e) {
+      if (isInvalidSessionError(e)) {
+        debugPrint('[AUTH] Clearing invalid persisted session: $e');
+        await signOut();
+        return false;
+      }
+      return true;
+    }
+  }
 
   // Update display name
   Future<void> updateDisplayName(String name) async {

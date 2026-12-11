@@ -1,5 +1,5 @@
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require('@firebase/rules-unit-testing');
-const { setLogLevel, serverTimestamp, Timestamp } = require('firebase/firestore');
+const { increment, setLogLevel, serverTimestamp, Timestamp } = require('firebase/firestore');
 const fs = require('fs');
 const path = require('path');
 
@@ -12,7 +12,7 @@ beforeAll(async () => {
     firestore: {
       rules: fs.readFileSync(path.resolve(__dirname, '../firestore.rules'), 'utf8'),
       host: '127.0.0.1',
-      port: 8080,
+      port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':').at(-1) || 8080),
     },
   });
 });
@@ -32,7 +32,7 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
   const nomineeEmail = 'nominee@example.com';
   const unrelatedUid = 'unrelated789';
 
-  async function setupVaultState(isExpired = false, missingDeadline = false, isEnabled = true) {
+  async function setupVaultState(isExpired = false, missingAnchor = false, isEnabled = true, legacyOnly = false) {
     await testEnv.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       
@@ -48,12 +48,16 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
       
       const publicMeta = {
         emergencyEnabled: isEnabled,
+        emergencyStatus: isEnabled ? 'active' : 'disabled',
         emergencyDurationHours: 168,
-        emergencyResetAt: Timestamp.fromDate(resetAt),
       };
       
-      if (!missingDeadline) {
-        publicMeta.emergencyDeadline = Timestamp.fromDate(deadline);
+      if (!missingAnchor) {
+        if (legacyOnly) {
+          publicMeta.emergencyDeadline = Timestamp.fromDate(deadline);
+        } else {
+          publicMeta.emergencyResetAt = Timestamp.fromDate(resetAt);
+        }
       }
 
       await db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set(publicMeta);
@@ -72,73 +76,45 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     });
   }
 
-  it('1. Valid server-anchored deadline -> ALLOW owner write', async () => {
+  it('1. Valid server-anchored atomic write -> ALLOW owner write', async () => {
     const db = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
     
-    // Step 1: Write server timestamp
     await assertSucceeds(db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencyEnabled: true,
+      emergencyStatus: 'active',
       emergencyResetAt: serverTimestamp(),
       emergencyDurationHours: 168
     }));
-
-    // To simulate step 2 securely, we read back in a real app, but here we just write an exactly matching deadline
-    // Since we don't have the exact server timestamp value on client in this test before the write, 
-    // we bypass by simulating a write that matches the rule exactly using a known timestamp
-    const exactTime = Timestamp.now();
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      await context.firestore().collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
-        emergencyResetAt: exactTime,
-        emergencyDurationHours: 168
-      });
-    });
-    
-    // Now write the exact permitted deadline
-    const deadline = new Date(exactTime.toDate());
-    deadline.setHours(deadline.getHours() + 168);
-    
-    await assertSucceeds(db.collection('users').doc(ownerId).collection('publicMeta').doc('info').update({
-      emergencyDeadline: Timestamp.fromDate(deadline)
-    }));
   });
 
-  it('2. Forged earlier deadline -> DENY', async () => {
+  it('2. Client-supplied emergencyDeadline -> DENY', async () => {
     const db = testEnv.authenticatedContext(ownerId).firestore();
-    const exactTime = Timestamp.now();
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      await context.firestore().collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
-        emergencyResetAt: exactTime,
-        emergencyDurationHours: 168
-      });
-    });
+    const forgedDeadline = new Date();
+    forgedDeadline.setHours(forgedDeadline.getHours() + 1);
     
-    const forgedDeadline = new Date(exactTime.toDate());
-    forgedDeadline.setHours(forgedDeadline.getHours() + 167); // One hour too early
-    
-    await assertFails(db.collection('users').doc(ownerId).collection('publicMeta').doc('info').update({
+    await assertFails(db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencyEnabled: true,
+      emergencyStatus: 'active',
+      emergencyResetAt: serverTimestamp(),
+      emergencyDurationHours: 168,
       emergencyDeadline: Timestamp.fromDate(forgedDeadline)
     }));
   });
 
-  it('3. Forged later/arbitrary deadline -> DENY', async () => {
+  it('3. Invalid duration or non-integer duration -> DENY', async () => {
     const db = testEnv.authenticatedContext(ownerId).firestore();
-    const exactTime = Timestamp.now();
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      await context.firestore().collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
-        emergencyResetAt: exactTime,
-        emergencyDurationHours: 168
-      });
-    });
-    
-    const forgedDeadline = new Date(exactTime.toDate());
-    forgedDeadline.setHours(forgedDeadline.getHours() + 999); 
-    
-    await assertFails(db.collection('users').doc(ownerId).collection('publicMeta').doc('info').update({
-      emergencyDeadline: Timestamp.fromDate(forgedDeadline)
-    }));
+    for (const badDuration of [0, -5, 87601, '168', 12.5]) {
+      await assertFails(db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+        emergencyEnabled: true,
+        emergencyStatus: 'active',
+        emergencyResetAt: serverTimestamp(),
+        emergencyDurationHours: badDuration
+      }));
+    }
   });
 
-  it('4. Missing deadline -> nominee DENY', async () => {
-    await setupVaultState(true, true); // Expired but missing deadline
+  it('4. Missing anchor and deadline -> nominee DENY', async () => {
+    await setupVaultState(true, true); // missing both resetAt and deadline
     const db = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
     await assertFails(db.collection('users').doc(ownerId).collection('files').doc('file1').get());
   });
@@ -318,5 +294,225 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('privateInheritanceKeys').get());
     await assertFails(nomineeDb.collection('users').doc(ownerId).collection('privateInheritanceKeys').get());
     await assertFails(unauthDb.collection('users').doc(ownerId).collection('privateInheritanceKeys').get());
+  });
+
+  it('22. Legacy emergencyDeadline fallback works when emergencyResetAt is null, fails closed when malformed', async () => {
+    await setupVaultState(true, false, true, true); // legacy expired
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertSucceeds(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
+
+    // Malformed emergencyResetAt (string) + invalid duration fails closed even if legacy deadline exists
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+        emergencyEnabled: true,
+        emergencyResetAt: 'not-a-timestamp',
+        emergencyDurationHours: 168,
+        emergencyDeadline: Timestamp.fromDate(new Date(Date.now() - 3600000)),
+      });
+    });
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
+  });
+
+  it('23. Re-arming expired switch via serverTimestamp blocks subsequent nominee access', async () => {
+    await setupVaultState(true, false, true); // expired
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertSucceeds(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
+
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencyEnabled: true,
+      emergencyStatus: 'active',
+      emergencyResetAt: serverTimestamp(),
+      emergencyDurationHours: 168,
+    }));
+
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
+  });
+
+  it('24. Removed nominee and unauthorized writers cannot read files or write publicMeta', async () => {
+    await setupVaultState(true, false, true);
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    const unrelatedDb = testEnv.authenticatedContext(unrelatedUid, { email: 'other@example.com', email_verified: true }).firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertFails(unrelatedDb.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencyEnabled: false,
+      emergencyStatus: 'disabled',
+    }));
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencyEnabled: false,
+      emergencyStatus: 'disabled',
+    }));
+
+    // Owner removes nominee
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).delete());
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
+  });
+
+  it('25. Exact deadline boundary and disabled state behavior', async () => {
+    // Active right before deadline (reset 1h ago, duration 1h? No: reset 59m ago, duration 1h -> NOT expired)
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+        emergencyEnabled: true,
+        emergencyStatus: 'active',
+        emergencyDurationHours: 1,
+        emergencyResetAt: Timestamp.fromDate(new Date(Date.now() - 59 * 60 * 1000)),
+      });
+      await db.collection('users').doc(ownerId).collection('files').doc('file1').set({ isInheritable: true });
+      await db.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).set({ email: nomineeEmail, uid: nomineeUid });
+    });
+
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
+
+    // Disable switch atomically -> DENY
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencyEnabled: false,
+      emergencyStatus: 'disabled',
+      emergencyDurationHours: 1,
+    }));
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('file1').get());
+  });
+
+  it('26. Notification outbox is server-only and denies all client reads/writes', async () => {
+    const ownerId = 'owner_outbox';
+    const nomineeUid = 'nominee_outbox';
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').set({
+        status: 'sent',
+        cycleMs: 123,
+      });
+    });
+
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: 'nominee@example.com', email_verified: true }).firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertFails(ownerDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').get());
+    await assertFails(ownerDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_new').set({ status: 'claimed' }));
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').get());
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_new').set({ status: 'claimed' }));
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('notificationOutbox').doc('cycle_123').get());
+  });
+
+  it('27. Unverified nominee cannot read nominee metadata; migrated nominee cannot read files; conflicting deadlines fail closed; inheritable write requires encryption metadata', async () => {
+    const ownerId = 'owner_5c';
+    const nomineeUid = 'nominee_5c';
+    const nomineeEmail = 'nom5c@example.com';
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+        emergencyEnabled: true,
+        emergencyResetAt: Timestamp.fromDate(new Date(Date.now() - 2 * 3600 * 1000)),
+        emergencyDurationHours: 1,
+        emergencyDeadline: Timestamp.fromDate(new Date(Date.now() - 3600 * 1000)),
+      });
+      await db.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).set({
+        email: nomineeEmail,
+        uid: nomineeUid,
+        migratedToCanonical: true,
+      });
+      await db.collection('users').doc(ownerId).collection('files').doc('file_5c').set({
+        isInheritable: true,
+      });
+    });
+
+    const unverifiedNomDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: false }).firestore();
+    await assertFails(unverifiedNomDb.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).get());
+
+    const verifiedNomDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertFails(verifiedNomDb.collection('users').doc(ownerId).collection('files').doc('file_5c').get());
+
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner5c@example.com' }).firestore();
+    await assertFails(ownerDb.collection('users').doc(ownerId).collection('files').doc('bad_inherit').set({
+      isInheritable: true,
+      isEncrypted: false,
+    }));
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('files').doc('good_inherit').set({
+      isInheritable: true,
+      isEncrypted: true,
+      ownerWrappedDEK: 'b3duZXI=',
+      nomineeWrappedDEK: 'bm9taW5lZQ==',
+      ownerWrapIv: 'b3duZXJpdiA=',
+      nomineeWrapIv: 'bm9taW5lZWl2',
+      nomineeSalt: 'c2FsdA==',
+      iv: 'bm9uY2U=',
+      downloadUrl: 'https://res.cloudinary.com/example/raw/upload/document.enc',
+    }));
+  });
+
+
+  it('allows owned share-link creation and rejects missing or changed ownership', async () => {
+    const fixture = (userId) => ({
+      userId,
+      fileUrl: 'https://res.cloudinary.com/example/raw/upload/document.enc',
+      fileName: 'document.enc',
+      expiryTime: Timestamp.fromMillis(Date.now() + 60_000),
+      createdAt: serverTimestamp(),
+      downloadCount: 0,
+    });
+    const owner = testEnv.authenticatedContext(ownerId).firestore();
+    const stranger = testEnv.authenticatedContext(unrelatedUid).firestore();
+    const link = owner.collection('share_links').doc('valid-link');
+    await assertSucceeds(link.set(fixture(ownerId)));
+    await assertSucceeds(link.get());
+    await assertSucceeds(link.update({ downloadCount: increment(1) }));
+    const strangerLink = stranger.collection('share_links').doc('valid-link');
+    await assertFails(strangerLink.get());
+    await assertFails(strangerLink.update({ downloadCount: increment(1) }));
+    await assertFails(link.update({ userId: unrelatedUid }));
+    await assertFails(stranger.collection('share_links').doc('forged-link').set(fixture(ownerId)));
+    const { userId, ...withoutOwner } = fixture(ownerId);
+    await assertFails(owner.collection('share_links').doc('ownerless-link').set(withoutOwner));
+  });
+
+  it('accepts Flutter encryption envelopes and permits safe changes to legacy records', async () => {
+    await setupVaultState(true);
+    const owner = testEnv.authenticatedContext(ownerId).firestore();
+    const files = owner.collection('users').doc(ownerId).collection('files');
+    const wrap = { ciphertext: 'ZmFrZQ==', iv: 'bm9uY2U=', v: 1 };
+    await assertSucceeds(files.doc('flutter-envelope').set({
+      isInheritable: true, encrypted: true, iv: 'bm9uY2U=',
+      ownerWrappedDEK: wrap, nomineeWrappedDEK: wrap,
+      downloadUrl: 'https://res.cloudinary.com/example/raw/upload/document.enc',
+    }));
+    await assertFails(files.doc('flutter-envelope').update({ iv: 100 }));
+    await assertFails(files.doc('flutter-envelope').update({ isEncrypted: false }));
+    await assertSucceeds(files.doc('file1').update({ name: 'Renamed.pdf' }));
+    await assertFails(files.doc('file1').update({ iv: 'new' }));
+    await assertFails(files.doc('file1').update({ nomineeSalt: 'c2FsdA==' }));
+    await assertFails(files.doc('file1').update({ downloadUrl: 'https://example.test/replacement' }));
+    await assertFails(files.doc('file1').update({ isInheritable: false, iv: 'new', fileUrl: 'https://example.test/changed' }));
+  });
+
+  it('28. Medical profile is owner-only; publicMedical requires exact token and publicEmergencyEnabled == true', async () => {
+    const ownerId = 'owner_med';
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'med@example.com' }).firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').set({
+      bloodGroup: 'O+',
+    }));
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('medicalProfile').doc('profile').get());
+
+    // Public token doc: list denied for unauth, get allowed only when enabled
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').set({
+      bloodGroup: 'O+',
+      publicEmergencyEnabled: false,
+    }));
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').get());
+    await assertFails(unauthDb.collection('users').doc(ownerId).collection('publicMedical').get());
+
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').set({
+      bloodGroup: 'O+',
+      publicEmergencyEnabled: true,
+    }));
+    await assertSucceeds(unauthDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').get());
   });
 });

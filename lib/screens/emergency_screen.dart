@@ -61,7 +61,6 @@ class EmergencyScreenState extends State<EmergencyScreen> {
           }
 
           bool isEnabled = false;
-          String status = 'disabled';
           DateTime? deadline;
           int durationHours = 168;
 
@@ -69,9 +68,7 @@ class EmergencyScreenState extends State<EmergencyScreen> {
             var data = snapshot.data!.data() as Map<String, dynamic>?;
             if (data != null) {
               isEnabled = data['emergencyEnabled'] ?? false;
-              status = data['emergencyStatus'] ?? 'disabled';
-              Timestamp? deadlineTs = data['emergencyDeadline'];
-              deadline = deadlineTs?.toDate();
+              deadline = FirestoreService.computeEffectiveDeadline(data);
 
               durationHours = data['emergencyDurationHours'] ?? 168;
               if (durationHours < 24) {
@@ -83,10 +80,7 @@ class EmergencyScreenState extends State<EmergencyScreen> {
 
           bool isExpired = false;
           if (isEnabled && deadline != null) {
-            isExpired = DateTime.now().isAfter(deadline);
-          } else if (isEnabled && status == 'expired') {
-            // Fallback for informational status
-            isExpired = true;
+            isExpired = !DateTime.now().isBefore(deadline);
           }
 
           return AnimatedBackground(
@@ -280,6 +274,9 @@ class EmergencyScreenState extends State<EmergencyScreen> {
                                         if (val == '72 Hours') newHours = 72;
                                         if (val == '30 Days') newHours = 720;
 
+                                        final previousHours = _durationHours;
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
                                         setState(() {
                                           _isUpdatingDuration = true;
                                           _durationHours = newHours;
@@ -289,8 +286,18 @@ class EmergencyScreenState extends State<EmergencyScreen> {
                                           await _firestore
                                               .setEmergencyDuration(newHours);
                                         } catch (e) {
-                                          debugPrint(
-                                              'Error updating duration: \$e');
+                                          if (mounted) {
+                                            setState(() {
+                                              _durationHours = previousHours;
+                                            });
+                                            messenger.showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                    'Failed to update timeout duration: $e'),
+                                                backgroundColor: Colors.redAccent,
+                                              ),
+                                            );
+                                          }
                                         } finally {
                                           if (mounted) {
                                             setState(() {

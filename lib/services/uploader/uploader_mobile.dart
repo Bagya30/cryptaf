@@ -35,7 +35,8 @@ class PlatformUploader extends BaseUploader {
     if (response.statusCode == 200) {
       return jsonResponse['secure_url'];
     } else {
-      debugPrint('Mobile Upload Failed: ${response.statusCode} - $responseData');
+      debugPrint(
+          'Mobile Upload Failed: ${response.statusCode} - $responseData');
       return null;
     }
   }

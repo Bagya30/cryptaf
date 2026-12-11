@@ -23,7 +23,7 @@ class GradientButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         color: const Color(0xFF0A0A0A),
         border: Border.all(
-          color: isDisabled ? Colors.transparent : const Color(0xFFC9A84C), 
+          color: isDisabled ? Colors.transparent : const Color(0xFFC9A84C),
           width: 1.5,
         ),
         boxShadow: isDisabled
@@ -54,7 +54,8 @@ class GradientButton extends StatelessWidget {
                 : Text(
                     text,
                     style: TextStyle(
-                      color: isDisabled ? Colors.white38 : const Color(0xFFC9A84C),
+                      color:
+                          isDisabled ? Colors.white38 : const Color(0xFFC9A84C),
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                       letterSpacing: 1.2,
@@ -66,4 +67,3 @@ class GradientButton extends StatelessWidget {
     );
   }
 }
-

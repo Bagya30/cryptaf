@@ -21,7 +21,7 @@ class PlatformUploader extends BaseUploader {
     xhr.open('POST', url);
 
     final formData = html.FormData();
-    
+
     // Add fields
     fields.forEach((key, value) {
       debugPrint('FormData append field -> $key: $value');

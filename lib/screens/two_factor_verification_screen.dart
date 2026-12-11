@@ -17,10 +17,12 @@ class TwoFactorVerificationScreen extends StatefulWidget {
   const TwoFactorVerificationScreen({super.key, required this.encryptedSecret});
 
   @override
-  TwoFactorVerificationScreenState createState() => TwoFactorVerificationScreenState();
+  TwoFactorVerificationScreenState createState() =>
+      TwoFactorVerificationScreenState();
 }
 
-class TwoFactorVerificationScreenState extends State<TwoFactorVerificationScreen> {
+class TwoFactorVerificationScreenState
+    extends State<TwoFactorVerificationScreen> {
   final TOTPService _totp = TOTPService();
   final CryptoService _crypto = CryptoService();
   final TextEditingController _codeController = TextEditingController();
@@ -41,7 +43,8 @@ class TwoFactorVerificationScreenState extends State<TwoFactorVerificationScreen
     await Future.delayed(const Duration(milliseconds: 500));
 
     // Decrypt secret
-    final secret = _crypto.decryptString(widget.encryptedSecret, _crypto.masterAppKey);
+    final secret =
+        _crypto.decryptString(widget.encryptedSecret, _crypto.masterAppKey);
     final isValid = _totp.verifyTOTP(secret, _codeController.text);
 
     if (!mounted) return;
@@ -50,7 +53,8 @@ class TwoFactorVerificationScreenState extends State<TwoFactorVerificationScreen
 
     if (isValid) {
       final FirestoreService firestore = FirestoreService();
-      await firestore.logActivity(type: 'login_2fa', details: 'User logged in with 2FA');
+      await firestore.logActivity(
+          type: 'login_2fa', details: 'User logged in with 2FA');
       if (!mounted) return;
       NotificationService().sendNotification(
         title: 'Security Alert',
@@ -97,74 +101,88 @@ class TwoFactorVerificationScreenState extends State<TwoFactorVerificationScreen
             },
           ),
         ),
-      body: AnimatedBackground(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFC9A84C).withOpacity(0.15),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFC9A84C).withOpacity(0.5), width: 2),
-                    boxShadow: [
-                      BoxShadow(color: const Color(0xFFC9A84C).withOpacity(0.2), blurRadius: 24),
-                    ],
+        body: AnimatedBackground(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFC9A84C).withOpacity(0.15),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: const Color(0xFFC9A84C).withOpacity(0.5),
+                          width: 2),
+                      boxShadow: [
+                        BoxShadow(
+                            color: const Color(0xFFC9A84C).withOpacity(0.2),
+                            blurRadius: 24),
+                      ],
+                    ),
+                    child: const Icon(Icons.security,
+                        size: 64, color: Color(0xFFC9A84C)),
                   ),
-                  child: const Icon(Icons.security, size: 64, color: Color(0xFFC9A84C)),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'Two-Factor Authentication',
-                  style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Enter your authenticator code',
-                  style: TextStyle(color: Colors.white70, fontSize: 16),
-                ),
-                const SizedBox(height: 36),
-                GlassContainer(
-                  child: Column(
-                    children: [
-                      TextField(
-                        controller: _codeController,
-                        keyboardType: TextInputType.number,
-                        maxLength: 6,
-                        style: const TextStyle(color: Colors.white, fontSize: 24, letterSpacing: 8),
-                        textAlign: TextAlign.center,
-                        decoration: InputDecoration(
-                          counterText: '',
-                          hintText: '000000',
-                          hintStyle: const TextStyle(color: Colors.white24, letterSpacing: 8),
-                          filled: true,
-                          fillColor: Colors.white.withOpacity(0.05),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Two-Factor Authentication',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Enter your authenticator code',
+                    style: TextStyle(color: Colors.white70, fontSize: 16),
+                  ),
+                  const SizedBox(height: 36),
+                  GlassContainer(
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _codeController,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              letterSpacing: 8),
+                          textAlign: TextAlign.center,
+                          decoration: InputDecoration(
+                            counterText: '',
+                            hintText: '000000',
+                            hintStyle: const TextStyle(
+                                color: Colors.white24, letterSpacing: 8),
+                            filled: true,
+                            fillColor: Colors.white.withOpacity(0.05),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              borderSide: BorderSide.none,
+                            ),
                           ),
                         ),
-                      ),
-                      if (_error.isNotEmpty) ...[
-                        const SizedBox(height: 16),
-                        Text(_error, style: const TextStyle(color: Colors.redAccent, fontSize: 14)),
+                        if (_error.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          Text(_error,
+                              style: const TextStyle(
+                                  color: Colors.redAccent, fontSize: 14)),
+                        ],
+                        const SizedBox(height: 24),
+                        GradientButton(
+                          text: 'Verify & Proceed',
+                          isLoading: _isLoading,
+                          onPressed: _verifyCode,
+                        ),
                       ],
-                      const SizedBox(height: 24),
-                      GradientButton(
-                        text: 'Verify & Proceed',
-                        isLoading: _isLoading,
-                        onPressed: _verifyCode,
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
         ),
       ),
     );
