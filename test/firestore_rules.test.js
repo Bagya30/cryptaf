@@ -1,5 +1,5 @@
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require('@firebase/rules-unit-testing');
-const { setLogLevel, serverTimestamp, Timestamp } = require('firebase/firestore');
+const { increment, setLogLevel, serverTimestamp, Timestamp } = require('firebase/firestore');
 const fs = require('fs');
 const path = require('path');
 
@@ -12,7 +12,7 @@ beforeAll(async () => {
     firestore: {
       rules: fs.readFileSync(path.resolve(__dirname, '../firestore.rules'), 'utf8'),
       host: '127.0.0.1',
-      port: 8080,
+      port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':').at(-1) || 8080),
     },
   });
 });
@@ -437,10 +437,58 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('files').doc('good_inherit').set({
       isInheritable: true,
       isEncrypted: true,
-      ownerWrappedDEK: 'wrapped_owner',
-      nomineeWrappedDEK: 'wrapped_nominee',
-      iv: 'test_iv',
+      ownerWrappedDEK: 'b3duZXI=',
+      nomineeWrappedDEK: 'bm9taW5lZQ==',
+      ownerWrapIv: 'b3duZXJpdiA=',
+      nomineeWrapIv: 'bm9taW5lZWl2',
+      nomineeSalt: 'c2FsdA==',
+      iv: 'bm9uY2U=',
+      downloadUrl: 'https://res.cloudinary.com/example/raw/upload/document.enc',
     }));
+  });
+
+
+  it('allows owned share-link creation and rejects missing or changed ownership', async () => {
+    const fixture = (userId) => ({
+      userId,
+      fileUrl: 'https://res.cloudinary.com/example/raw/upload/document.enc',
+      fileName: 'document.enc',
+      expiryTime: Timestamp.fromMillis(Date.now() + 60_000),
+      createdAt: serverTimestamp(),
+      downloadCount: 0,
+    });
+    const owner = testEnv.authenticatedContext(ownerId).firestore();
+    const stranger = testEnv.authenticatedContext(unrelatedUid).firestore();
+    const link = owner.collection('share_links').doc('valid-link');
+    await assertSucceeds(link.set(fixture(ownerId)));
+    await assertSucceeds(link.get());
+    await assertSucceeds(link.update({ downloadCount: increment(1) }));
+    const strangerLink = stranger.collection('share_links').doc('valid-link');
+    await assertFails(strangerLink.get());
+    await assertFails(strangerLink.update({ downloadCount: increment(1) }));
+    await assertFails(link.update({ userId: unrelatedUid }));
+    await assertFails(stranger.collection('share_links').doc('forged-link').set(fixture(ownerId)));
+    const { userId, ...withoutOwner } = fixture(ownerId);
+    await assertFails(owner.collection('share_links').doc('ownerless-link').set(withoutOwner));
+  });
+
+  it('accepts Flutter encryption envelopes and permits safe changes to legacy records', async () => {
+    await setupVaultState(true);
+    const owner = testEnv.authenticatedContext(ownerId).firestore();
+    const files = owner.collection('users').doc(ownerId).collection('files');
+    const wrap = { ciphertext: 'ZmFrZQ==', iv: 'bm9uY2U=', v: 1 };
+    await assertSucceeds(files.doc('flutter-envelope').set({
+      isInheritable: true, encrypted: true, iv: 'bm9uY2U=',
+      ownerWrappedDEK: wrap, nomineeWrappedDEK: wrap,
+      downloadUrl: 'https://res.cloudinary.com/example/raw/upload/document.enc',
+    }));
+    await assertFails(files.doc('flutter-envelope').update({ iv: 100 }));
+    await assertFails(files.doc('flutter-envelope').update({ isEncrypted: false }));
+    await assertSucceeds(files.doc('file1').update({ name: 'Renamed.pdf' }));
+    await assertFails(files.doc('file1').update({ iv: 'new' }));
+    await assertFails(files.doc('file1').update({ nomineeSalt: 'c2FsdA==' }));
+    await assertFails(files.doc('file1').update({ downloadUrl: 'https://example.test/replacement' }));
+    await assertFails(files.doc('file1').update({ isInheritable: false, iv: 'new', fileUrl: 'https://example.test/changed' }));
   });
 
   it('28. Medical profile is owner-only; publicMedical requires exact token and publicEmergencyEnabled == true', async () => {

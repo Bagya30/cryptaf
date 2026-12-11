@@ -1,4 +1,6 @@
 rules_version = '2';
+// Inheritable files use Flutter GCM envelope maps or Expo ciphertext with separate wrap IVs.
+// Share links carry their owner's UID, an HTTPS file URL, an expiry, and a download counter.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId}/medicalProfile/{document=**} {
@@ -87,50 +89,80 @@ service cloud.firestore {
           );
     }
     
+    function nonEmptyString(value, maximum) {
+      return value is string && value.size() > 0 && value.size() <= maximum;
+    }
+
+    function isEncoded(value, maximum) {
+      return nonEmptyString(value, maximum) && value.matches('^[A-Za-z0-9+/]+={0,2}$');
+    }
+
+    function isGcmEnvelope(value) {
+      return value is map && value.keys().hasOnly(['ciphertext', 'iv', 'salt', 'v']) &&
+        isEncoded(value.get('ciphertext', ''), 1024) &&
+        isEncoded(value.get('iv', ''), 128) &&
+        (!('salt' in value) || isEncoded(value.salt, 128)) &&
+        value.get('v', 1) == 1;
+    }
+
+    function hasInheritanceEnvelope(data) {
+      let ownerKey = data.get('ownerWrappedDEK', '');
+      let nomineeKey = data.get('nomineeWrappedDEK', '');
+      return data.get('encrypted', true) == true && data.get('isEncrypted', true) == true &&
+        isEncoded(data.get('iv', ''), 128) &&
+        nonEmptyString(data.get('downloadUrl', ''), 4096) && (
+          (data.get('encrypted', false) == true && isGcmEnvelope(ownerKey) && isGcmEnvelope(nomineeKey)) ||
+          (data.get('isEncrypted', false) == true &&
+            isEncoded(ownerKey, 1024) && isEncoded(nomineeKey, 1024) &&
+            isEncoded(data.get('ownerWrapIv', ''), 128) &&
+            isEncoded(data.get('nomineeWrapIv', ''), 128) &&
+            isEncoded(data.get('nomineeSalt', ''), 128))
+        );
+    }
+
+    function isValidFileMetadata(data) {
+      let inherits = data.get('isInheritable', false);
+      return inherits is bool && (!inherits || hasInheritanceEnvelope(data));
+    }
+
+    function preservedLegacyEncryption(after, before) {
+      return !after.diff(before).affectedKeys().hasAny([
+        'encrypted', 'isEncrypted', 'encryptionVersion', 'cryptoVersion',
+        'ownerWrappedDEK', 'nomineeWrappedDEK', 'ownerWrapIv', 'nomineeWrapIv',
+        'iv', 'salt', 'nomineeSalt', 'downloadUrl', 'fileUrl', 'url', 'cloudinaryUrl', 'publicId', 'sizeBytes'
+      ]);
+    }
+
     match /users/{userId}/files/{fileId} {
-      allow read: if (request.auth != null && request.auth.uid == userId) || 
+      // Existing nominee queries filter by the inheritance flag. File envelope
+      // validation therefore lives on writes, including updates.
+      allow read: if (request.auth != null && request.auth.uid == userId) ||
                   (
                     request.auth != null &&
                     request.auth.token.email_verified == true &&
-                    resource.data.isInheritable == true && 
+                    resource.data.isInheritable == true &&
                     get(/databases/$(database)/documents/users/$(userId)/publicMeta/info).data.get('emergencyEnabled', false) == true &&
                     effectiveDeadlinePassed(get(/databases/$(database)/documents/users/$(userId)/publicMeta/info).data) &&
                     isActiveNominee(userId)
                   );
-      allow create: if request.auth != null && request.auth.uid == userId && (
-        request.resource.data.get('isInheritable', false) != true ||
-        (
-          request.resource.data.get('isEncrypted', false) == true &&
-          request.resource.data.get('ownerWrappedDEK', '') is string &&
-          request.resource.data.ownerWrappedDEK.size() > 0 &&
-          request.resource.data.get('nomineeWrappedDEK', '') is string &&
-          request.resource.data.nomineeWrappedDEK.size() > 0 &&
-          request.resource.data.get('iv', '') is string &&
-          request.resource.data.iv.size() > 0
-        )
-      );
+      allow create: if request.auth != null && request.auth.uid == userId &&
+        isValidFileMetadata(request.resource.data);
       allow update: if request.auth != null && request.auth.uid == userId && (
-        request.resource.data.get('isInheritable', false) != true ||
         (
-          // Preserve legitimate metadata-only updates to existing legacy files without allowing downgrades
           resource.data.get('isInheritable', false) == true &&
-          resource.data.get('isEncrypted', false) == request.resource.data.get('isEncrypted', false) &&
-          resource.data.get('ownerWrappedDEK', '') == request.resource.data.get('ownerWrappedDEK', '') &&
-          resource.data.get('nomineeWrappedDEK', '') == request.resource.data.get('nomineeWrappedDEK', '')
-        ) ||
-        (
-          request.resource.data.get('isEncrypted', false) == true &&
-          request.resource.data.get('ownerWrappedDEK', '') is string &&
-          request.resource.data.ownerWrappedDEK.size() > 0 &&
-          request.resource.data.get('nomineeWrappedDEK', '') is string &&
-          request.resource.data.nomineeWrappedDEK.size() > 0 &&
-          request.resource.data.get('iv', '') is string &&
-          request.resource.data.iv.size() > 0
+          preservedLegacyEncryption(request.resource.data, resource.data) &&
+          request.resource.data.get('isInheritable', false) is bool
+        ) || (
+          isValidFileMetadata(request.resource.data) &&
+          (
+            resource.data.get('isInheritable', false) != true ||
+            request.resource.data.get('isInheritable', false) == true
+          )
         )
       );
       allow delete: if request.auth != null && request.auth.uid == userId;
     }
-    
+
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
@@ -170,9 +202,32 @@ service cloud.firestore {
     match /login_attempts/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+    function isValidShareLink(data) {
+      return data.keys().hasOnly(['userId', 'fileUrl', 'fileName', 'expiryTime', 'createdAt', 'downloadCount']) &&
+        nonEmptyString(data.get('userId', ''), 128) &&
+        nonEmptyString(data.get('fileUrl', ''), 4096) && data.fileUrl.matches('^https://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][^[:space:]]*)?$') &&
+        nonEmptyString(data.get('fileName', ''), 512) &&
+        data.get('createdAt', null) is timestamp &&
+        data.get('expiryTime', null) is timestamp && data.expiryTime > data.createdAt &&
+        data.get('downloadCount', null) is int && data.downloadCount >= 0;
+    }
+
     match /share_links/{linkId} {
-      allow read: if request.auth != null && request.auth.uid == resource.data.userId;
-      allow write: if request.auth != null && request.auth.uid == resource.data.userId;
+      function ownsLink() {
+        return request.auth != null && request.auth.uid == resource.data.userId;
+      }
+      allow read, delete: if ownsLink();
+      allow create: if request.auth != null &&
+        isValidShareLink(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.expiryTime > request.time &&
+        request.resource.data.downloadCount == 0;
+      allow update: if ownsLink() &&
+        isValidShareLink(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downloadCount']) &&
+        request.time < resource.data.expiryTime &&
+        request.resource.data.downloadCount == resource.data.downloadCount + 1;
     }
   }
 }

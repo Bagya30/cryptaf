@@ -113,7 +113,7 @@ async function runTests() {
   // 1. Disabled switch -> no email
   const userDisabled = new MockDocRef('user1', { name: 'U1' }, {
     publicMeta: new MockCollection([
-      new MockDocRef('info', { emergencyEnabled: false, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
+      new MockDocRef('info', { emergencyEnabled: false, emergencyDeadline: ts(pastMs) })
     ]),
     nominees: new MockCollection([new MockDocRef('nom1', { email: 'nom1@test.com' })])
   });
@@ -129,14 +129,14 @@ async function runTests() {
   // 3. Before deadline -> no email
   const userFuture = new MockDocRef('user3', { name: 'U3' }, {
     publicMeta: new MockCollection([
-      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(futureMs / 1000 ) })
+      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: ts(futureMs) })
     ]),
     nominees: new MockCollection([new MockDocRef('nom3', { email: 'nom3@test.com' })])
   });
 
   // 4. Exactly/after deadline -> email attempted
   const nom4 = new MockDocRef('nom4', { email: 'nom4@test.com' });
-  const userInfo4 = new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) });
+  const userInfo4 = new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: ts(pastMs) });
   const userExpired = new MockDocRef('user4', { name: 'U4' }, {
     publicMeta: new MockCollection([userInfo4]),
     nominees: new MockCollection([nom4])
@@ -146,7 +146,7 @@ async function runTests() {
   const nom7 = new MockDocRef('nom7', { email: 'nom7@test.com', notifiedDeadlines: { [pastMs]: true } });
   const userAlreadyNotified = new MockDocRef('user7', { name: 'U7' }, {
     publicMeta: new MockCollection([
-      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
+      new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: ts(pastMs) })
     ]),
     nominees: new MockCollection([nom7])
   });
@@ -169,7 +169,7 @@ async function runTests() {
   assert.strictEqual(userInfo4._updates.length, 1, 'Should update emergencyStatus for user4');
   assert.strictEqual(userInfo4._updates[0].data.emergencyStatus, 'expired', 'Should set status to expired');
   assert.strictEqual(nom4._updates.length, 1, 'Should record success on nom4');
-  assert.strictEqual(nom4._data.notifiedDeadlines[pastMs], true, 'Success marker correct');
+  assert.strictEqual(Object.values(nom4._data.notifiedDeadlines)[0], true, 'Success marker correct');
   assert.strictEqual(nom7._updates.length, 0, 'Should skip nom7 completely');
 
   console.log('✅ Basic tests passed!');
@@ -186,7 +186,7 @@ async function runTests() {
   const failingDb = new MockFirestore([
     new MockDocRef('userFail', { name: 'Fail' }, {
       publicMeta: new MockCollection([
-        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
+        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: ts(pastMs) })
       ]),
       nominees: new MockCollection([nomA, nomB, nomC])
     })
@@ -195,7 +195,7 @@ async function runTests() {
   const customFetchMock = async (url, options) => {
     customFetchCallCount++;
     const payload = JSON.parse(options.body);
-    if (payload.template_params.email === 'nomB@test.com') {
+    if (payload.template_params.email === 'nomb@test.com') {
       return { ok: false, status: 500, text: async () => 'Error' };
     }
     return { ok: true, status: 200, text: async () => 'OK' };
@@ -222,7 +222,7 @@ async function runTests() {
   const dedupeDb = new MockFirestore([
     new MockDocRef('userDedupe', { name: 'Dedupe' }, {
       publicMeta: new MockCollection([
-        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(pastMs / 1000 ) })
+        new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: ts(pastMs) })
       ]),
       nominees: new MockCollection([nomMigrated, nomDup1, nomDup2])
     })
@@ -422,7 +422,7 @@ async function runTests() {
     }));
   } catch (_) { rejThrew = true; }
   assert.strictEqual(rejThrew, true, '400 rejection must throw');
-  assert.strictEqual(rejOutbox._docs[0]._data.status, 'rejected', '400 must be recorded as definite rejection');
+  assert.strictEqual(rejOutbox._docs.find(doc => doc._data)._data.status, 'rejected', '400 must be recorded as definite rejection');
 
   const uncOutbox = new MockCollection([]);
   const uncUser = new MockDocRef('userUnc', { name: 'Unc' }, {
@@ -443,7 +443,7 @@ async function runTests() {
     });
   } catch (_) { uncThrew = true; }
   assert.strictEqual(uncThrew, true, 'Network timeout must throw');
-  assert.strictEqual(uncOutbox._docs[0]._data.status, 'uncertain', 'Network timeout must be recorded as uncertain');
+  assert.strictEqual(uncOutbox._docs.find(doc => doc._data)._data.status, 'uncertain', 'Network timeout must be recorded as uncertain');
   await checkEmergencyStatus(new MockFirestore([uncUser]), async () => {
     uncCalls++;
     return { ok: true, status: 200, text: async () => 'OK' };
@@ -540,6 +540,60 @@ async function runTests() {
   } catch (_) { fsFailThrew2 = true; }
   assert.strictEqual(fsFailThrew2, false, 'Second run must skip claimed outbox without throwing');
   assert.strictEqual(fsFailCalls, 1, 'Email success followed by Firestore failure must not resend');
+
+
+  // A new expiry within the same millisecond is a distinct cycle.
+  const exactSeconds = nowSec - 3600;
+  const tickInfo = new MockDocRef('info', { emergencyEnabled: true, emergencyDeadline: new MockTimestamp(exactSeconds, 1) });
+  const tickNom = new MockDocRef('tick', { email: 'tick@example.test' });
+  const tickOutbox = new MockCollection([]);
+  const tickDb = new MockFirestore([new MockDocRef('u_tick', {}, {
+    publicMeta: new MockCollection([tickInfo]),
+    nominees: new MockCollection([tickNom]),
+    notificationOutbox: tickOutbox,
+  })]);
+  let tickSends = 0;
+  const tickFetch = async () => { tickSends++; return { ok: true }; };
+  await checkEmergencyStatus(tickDb, tickFetch);
+  tickInfo._data.emergencyDeadline = new MockTimestamp(exactSeconds, 2);
+  await checkEmergencyStatus(tickDb, tickFetch);
+  await checkEmergencyStatus(tickDb, tickFetch);
+  assert.strictEqual(tickSends, 2, 'Distinct nanosecond cycles must each send once');
+
+  const oldNominee = new MockDocRef('old-id', {
+    email: 'marked@example.test', migratedToCanonical: true, notifiedDeadlines: { [exactSeconds * 1000]: true },
+  });
+  const canonicalNominee = new MockDocRef('marked@example.test', { email: 'marked@example.test' });
+  const markedDb = new MockFirestore([new MockDocRef('u_marked', {}, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true, emergencyDeadline: new MockTimestamp(exactSeconds),
+    })]),
+    nominees: new MockCollection([canonicalNominee, oldNominee]),
+    notificationOutbox: new MockCollection([]),
+  })]);
+  await checkEmergencyStatus(markedDb, tickFetch);
+  assert.strictEqual(tickSends, 2, 'Do not resend after migration when the legacy nominee was notified');
+
+  const binding = new MockDocRef('binding@example.test', { email: 'binding@example.test', uid: 'uid-one' });
+  const bindingOutbox = new MockCollection([]);
+  const bindingDb = new MockFirestore([new MockDocRef('u_binding', {}, {
+    publicMeta: new MockCollection([new MockDocRef('info', {
+      emergencyEnabled: true, emergencyDeadline: new MockTimestamp(exactSeconds),
+    })]),
+    nominees: new MockCollection([binding]),
+    notificationOutbox: bindingOutbox,
+  })]);
+  const bindingGet = binding.get.bind(binding);
+  binding.get = async () => {
+    if (bindingOutbox._docs.some(doc => doc._data?.status === 'claimed')) binding._data.uid = 'uid-two';
+    return bindingGet();
+  };
+  await checkEmergencyStatus(bindingDb, tickFetch);
+  assert.strictEqual(tickSends, 2, 'A changed UID binding must abort before dispatch');
+
+  let rejectedRetries = 0;
+  await checkEmergencyStatus(new MockFirestore([rejUser]), async () => { rejectedRetries++; return { ok: true }; });
+  assert.strictEqual(rejectedRetries, 0, 'Rejected delivery requires explicit reconciliation');
 
   console.log('✅ Batch 5B scheduler & outbox tests passed!');
 
