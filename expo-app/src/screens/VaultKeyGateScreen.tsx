@@ -60,14 +60,14 @@ export const VaultKeyGateScreen: React.FC<Props> = ({
   const handleAction = async () => {
     if (inProgress.current) return;
 
-    const credential = secret.trim();
-    if (!credential) {
+    const credential = mode === 'recovery' ? secret.trim() : secret;
+    if (!credential.trim()) {
       Alert.alert('Required', mode === 'recovery'
         ? 'Enter your recovery phrase.'
         : 'Enter your vault passphrase.');
       return;
     }
-    if (!existingBundle && credential.length < 8) {
+    if (!existingBundle && credential.trim().length < 8) {
       Alert.alert('Weak Passphrase', 'Use at least 8 characters.');
       return;
     }

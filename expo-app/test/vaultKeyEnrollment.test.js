@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const { base64ToBytes } = require('../.test-dist/services/cryptoService');
 const {
   createUserKeyBundle,
+  rewrapRootDEKForPasswordChange,
   unwrapRootDEKWithRecovery,
 } = require('../.test-dist/services/userKeyMigrationService');
 
@@ -13,12 +14,14 @@ const path = ['users', owner, 'privateInheritanceKeys', 'rootBundle'].join('/');
 const password = 'Synthetic test passphrase';
 const oldPhrase = 'vault anchor shield legacy cipher token';
 const db = {};
-const serverTime = Symbol('server timestamp');
+const serverTime = 'test server timestamp';
 const documents = new Map();
 let readError;
 let hasPendingWrites = false;
 let forceTransactionRetry = false;
 let concurrentBundle;
+let beforeCommitError;
+const auth = { currentUser: { uid: owner } };
 
 function snapshot(ref) {
   const data = documents.get(ref);
@@ -43,17 +46,19 @@ const firestore = {
     assert.equal(database, db);
     for (;;) {
       const writes = new Map();
-      await callback({
+      const result = await callback({
         get: async (ref) => snapshot(ref),
         set: (ref, value) => writes.set(ref, value),
+        update: (ref, value) => writes.set(ref, { ...documents.get(ref), ...value }),
       });
       if (forceTransactionRetry) {
         forceTransactionRetry = false;
         documents.set(path, concurrentBundle);
         continue;
       }
+      if (beforeCommitError) throw beforeCommitError;
       for (const [ref, value] of writes) documents.set(ref, value);
-      return;
+      return result;
     }
   },
 };
@@ -63,7 +68,7 @@ const originalLoad = Module._load;
 Module._load = function (id, parent, isMain) {
   if (id === 'firebase/firestore') return firestore;
   if (id === 'expo-crypto') return { getRandomValues: randomFillSync };
-  if (id === '../config/firebase') return { getFirebaseServices: () => ({ db }) };
+  if (id === '../config/firebase') return { getFirebaseServices: () => ({ db, auth }) };
   return originalLoad.call(this, id, parent, isMain);
 };
 let session;
@@ -178,4 +183,129 @@ test('does not treat a pending local deletion as confirmed server absence', asyn
   } finally {
     hasPendingWrites = false;
   }
+});
+
+async function seedLegacyBundle() {
+  const seeded = await createUserKeyBundle(password, oldPhrase);
+  documents.set(path, { ...seeded.bundle, enrolledAt: serverTime, preserve: { fixture: true } });
+  return seeded;
+}
+
+function rotate(expectedBundle, overrides = {}) {
+  return session.rotateVaultRecoveryPhrase({
+    uid: owner,
+    expectedBundle,
+    masterPassword: password,
+    newRecoveryPhrase: session.generateVaultRecoveryPhrase(),
+    savedOffline: true,
+    ...overrides,
+  });
+}
+
+test('rotates just the recovery wrapper and preserves the same encrypted vault', async () => {
+  const { bundle, rootDEKBase64 } = await seedLegacyBundle();
+  const original = structuredClone(documents.get(path));
+  const newRecoveryPhrase = session.generateVaultRecoveryPhrase();
+  const rotated = await rotate(bundle, { newRecoveryPhrase });
+  assert.deepEqual(documents.get(path), {
+    ...original,
+    recoverySalt: rotated.recoverySalt,
+    recoveryWrappedRootDEK: rotated.recoveryWrappedRootDEK,
+  });
+  assert.notEqual(rotated.recoverySalt, bundle.recoverySalt);
+  assert.equal(await session.unlockUserRootKey(rotated, password, 'password'), rootDEKBase64);
+  assert.equal(await session.unlockUserRootKey(rotated, newRecoveryPhrase, 'recovery'), rootDEKBase64);
+  await assert.rejects(session.unlockUserRootKey(rotated, oldPhrase, 'recovery'));
+  assert.equal(JSON.stringify(documents.get(path)).includes(newRecoveryPhrase), false);
+});
+
+test('rotation rejects missing acknowledgement, a legacy phrase and the wrong passphrase without writes', async () => {
+  const { bundle } = await seedLegacyBundle();
+  const original = structuredClone(documents.get(path));
+  await assert.rejects(rotate(bundle, { savedOffline: false }), /offline/i);
+  await assert.rejects(rotate(bundle, { newRecoveryPhrase: oldPhrase }), /generated/i);
+  await assert.rejects(rotate(bundle, { masterPassword: 'Wrong synthetic passphrase' }));
+  assert.deepEqual(documents.get(path), original);
+});
+
+test('a transaction retry never clobbers a concurrent password change', async () => {
+  const { bundle, rootDEKBase64 } = await seedLegacyBundle();
+  const changed = await rewrapRootDEKForPasswordChange(bundle, password, 'Changed synthetic password');
+  concurrentBundle = { ...documents.get(path), ...changed };
+  forceTransactionRetry = true;
+  try {
+    await assert.rejects(rotate(bundle), { name: 'VaultKeyBundleConflictError' });
+    assert.deepEqual(documents.get(path), concurrentBundle);
+    assert.equal(await session.unlockUserRootKey(changed, oldPhrase, 'recovery'), rootDEKBase64);
+  } finally {
+    forceTransactionRetry = false;
+  }
+});
+
+test('a stale password change or rotation cannot undo a recovery rotation', async () => {
+  const { bundle } = await seedLegacyBundle();
+  const rotated = await rotate(bundle);
+  const current = structuredClone(documents.get(path));
+  await assert.rejects(rotate(bundle), { name: 'VaultKeyBundleConflictError' });
+  await assert.rejects(session.changeVaultRootPassword({
+    uid: owner,
+    currentBundle: bundle,
+    oldPassword: password,
+    newPassword: 'Changed synthetic password',
+  }), { name: 'VaultKeyBundleConflictError' });
+  const updated = await session.changeVaultRootPassword({
+    uid: owner,
+    currentBundle: rotated,
+    oldPassword: password,
+    newPassword: 'Changed synthetic password',
+  });
+  assert.deepEqual(documents.get(path), {
+    ...current,
+    passwordSalt: updated.passwordSalt,
+    passwordWrappedRootDEK: updated.passwordWrappedRootDEK,
+  });
+});
+
+test('interruption before commit preserves the old recovery path', async () => {
+  const { bundle, rootDEKBase64 } = await seedLegacyBundle();
+  const original = structuredClone(documents.get(path));
+  beforeCommitError = new Error('Synthetic pre-commit disconnect');
+  try {
+    await assert.rejects(rotate(bundle), beforeCommitError);
+    assert.deepEqual(documents.get(path), original);
+    assert.equal(await session.unlockUserRootKey(bundle, oldPhrase, 'recovery'), rootDEKBase64);
+  } finally {
+    beforeCommitError = undefined;
+  }
+});
+
+test('rotation stops when the active account changes', async () => {
+  const { bundle } = await seedLegacyBundle();
+  const original = structuredClone(documents.get(path));
+  auth.currentUser = { uid: 'different-synthetic-account' };
+  try {
+    await assert.rejects(rotate(bundle), /account changed/i);
+    assert.deepEqual(documents.get(path), original);
+  } finally {
+    auth.currentUser = { uid: owner };
+  }
+});
+
+test('enrollment, rotation and password change honor exact passphrase bytes', async () => {
+  documents.clear();
+  const originalPassword = '  Vault synthetic password  ';
+  const newPassword = '  Another synthetic vault password ';
+  const { bundle, rootDEKBase64 } = await session.enrollUserKeyBundle(
+    owner, originalPassword, session.generateVaultRecoveryPhrase(), true
+  );
+  await assert.rejects(rotate(bundle, { masterPassword: originalPassword.trim() }));
+  const rotated = await rotate(bundle, { masterPassword: originalPassword });
+  const changed = await session.changeVaultRootPassword({
+    uid: owner,
+    currentBundle: rotated,
+    oldPassword: originalPassword,
+    newPassword,
+  });
+  assert.equal(await session.unlockUserRootKey(changed, newPassword, 'password'), rootDEKBase64);
+  await assert.rejects(session.unlockUserRootKey(changed, newPassword.trim(), 'password'));
 });

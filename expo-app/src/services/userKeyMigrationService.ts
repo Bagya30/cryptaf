@@ -94,22 +94,27 @@ export async function unwrapRootDEKWithRecovery(
 export async function rewrapRootDEKForPasswordChange(
   bundle: UserKeyBundle,
   oldPassword: string,
-  newPassword: string
+  newPassword: string,
+  bundleCrypto = crypto
 ): Promise<UserKeyBundle> {
   const rootDEK = await unwrapRootDEKWithPassword(bundle, oldPassword);
-  const newSalt = crypto.generateSalt();
-  const newKEK = await crypto.deriveKeyV2(newPassword, newSalt);
-  const newEnv = crypto.encryptFileGCM(
+  const newSalt = bundleCrypto.generateSalt();
+  const newKEK = await bundleCrypto.deriveKeyV2(newPassword, newSalt);
+  const newEnv = bundleCrypto.encryptFileGCM(
     base64ToBytes(rootDEK),
     newKEK,
     undefined,
     newSalt
   );
-  return {
+  const updated = {
     ...bundle,
     passwordSalt: newSalt,
     passwordWrappedRootDEK: { ...newEnv.toMap(), v: 2 },
   };
+  if (await unwrapRootDEKWithPassword(updated, newPassword) !== rootDEK) {
+    throw new Error('Could not verify the new vault passphrase.');
+  }
+  return updated;
 }
 
 /**

@@ -5,6 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const password = 'synthetic vault passphrase';
 
+  test('new Flutter enrollment produces independent 256-bit phrases', () {
+    final keys = UserKeyService();
+    final generated = List.generate(16, (_) => keys.generateRecoveryPhrase());
+    expect(generated.toSet(), hasLength(16));
+    for (final phrase in generated) {
+      expect(phrase, matches(RegExp(r'^[a-f0-9]{8}( [a-f0-9]{8}){7}$')));
+    }
+  });
   test('unlocking an existing bundle preserves both wrappers', () async {
     final keys = UserKeyService();
     final original =

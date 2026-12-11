@@ -1,6 +1,4 @@
-import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/user_key_service.dart';
 import 'package:cryptaf/services/user_root_key_access.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -19,11 +17,15 @@ Future<String?> unlockUserVault(BuildContext context, String uid) async {
       return null;
     }
 
+    if (snapshot.metadata.hasPendingWrites) {
+      throw StateError('Vault key changes are still pending.');
+    }
     final existing = snapshot.data();
     if (snapshot.exists && existing == null) {
       throw StateError('Missing data in the existing vault key bundle.');
     }
-    final phrase = snapshot.exists ? null : _generateRecoveryPhrase();
+    final phrase =
+        snapshot.exists ? null : UserKeyService().generateRecoveryPhrase();
     final result = await showDialog<String>(
       context: context,
       builder: (context) => _VaultUnlockDialog(
@@ -56,16 +58,6 @@ Future<String?> unlockUserVault(BuildContext context, String uid) async {
     }
   }
   return null;
-}
-
-String _generateRecoveryPhrase() {
-  final bytes = base64Decode(CryptoService().generateDEK());
-  final encoded =
-      bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-  return RegExp(r'.{8}')
-      .allMatches(encoded)
-      .map((part) => part.group(0))
-      .join(' ');
 }
 
 class _VaultUnlockDialog extends StatefulWidget {

@@ -89,6 +89,17 @@ class UserKeyService {
 
   UserKeyService([CryptoService? crypto]) : _crypto = crypto ?? CryptoService();
 
+  /// A new vault recovery phrase encodes 256 bits of secure random entropy.
+  String generateRecoveryPhrase() {
+    final bytes = base64Decode(_crypto.generateDEK());
+    final encoded =
+        bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    return RegExp(r'.{8}')
+        .allMatches(encoded)
+        .map((part) => part.group(0))
+        .join(' ');
+  }
+
   Future<String> createSaltedPinVerifier(String pin) async {
     final saltBase64 = _crypto.generateSalt();
     final hashBase64 =

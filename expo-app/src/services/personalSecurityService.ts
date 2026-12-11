@@ -16,10 +16,6 @@ import {
   base64ToBytes,
   bytesToBase64,
 } from './cryptoService';
-import {
-  UserKeyBundle,
-  rewrapRootDEKForPasswordChange,
-} from './userKeyMigrationService';
 
 const crypto = new CryptoService();
 const utf8Enc = new TextEncoder();
@@ -326,30 +322,4 @@ export async function restoreEncryptedBackup(
   const env = GCMEnvelope.fromMap(payload.envelope);
   const plain = crypto.decryptFileGCM(env.ciphertext, kek, env.ivBase64);
   return JSON.parse(utf8Dec.decode(plain));
-}
-
-export async function changeVaultRootPassword(params: {
-  uid: string;
-  currentBundle: UserKeyBundle;
-  oldPassword: string;
-  newPassword: string;
-}): Promise<UserKeyBundle> {
-  const { db } = getFirebaseServices();
-  if (!db) throw new Error('Firestore is unavailable.');
-  if (params.newPassword.length < 8) {
-    throw new Error('New password must be at least 8 characters.');
-  }
-  const updatedBundle = await rewrapRootDEKForPasswordChange(
-    params.currentBundle,
-    params.oldPassword,
-    params.newPassword
-  );
-  await setDoc(
-    doc(db, 'users', params.uid, 'privateInheritanceKeys', 'rootBundle'),
-    {
-      ...updatedBundle,
-      updatedAt: serverTimestamp(),
-    }
-  );
-  return updatedBundle;
 }
