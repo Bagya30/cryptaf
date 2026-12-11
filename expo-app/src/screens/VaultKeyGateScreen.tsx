@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Alert,
   ScrollView,
@@ -16,7 +16,9 @@ import { GradientButton } from '../components/GradientButton';
 import { UserKeyBundle } from '../services/userKeyMigrationService';
 import {
   enrollUserKeyBundle,
+  generateVaultRecoveryPhrase,
   unlockUserRootKey,
+  VaultKeyBundleAlreadyExistsError,
 } from '../services/vaultKeySessionService';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
@@ -25,6 +27,7 @@ interface Props {
   existingBundle: UserKeyBundle | null;
   onUnlocked: (bundle: UserKeyBundle, rootDEKBase64: string) => void;
   onBack: () => void;
+  onBundleConflict: () => void;
 }
 
 export const VaultKeyGateScreen: React.FC<Props> = ({
@@ -32,44 +35,75 @@ export const VaultKeyGateScreen: React.FC<Props> = ({
   existingBundle,
   onUnlocked,
   onBack,
+  onBundleConflict,
 }) => {
   const [mode, setMode] = useState<'password' | 'recovery'>('password');
   const [secret, setSecret] = useState('');
-  const [recoveryPhrase, setRecoveryPhrase] = useState(
-    'vault anchor shield legacy cipher token'
-  );
+  const [recoveryPhrase, setRecoveryPhrase] = useState<string | null>(null);
+  const [savedOffline, setSavedOffline] = useState(false);
   const [busy, setBusy] = useState(false);
+  const inProgress = useRef(false);
+
+  const showRecoveryPhrase = () => {
+    try {
+      setRecoveryPhrase(generateVaultRecoveryPhrase());
+    } catch {
+      Alert.alert('Recovery Phrase Unavailable', 'Try generating your recovery phrase again.');
+    }
+  };
+
+  const changeMode = (nextMode: 'password' | 'recovery') => {
+    setMode(nextMode);
+    setSecret('');
+  };
 
   const handleAction = async () => {
-    if (!secret.trim()) {
-      Alert.alert('Required', 'Please enter your vault key passphrase.');
+    if (inProgress.current) return;
+
+    const credential = secret.trim();
+    if (!credential) {
+      Alert.alert('Required', mode === 'recovery'
+        ? 'Enter your recovery phrase.'
+        : 'Enter your vault passphrase.');
       return;
     }
+    if (!existingBundle && credential.length < 8) {
+      Alert.alert('Weak Passphrase', 'Use at least 8 characters.');
+      return;
+    }
+
+    inProgress.current = true;
     setBusy(true);
     try {
-      if (!existingBundle) {
-        if (secret.trim().length < 8) {
-          Alert.alert('Weak Passphrase', 'Use at least 8 characters.');
-          setBusy(false);
-          return;
-        }
-        const { bundle, rootDEKBase64 } = await enrollUserKeyBundle(
-          uid,
-          secret.trim(),
-          recoveryPhrase.trim()
-        );
-        onUnlocked(bundle, rootDEKBase64);
-      } else {
-        const rootDEK = await unlockUserRootKey(
-          existingBundle,
-          secret.trim(),
-          mode
-        );
+      if (existingBundle) {
+        const rootDEK = await unlockUserRootKey(existingBundle, credential, mode);
+        setSecret('');
         onUnlocked(existingBundle, rootDEK);
+      } else if (recoveryPhrase && savedOffline) {
+        const { bundle, rootDEKBase64 } = await enrollUserKeyBundle(
+          uid, credential, recoveryPhrase, savedOffline
+        );
+        setSecret('');
+        setRecoveryPhrase(null);
+        setSavedOffline(false);
+        onUnlocked(bundle, rootDEKBase64);
       }
-    } catch (err: any) {
-      Alert.alert('Key Error', err?.message || 'Failed to unlock vault key.');
+    } catch (error) {
+      if (error instanceof VaultKeyBundleAlreadyExistsError) {
+        setSecret('');
+        setRecoveryPhrase(null);
+        setSavedOffline(false);
+        onBundleConflict();
+      } else {
+        Alert.alert(
+          'Vault Key Error',
+          existingBundle
+            ? 'Check your credentials and try unlocking again.'
+            : 'Could not save your vault key. Check your connection and try again.'
+        );
+      }
     } finally {
+      inProgress.current = false;
       setBusy(false);
     }
   };
@@ -78,7 +112,7 @@ export const VaultKeyGateScreen: React.FC<Props> = ({
     <AnimatedBackground>
       <SafeAreaView style={styles.safeArea}>
         <ScrollView contentContainerStyle={styles.content}>
-          <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+          <TouchableOpacity disabled={busy} onPress={onBack} style={styles.backBtn}>
             <Ionicons name="arrow-back" size={22} color={CryptafColors.gold} />
             <Text style={styles.backText}>Back</Text>
           </TouchableOpacity>
@@ -96,8 +130,8 @@ export const VaultKeyGateScreen: React.FC<Props> = ({
             </Text>
             <Text style={styles.subtitle}>
               {existingBundle
-                ? 'Unwrap your per-user AES-256 root DEK using PBKDF2-HMAC-SHA256.'
-                : 'Generate a per-user 256-bit root DEK wrapped by your vault password and recovery phrase (no shared MASTER_APP_KEY).'}
+                ? 'Use your vault passphrase or recovery phrase to unlock your vault key.'
+                : 'Set a vault passphrase and save your recovery phrase so you can unlock your vault later.'}
             </Text>
 
             {existingBundle ? (
@@ -107,7 +141,8 @@ export const VaultKeyGateScreen: React.FC<Props> = ({
                     styles.modeChip,
                     mode === 'password' && styles.modeChipActive,
                   ]}
-                  onPress={() => setMode('password')}
+                  disabled={busy}
+                  onPress={() => changeMode('password')}
                 >
                   <Text style={styles.modeText}>Password</Text>
                 </TouchableOpacity>
@@ -116,7 +151,8 @@ export const VaultKeyGateScreen: React.FC<Props> = ({
                     styles.modeChip,
                     mode === 'recovery' && styles.modeChipActive,
                   ]}
-                  onPress={() => setMode('recovery')}
+                  disabled={busy}
+                  onPress={() => changeMode('recovery')}
                 >
                   <Text style={styles.modeText}>Recovery Phrase</Text>
                 </TouchableOpacity>
@@ -134,27 +170,48 @@ export const VaultKeyGateScreen: React.FC<Props> = ({
                   : 'Minimum 8 characters'
               }
               placeholderTextColor={CryptafColors.textSubtle}
-              secureTextEntry={mode === 'password'}
+              secureTextEntry
+              editable={!busy}
+              autoCapitalize="none"
+              autoCorrect={false}
               value={secret}
               onChangeText={setSecret}
             />
 
-            {!existingBundle ? (
+            {!existingBundle && recoveryPhrase ? (
               <>
-                <Text style={styles.label}>Recovery Phrase (Save Offline)</Text>
-                <TextInput
-                  style={styles.input}
-                  value={recoveryPhrase}
-                  onChangeText={setRecoveryPhrase}
-                />
+                <Text style={styles.label}>Recovery Phrase</Text>
+                <Text style={styles.recoveryPhrase}>{recoveryPhrase}</Text>
+                <Text style={styles.label}>
+                  Write this down exactly as shown and keep it somewhere safe offline.
+                </Text>
+                <TouchableOpacity
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: savedOffline, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => setSavedOffline((saved) => !saved)}
+                  style={styles.acknowledgment}
+                >
+                  <Ionicons
+                    name={savedOffline ? 'checkbox-outline' : 'square-outline'}
+                    size={22}
+                    color={CryptafColors.gold}
+                    accessible={false}
+                  />
+                  <Text style={styles.modeText}>I saved my recovery phrase offline</Text>
+                </TouchableOpacity>
               </>
             ) : null}
 
-            <GradientButton
-              text={existingBundle ? 'Unlock Root DEK' : 'Enroll & Unlock'}
-              isLoading={busy}
-              onPressed={handleAction}
-            />
+            {!existingBundle && !recoveryPhrase ? (
+              <GradientButton text="Generate Recovery Phrase" onPressed={showRecoveryPhrase} />
+            ) : (
+              <GradientButton
+                text={existingBundle ? 'Unlock Vault Key' : 'Enroll & Unlock'}
+                isLoading={busy}
+                onPressed={existingBundle || savedOffline ? handleAction : null}
+              />
+            )}
           </GlassContainer>
         </ScrollView>
       </SafeAreaView>
@@ -219,6 +276,21 @@ const styles = StyleSheet.create({
     fontFamily: CryptafFonts.semiBold,
     fontSize: 13,
     marginBottom: 6,
+  },
+  recoveryPhrase: {
+    color: CryptafColors.white,
+    fontSize: 16,
+    fontFamily: CryptafFonts.semiBold,
+    lineHeight: 24,
+    paddingVertical: 12,
+    marginBottom: 10,
+  },
+  acknowledgment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    marginBottom: 12,
   },
   input: {
     backgroundColor: 'rgba(255,255,255,0.05)',

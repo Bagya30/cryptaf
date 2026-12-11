@@ -35,23 +35,24 @@ const utf8Dec = new TextDecoder('utf-8', { fatal: true });
 
 export async function createUserKeyBundle(
   masterPassword: string,
-  recoveryPhrase: string
+  recoveryPhrase: string,
+  bundleCrypto = crypto
 ): Promise<{ bundle: UserKeyBundle; rootDEKBase64: string }> {
-  const rootDEKBase64 = crypto.generateDEK();
+  const rootDEKBase64 = bundleCrypto.generateDEK();
   const rootDEKBytes = base64ToBytes(rootDEKBase64);
-  const passwordSalt = crypto.generateSalt();
-  const recoverySalt = crypto.generateSalt();
+  const passwordSalt = bundleCrypto.generateSalt();
+  const recoverySalt = bundleCrypto.generateSalt();
 
-  const passwordKEK = await crypto.deriveKeyV2(masterPassword, passwordSalt);
-  const recoveryKEK = await crypto.deriveKeyV2(recoveryPhrase, recoverySalt);
+  const passwordKEK = await bundleCrypto.deriveKeyV2(masterPassword, passwordSalt);
+  const recoveryKEK = await bundleCrypto.deriveKeyV2(recoveryPhrase, recoverySalt);
 
-  const passwordEnv = crypto.encryptFileGCM(
+  const passwordEnv = bundleCrypto.encryptFileGCM(
     rootDEKBytes,
     passwordKEK,
     undefined,
     passwordSalt
   );
-  const recoveryEnv = crypto.encryptFileGCM(
+  const recoveryEnv = bundleCrypto.encryptFileGCM(
     rootDEKBytes,
     recoveryKEK,
     undefined,

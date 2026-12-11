@@ -13,7 +13,7 @@ import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   emailVerified: boolean;
-  rootKeyEnrolled: boolean;
+  rootKeyStatus: 'loading' | 'failed' | 'unsupported' | 'absent' | 'ready';
   pinConfigured: boolean;
   onEnrollKey: () => void;
   onBack: () => void;
@@ -21,14 +21,20 @@ interface Props {
 
 export const SetupWizardScreen: React.FC<Props> = ({
   emailVerified,
-  rootKeyEnrolled,
+  rootKeyStatus,
   pinConfigured,
   onEnrollKey,
   onBack,
 }) => {
   const steps = [
     { label: '1. Verify Email Address', done: emailVerified },
-    { label: '2. Enroll Per-User Root Encryption Key', done: rootKeyEnrolled, action: onEnrollKey },
+    {
+      label: rootKeyStatus === 'absent'
+        ? '2. Enroll Vault Key'
+        : '2. Check Vault Key Status',
+      done: rootKeyStatus === 'ready',
+      action: onEnrollKey,
+    },
     { label: '3. Configure Vault PIN Lock', done: pinConfigured },
     { label: '4. Add Trusted Nominee (Phase 4)', done: false },
     { label: "5. Arm Dead Man's Switch (Phase 4)", done: false },

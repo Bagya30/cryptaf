@@ -13,8 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
-import { UserKeyBundle } from '../services/userKeyMigrationService';
-import { fetchUserKeyBundle } from '../services/vaultKeySessionService';
+import { fetchUserKeyBundle, VaultKeyBundleLookup } from '../services/vaultKeySessionService';
 import { VaultFileRecord } from '../services/vaultService';
 import {
   isBiometricAvailable,
@@ -55,6 +54,8 @@ interface Props {
   onLockNow: () => void;
   onSignOut: () => void;
 }
+
+type KeyBundleStatus = VaultKeyBundleLookup | { state: 'loading' } | { state: 'failed' };
 
 type TabKey = 'vault' | 'upload' | 'nominees' | 'passwords' | 'profile';
 
@@ -142,7 +143,9 @@ export const DashboardScreen: React.FC<Props> = ({
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
-  const [keyBundle, setKeyBundle] = useState<UserKeyBundle | null>(null);
+  const [keyBundleStatus, setKeyBundleStatus] = useState<KeyBundleStatus>({ state: 'loading' });
+  const [keyLookupAttempt, setKeyLookupAttempt] = useState(0);
+  const keyBundle = keyBundleStatus.state === 'ready' ? keyBundleStatus.bundle : null;
   const [ownerRootDEK, setOwnerRootDEK] = useState<string | null>(null);
   const [subScreen, setSubScreen] = useState<
     | null
@@ -173,18 +176,30 @@ export const DashboardScreen: React.FC<Props> = ({
 
   useEffect(() => {
     (async () => {
-      const [hasPin, avail, enabled, bundle] = await Promise.all([
+      const [hasPin, avail, enabled] = await Promise.all([
         isPinConfigured(uid),
         isBiometricAvailable(),
         isBiometricEnabled(uid),
-        fetchUserKeyBundle(uid).catch(() => null),
       ]);
       setPinConfigured(hasPin);
       setBioAvailable(avail);
       setBioEnabled(enabled);
-      setKeyBundle(bundle);
     })();
   }, [uid]);
+
+  useEffect(() => {
+    let active = true;
+    fetchUserKeyBundle(uid).then(
+      (status) => { if (active) setKeyBundleStatus(status); },
+      () => { if (active) setKeyBundleStatus({ state: 'failed' }); }
+    );
+    return () => { active = false; };
+  }, [uid, keyLookupAttempt]);
+
+  const retryKeyLookup = () => {
+    setKeyBundleStatus({ state: 'loading' });
+    setKeyLookupAttempt((attempt) => attempt + 1);
+  };
 
   const handleSavePin = async () => {
     if (!/^[0-9]{4,6}$/.test(newPin)) {
@@ -245,17 +260,39 @@ export const DashboardScreen: React.FC<Props> = ({
   );
 
   if (subScreen === 'keyGate') {
+    if (keyBundleStatus.state === 'ready' || keyBundleStatus.state === 'absent') {
+      return (
+        <VaultKeyGateScreen
+          key={keyBundleStatus.state}
+          uid={uid}
+          existingBundle={keyBundle}
+          onUnlocked={(bundle, dek) => {
+            setKeyBundleStatus({ state: 'ready', bundle });
+            setOwnerRootDEK(dek);
+            setSubScreen(null);
+          }}
+          onBack={() => setSubScreen(null)}
+          onBundleConflict={retryKeyLookup}
+        />
+      );
+    }
+
+    const statusMessage = {
+      loading: 'Checking whether your account has a vault key.',
+      failed: 'Your vault key status is unavailable. Check your connection and try again.',
+      unsupported: 'This version of Cryptaf cannot open the vault key saved on your account.',
+    }[keyBundleStatus.state];
     return (
-      <VaultKeyGateScreen
-        uid={uid}
-        existingBundle={keyBundle}
-        onUnlocked={(bundle, dek) => {
-          setKeyBundle(bundle);
-          setOwnerRootDEK(dek);
-          setSubScreen(null);
-        }}
-        onBack={() => setSubScreen(null)}
-      />
+      <SafeAreaView style={styles.pendingTabWrap}>
+        <GlassContainer>
+          <Text style={styles.pendingTitle}>Vault Key</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.pendingDesc}>{statusMessage}</Text>
+          {keyBundleStatus.state === 'failed' && (
+            <GradientButton text="Try Again" onPressed={retryKeyLookup} />
+          )}
+          <GradientButton text="Back" onPressed={() => setSubScreen(null)} />
+        </GlassContainer>
+      </SafeAreaView>
     );
   }
   if (subScreen === 'files') {
@@ -300,7 +337,7 @@ export const DashboardScreen: React.FC<Props> = ({
     return (
       <SetupWizardScreen
         emailVerified={true}
-        rootKeyEnrolled={Boolean(keyBundle)}
+        rootKeyStatus={keyBundleStatus.state}
         pinConfigured={pinConfigured}
         onEnrollKey={() => setSubScreen('keyGate')}
         onBack={() => setSubScreen(null)}
@@ -366,7 +403,7 @@ export const DashboardScreen: React.FC<Props> = ({
       <SecuritySettingsScreen
         uid={uid}
         keyBundle={keyBundle}
-        onBundleUpdated={(b) => setKeyBundle(b)}
+        onBundleUpdated={(bundle) => setKeyBundleStatus({ state: 'ready', bundle })}
         onBack={() => setSubScreen(null)}
       />
     );
