@@ -88,7 +88,7 @@ class AppInfoScreen extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Zero Knowledge Vault',
+                'Encrypted Digital Vault',
                 style: GoogleFonts.oxanium(
                   color: _gold,
                   fontSize: 14,

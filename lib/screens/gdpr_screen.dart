@@ -46,7 +46,7 @@ class GdprScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Under the General Data Protection Regulation (GDPR), users have extensive control over how their data is handled. As a secure, zero-knowledge platform, we prioritize your data privacy by design.',
+                      'Under the General Data Protection Regulation (GDPR), users have extensive control over how their data is handled. As an encrypted digital vault platform, we prioritize your data privacy by design.',
                       style: GoogleFonts.oxanium(
                           color: Colors.white70, fontSize: 14, height: 1.5),
                     ),

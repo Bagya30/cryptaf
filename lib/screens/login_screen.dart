@@ -403,13 +403,16 @@ class LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF0A0A0A),
       body: AnimatedBackground(
-        child: Center(
-          child: SingleChildScrollView(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding:
+                  const EdgeInsets.fromLTRB(24.0, 48.0, 24.0, 40.0),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 Stack(
                   alignment: Alignment.center,
@@ -712,13 +715,7 @@ class LoginScreenState extends State<LoginScreen> {
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12)),
                           ),
-                          icon: Image.network(
-                            'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c1/Google_%22G%22_logo.svg/24px-Google_%22G%22_logo.svg.png',
-                            height: 20,
-                            errorBuilder: (context, error, stackTrace) =>
-                                const Icon(Icons.g_mobiledata,
-                                    color: Colors.white),
-                          ),
+                          icon: const _GoogleLogoIcon(size: 20),
                           label: Text('Continue with Google',
                               style: GoogleFonts.oxanium(
                                   fontWeight: FontWeight.bold)),
@@ -770,7 +767,9 @@ class LoginScreenState extends State<LoginScreen> {
                 )
                     .animate(delay: 600.ms)
                     .fadeIn(duration: 600.ms, curve: Curves.easeOutCubic),
-              ],
+                ],
+                ),
+              ),
             ),
           ),
         ),
@@ -846,4 +845,62 @@ class LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+class _GoogleLogoIcon extends StatelessWidget {
+  final double size;
+  const _GoogleLogoIcon({this.size = 20});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _GoogleLogoPainter(),
+    );
+  }
+}
+
+class _GoogleLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double strokeWidth = size.width * 0.18;
+    final Rect rect = Rect.fromLTWH(
+      strokeWidth / 2,
+      strokeWidth / 2,
+      size.width - strokeWidth,
+      size.height - strokeWidth,
+    );
+
+    final Paint paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.butt;
+
+    // Red (top)
+    paint.color = const Color(0xFFEA4335);
+    canvas.drawArc(rect, -2.55, 1.85, false, paint);
+    // Yellow (left)
+    paint.color = const Color(0xFFFBBC05);
+    canvas.drawArc(rect, 2.55, 1.18, false, paint);
+    // Green (bottom)
+    paint.color = const Color(0xFF34A853);
+    canvas.drawArc(rect, 0.70, 1.85, false, paint);
+    // Blue (right)
+    paint.color = const Color(0xFF4285F4);
+    canvas.drawArc(rect, -0.15, 0.90, false, paint);
+
+    // Blue horizontal bar
+    final Paint barPaint = Paint()
+      ..color = const Color(0xFF4285F4)
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.butt;
+    canvas.drawLine(
+      Offset(size.width * 0.52, size.height * 0.5),
+      Offset(size.width - strokeWidth * 0.15, size.height * 0.5),
+      barPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

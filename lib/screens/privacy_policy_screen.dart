@@ -51,9 +51,9 @@ class PrivacyPolicyScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 24),
                     _sectionTitle(
-                        '1. Introduction & Zero-Knowledge Architecture'),
+                        '1. Introduction & Client-Side Encryption'),
                     _paragraph(
-                      'Cryptaf is built on a zero-knowledge security architecture. This means your files, documents, and vault items are encrypted client-side using military-grade AES-256 encryption before ever leaving your device. We do not have access to your master password, PIN, or private encryption keys, and cannot decrypt your stored data under any circumstances.',
+                      'Cryptaf encrypts your files, documents, and vault items client-side using AES-256 encryption before leaving your device. Legacy records and some metadata may remain subject to migration; keep your vault passphrase and recovery keys safe.',
                     ),
                     _sectionTitle('2. Data Collection & Usage'),
                     _paragraph(

@@ -57,7 +57,7 @@ class TermsScreen extends StatelessWidget {
                     _sectionTitle(
                         '2. User Responsibilities & Master Key Security'),
                     _paragraph(
-                      'You are solely responsible for maintaining the confidentiality and security of your master password, vault PIN, and account credentials. Because Cryptaf operates on a zero-knowledge architecture, we cannot recover or reset your master password if lost. You acknowledge that losing your master password may result in permanent loss of access to your encrypted vault.',
+                      'You are solely responsible for maintaining the confidentiality and security of your master vault passphrase, vault PIN, and account credentials. Because Cryptaf encrypts your vault with keys derived from your passphrase, we cannot recover or reset your vault passphrase if lost. You acknowledge that losing your vault passphrase and recovery phrase may result in permanent loss of access to your encrypted vault.',
                     ),
                     _sectionTitle('3. Vault Security & Encryption Standards'),
                     _paragraph(

@@ -94,9 +94,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     _buildSlide(
                       icon: Icons.lock_outline,
                       secondIcon: Icons.fingerprint,
-                      title: 'Zero Knowledge Security',
+                      title: 'Client-Side Encryption',
                       subtitle:
-                          'Only YOU can decrypt your files. Not even Cryptaf can access your data',
+                          'Files are encrypted on your device before upload so your vault stays protected',
                     ),
                     // Slide 3
                     _buildSlide(

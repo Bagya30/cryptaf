@@ -479,7 +479,7 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                                     const Icon(Icons.lock,
                                         size: 12, color: Color(0xFFC9A84C)),
                                     const SizedBox(width: 4),
-                                    Text('Zero Knowledge Encrypted',
+                                    Text('Client-Side Encrypted',
                                         style: TextStyle(
                                             color: const Color(0xFFC9A84C)
                                                 .withOpacity(0.8),

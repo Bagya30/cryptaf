@@ -132,16 +132,21 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
           child: _isLoading
               ? const Center(child: CircularProgressIndicator(color: _gold))
               : SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Header Card
-                      GlassContainer(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          children: [
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Header Card
+                          GlassContainer(
+                            padding: const EdgeInsets.all(20),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
                             const Icon(Icons.shield_outlined,
                                     color: _gold, size: 48)
                                 .animate()
@@ -160,7 +165,7 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                             ),
                             const SizedBox(height: 8),
                             const Text(
-                              'Establish trust protocols, encryption PINs, and designate key nominees to protect your assets under zero-knowledge privacy.',
+                              'Establish trust protocols, encryption PINs, and designate key nominees to protect your assets with client-side encryption.',
                               style: TextStyle(
                                   color: Colors.white70,
                                   fontSize: 13,
@@ -319,6 +324,8 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
                     ],
                   ),
                 ),
+              ),
+            ),
         ),
       ),
     );

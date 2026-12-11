@@ -138,7 +138,7 @@ class _SplashScreenState extends State<SplashScreen> {
             const SizedBox(height: 10),
             // Tagline
             Text(
-              'Zero Knowledge Vault',
+              'Encrypted Digital Vault',
               style: GoogleFonts.oxanium(
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
