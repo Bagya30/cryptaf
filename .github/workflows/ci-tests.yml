@@ -2,9 +2,9 @@ name: CI Automated Tests
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, integration/application-recovery ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, integration/application-recovery ]
   workflow_dispatch:
 
 jobs:
