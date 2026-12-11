@@ -20,6 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:ui';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'dart:async';
+import 'package:cryptaf/services/user_key_service.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:cryptaf/web_url_stub.dart' if (dart.library.html) 'dart:html'
     as html;
@@ -144,12 +145,22 @@ class CryptafApp extends StatefulWidget {
 class CryptafAppState extends State<CryptafApp> with WidgetsBindingObserver {
   String _initialRoute = '/';
   Timer? _activityTimer;
+  StreamSubscription<User?>? _keySessionSubscription;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(_handleKeyInput);
+    if (Firebase.apps.isNotEmpty) {
+      var previousUid = FirebaseAuth.instance.currentUser?.uid;
+      _keySessionSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user?.uid != previousUid || user == null) {
+          UserRootKeySession.clear();
+        }
+        previousUid = user?.uid;
+      });
+    }
     FirestoreService().updateLastActive();
     _activityTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       FirestoreService().updateLastActive();
@@ -191,6 +202,8 @@ class CryptafAppState extends State<CryptafApp> with WidgetsBindingObserver {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyInput);
     _activityTimer?.cancel();
+    _keySessionSubscription?.cancel();
+    UserRootKeySession.clear();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

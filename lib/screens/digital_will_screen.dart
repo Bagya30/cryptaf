@@ -3,6 +3,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
+import 'package:cryptaf/services/personal_vault_record_store.dart';
+import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:cryptaf/services/user_key_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
@@ -27,6 +29,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
   bool _isSaving = false;
   bool _hasExistingWill = false;
   bool _isEditing = false;
+  bool _canEditStoredWill = false;
   String _errorMsg = '';
 
   @override
@@ -42,7 +45,10 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
   }
 
   Future<void> _loadWill() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _canEditStoredWill = false;
+    });
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
@@ -52,38 +58,52 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
           .doc(uid)
           .collection('digital_will')
           .doc(_willDocId)
-          .get();
+          .get(const GetOptions(source: Source.server));
 
-      if (doc.exists) {
+      if (!doc.exists) {
+        _canEditStoredWill = true;
+      } else {
         final data = doc.data() as Map<String, dynamic>;
         final rootDEK = UserRootKeySession.getUnlockedKey(uid);
-        final v2Env = data['encryptedContent'] as Map<String, dynamic>?;
-        final legacyContent = data['contentEncrypted'] as String?;
-
-        if (v2Env != null && v2Env.isNotEmpty) {
-          final decryptedJsonStr = PersonalVaultCryptoHelper(_crypto).decryptField(
-            v2Envelope: v2Env,
-            rootDEKBase64: rootDEK,
+        if (rootDEK != null) {
+          final result = await readAndMigratePersonalRecord(
+            doc.reference,
+            uid: uid,
+            rootDEK: rootDEK,
+            fields: const {'contentEncrypted': 'encryptedContent'},
+            validatePlaintext: (values) {
+              Document.fromJson(jsonDecode(values['encryptedContent']!));
+            },
           );
-          final decodedJson = jsonDecode(decryptedJsonStr);
-          _controller.document = Document.fromJson(decodedJson);
+          if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+          _controller.document = Document.fromJson(jsonDecode(result['encryptedContent']!));
           _hasExistingWill = true;
-        } else if (legacyContent != null && legacyContent.isNotEmpty) {
-          final decryptedJsonStr =
-              _crypto.decryptString(legacyContent, _crypto.masterAppKey);
-          final decodedJson = jsonDecode(decryptedJsonStr);
-          _controller.document = Document.fromJson(decodedJson);
+          _canEditStoredWill = true;
+        } else if (data.containsKey('encryptedContent') || data['cryptoVersion'] == 2) {
+          _errorMsg = 'Unlock the personal vault to read this will.';
           _hasExistingWill = true;
+        } else if (data['contentEncrypted'] is String) {
+          final legacy = PersonalVaultCryptoHelper(_crypto).decryptRecordField(
+            data,
+            legacyField: 'contentEncrypted',
+            v2Field: 'encryptedContent',
+            legacyMasterKeyBase64: () => _crypto.masterAppKey,
+          );
+          if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+          _controller.document = Document.fromJson(jsonDecode(legacy));
+          _hasExistingWill = true;
+          _canEditStoredWill = true;
         }
       }
     } catch (e) {
-      _errorMsg = 'Failed to load will: $e';
+      _errorMsg = 'Could not load the stored will.';
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _saveWill() async {
+    if (!_canEditStoredWill) return;
     setState(() {
       _isSaving = true;
       _errorMsg = '';
@@ -94,7 +114,8 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
       if (uid == null) throw Exception('User not logged in');
 
       final jsonStr = jsonEncode(_controller.document.toDelta().toJson());
-      final rootDEK = UserRootKeySession.getUnlockedKey(uid);
+      final rootDEK = await unlockUserVault(context, uid);
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
 
       if (rootDEK != null && rootDEK.isNotEmpty) {
         final v2Envelope =
@@ -129,7 +150,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
     } catch (e) {
       setState(() => _errorMsg = 'Failed to save will: $e');
     } finally {
-      setState(() => _isSaving = false);
+      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -142,6 +163,20 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
         elevation: 0,
         title: const Text('Digital Will',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        actions: [
+          IconButton(
+            tooltip: 'Unlock personal vault',
+            icon: const Icon(Icons.lock_open),
+            onPressed: _isLoading || _isSaving || _isEditing ? null : () async {
+              final uid = FirebaseAuth.instance.currentUser?.uid;
+              if (uid == null) return;
+              if (await unlockUserVault(context, uid) != null && mounted) {
+                setState(() => _errorMsg = '');
+                await _loadWill();
+              }
+            },
+          ),
+        ],
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
@@ -207,10 +242,14 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                                     const SizedBox(height: 24),
                                     GradientButton(
                                       text: 'Edit Will',
-                                      onPressed: () {
-                                        setState(() {
-                                          _isEditing = true;
-                                        });
+                                      onPressed: () async {
+                                        final uid = FirebaseAuth.instance.currentUser?.uid;
+                                        if (uid == null) return;
+                                        if (await unlockUserVault(context, uid) == null || !mounted) return;
+                                        await _loadWill();
+                                        if (mounted && _canEditStoredWill) {
+                                          setState(() => _isEditing = true);
+                                        }
                                       },
                                     ),
                                   ],
@@ -259,7 +298,9 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                       GradientButton(
                         text: 'Save Encrypted Will',
                         isLoading: _isSaving,
-                        onPressed: _saveWill,
+                        onPressed: () async {
+                          if (_canEditStoredWill) await _saveWill();
+                        },
                       ),
                       if (_hasExistingWill) ...[
                         const SizedBox(height: 16),

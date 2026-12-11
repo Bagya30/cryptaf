@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cryptaf/services/vault_pin_store.dart';
 
 class FirestoreService {
   final FirebaseFirestore _db;
@@ -791,6 +792,7 @@ class FirestoreService {
 
       // 4. PIN
       bool hasPin = dbProgress['setVaultPin'] == true ||
+          VaultPinStore.readVerifier(userData) != null ||
           (userData['vaultPin'] != null &&
               userData['vaultPin'].toString().isNotEmpty);
 

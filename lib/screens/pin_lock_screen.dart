@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../services/crypto_service.dart';
 import '../services/user_key_service.dart';
+import '../services/vault_pin_store.dart';
 import '../widgets/animated_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
@@ -23,6 +24,8 @@ class PinLockScreenState extends State<PinLockScreen> {
   bool isChecking = false;
   String? savedPin;
   String? savedPinVerifier;
+  String? _legacyCiphertext;
+  VaultPinStore? _pinStore;
   bool hasCustomPin = false;
 
   int failedAttempts = 0;
@@ -98,28 +101,24 @@ class PinLockScreenState extends State<PinLockScreen> {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
-        final doc =
-            await FirebaseFirestore.instance.collection('users').doc(uid).get();
+        final profile = FirebaseFirestore.instance.collection('users').doc(uid);
+        final doc = await profile.get();
         if (doc.exists) {
           final data = doc.data()!;
-          final verifier = data['pinHash'] as String?;
-          if (verifier != null && verifier.startsWith('pbkdf2_sha256:')) {
-            savedPinVerifier = verifier;
-            hasCustomPin = true;
-          } else if (data.containsKey('vaultPin')) {
-            final encPin = data['vaultPin'];
-            if (encPin != null && encPin.toString().isNotEmpty) {
-              savedPin = CryptoService()
-                  .decryptString(encPin, CryptoService().masterAppKey);
-              hasCustomPin = true;
-            }
+          savedPinVerifier = VaultPinStore.readVerifier(data);
+          final encPin = data['vaultPin'];
+          if (savedPinVerifier == null &&
+              encPin is String &&
+              encPin.isNotEmpty) {
+            final crypto = CryptoService();
+            savedPin = crypto.decryptString(encPin, crypto.masterAppKey);
+            _legacyCiphertext = encPin;
+            _pinStore = VaultPinStore(profile);
           }
         }
       }
-      if (savedPin == null || savedPin!.isEmpty) {
-        savedPin = '';
-        hasCustomPin = false;
-      }
+      hasCustomPin =
+          savedPinVerifier != null || (savedPin?.isNotEmpty ?? false);
       if (mounted) {
         setState(() {});
         if (!hasCustomPin) {
@@ -167,6 +166,13 @@ class PinLockScreenState extends State<PinLockScreen> {
         : enteredPin == savedPin;
 
     if (isMatch) {
+      final legacyCiphertext = _legacyCiphertext;
+      final pinStore = _pinStore;
+      if (savedPinVerifier == null &&
+          legacyCiphertext != null &&
+          pinStore != null) {
+        unawaited(_migrateLegacyPin(pinStore, legacyCiphertext, enteredPin));
+      }
       if (mounted) {
         setState(() {
           failedAttempts = 0;
@@ -195,6 +201,15 @@ class PinLockScreenState extends State<PinLockScreen> {
           _startLockoutCountdown();
         }
       }
+    }
+  }
+
+  Future<void> _migrateLegacyPin(
+      VaultPinStore store, String ciphertext, String verifiedPin) async {
+    try {
+      await store.migrateVerifiedLegacyPin(ciphertext, verifiedPin);
+    } catch (_) {
+      // Keep the verified unlock. A future successful unlock can retry migration.
     }
   }
 

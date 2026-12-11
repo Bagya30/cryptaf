@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 
 class UserKeyBundle {
@@ -123,10 +123,10 @@ class UserKeyService {
     final pwKEK = await _crypto.deriveKeyV2(masterPassword, passwordSalt);
     final recKEK = await _crypto.deriveKeyV2(recoveryPhrase, recoverySalt);
 
-    final pwEnv = _crypto.encryptFileGCM(rootDEKBytes, pwKEK,
-        saltBase64: passwordSalt);
-    final recEnv = _crypto.encryptFileGCM(rootDEKBytes, recKEK,
-        saltBase64: recoverySalt);
+    final pwEnv =
+        _crypto.encryptFileGCM(rootDEKBytes, pwKEK, saltBase64: passwordSalt);
+    final recEnv =
+        _crypto.encryptFileGCM(rootDEKBytes, recKEK, saltBase64: recoverySalt);
 
     final pwMap = {...pwEnv.toMap(), 'v': 2};
     final recMap = {...recEnv.toMap(), 'v': 2};
@@ -196,42 +196,34 @@ class UserKeyService {
     final updated = <LegacyRecordItem>[];
     final limit = maxToProcess ?? records.length;
 
+    final helper = PersonalVaultCryptoHelper(_crypto);
     for (final rec in records) {
-      if (rec.cryptoVersion == 2 && rec.gcmEnvelope != null) {
-        skipped++;
-        updated.add(rec);
-        continue;
-      }
-      if (migrated >= limit) {
-        updated.add(rec);
-        continue;
-      }
-      if (rec.legacyCiphertext == null) {
-        failedIds.add(rec.id);
+      if (rec.cryptoVersion == 1 && migrated >= limit) {
         updated.add(rec);
         continue;
       }
       try {
-        final parts = rec.legacyCiphertext!.split(':');
-        if (parts.length != 2) {
-          throw const FormatException('Invalid legacy format');
+        final result = helper.prepareRecordMigration(
+          {
+            'cryptoVersion': rec.cryptoVersion,
+            'legacyCiphertext': rec.legacyCiphertext,
+            if (rec.gcmEnvelope != null) 'gcmEnvelope': rec.gcmEnvelope,
+          },
+          legacyToV2Fields: const {'legacyCiphertext': 'gcmEnvelope'},
+          rootDEKBase64: rootDEKBase64,
+          legacyMasterKeyBase64: () => legacyKeyBase64,
+        );
+        if (result.updates.isEmpty) {
+          skipped++;
+          updated.add(rec);
+          continue;
         }
-        final decBytes = _crypto.decryptFile(
-          base64.decode(parts[1]),
-          legacyKeyBase64,
-          ivBase64: parts[0],
-        );
-        final plaintext = utf8.decode(decBytes);
-        final env = _crypto.encryptFileGCM(
-          Uint8List.fromList(utf8.encode(plaintext)),
-          rootDEKBase64,
-        );
-        migrated++;
         updated.add(LegacyRecordItem(
           id: rec.id,
           cryptoVersion: 2,
-          gcmEnvelope: {...env.toMap(), 'v': 2},
+          gcmEnvelope: result.updates['gcmEnvelope'] as Map<String, dynamic>,
         ));
+        migrated++;
       } catch (_) {
         failedIds.add(rec.id);
         updated.add(rec);

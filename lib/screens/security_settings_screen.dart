@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/totp_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/vault_pin_store.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -305,14 +306,10 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
                   try {
                     final uid = FirebaseAuth.instance.currentUser?.uid;
                     if (uid != null) {
-                      final encPin = _crypto.encryptString(
-                          pinController.text, _crypto.masterAppKey);
-                      await FirebaseFirestore.instance
+                      final profile = FirebaseFirestore.instance
                           .collection('users')
-                          .doc(uid)
-                          .set({
-                        'vaultPin': encPin,
-                      }, SetOptions(merge: true));
+                          .doc(uid);
+                      await VaultPinStore(profile).save(pinController.text);
 
                       if (mounted) {
                         if (!mounted) return;

@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/vault_backup_encoder.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
+import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:cryptaf/utils/web_helper.dart';
@@ -25,14 +26,20 @@ class _BackupScreenState extends State<BackupScreen> {
   static const _gold = Color(0xFFC9A84C);
   static const _bg = Color(0xFF0A0A0A);
 
-  final CryptoService _crypto = CryptoService();
+  bool get _isExporting =>
+      _isExportingVault || _isExportingNominees || _isExportingActivity;
 
-  Future<void> _updateLastBackupDate() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+  bool _canExport(String uid) =>
+      mounted && FirebaseAuth.instance.currentUser?.uid == uid;
+
+  Future<void> _finishExport(String uid, List<Map<String, dynamic>> records,
+      String rootKey, String filename) async {
+    if (!_canExport(uid)) return;
+    final encryptedContent = encodeVaultBackup(records, rootKey);
+    await FirebaseFirestore.instance.collection('users').doc(uid).set({
       'lastBackupDate': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+    if (_canExport(uid)) _downloadFile(encryptedContent, filename);
   }
 
   void _downloadFile(String content, String filename) {
@@ -54,10 +61,13 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Future<void> _exportVaultData() async {
+    if (_isExporting) return;
     setState(() => _isExportingVault = true);
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
+      final rootKey = await unlockUserVault(context, user.uid);
+      if (rootKey == null || !_canExport(user.uid)) return;
       final snapshot = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
@@ -74,11 +84,7 @@ class _BackupScreenState extends State<BackupScreen> {
         return {'docId': doc.id, ...data};
       }).toList();
 
-      final jsonString = jsonEncode(files);
-      final encryptedContent =
-          _crypto.encryptString(jsonString, _crypto.masterAppKey);
-      await _updateLastBackupDate();
-      _downloadFile(encryptedContent, 'cryptaf_vault_backup.enc');
+      await _finishExport(user.uid, files, rootKey, 'cryptaf_vault_backup.enc');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -93,10 +99,13 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Future<void> _exportNominees() async {
+    if (_isExporting) return;
     setState(() => _isExportingNominees = true);
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
+      final rootKey = await unlockUserVault(context, user.uid);
+      if (rootKey == null || !_canExport(user.uid)) return;
       final snapshot = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
@@ -112,11 +121,8 @@ class _BackupScreenState extends State<BackupScreen> {
         return {'docId': doc.id, ...data};
       }).toList();
 
-      final jsonString = jsonEncode(nominees);
-      final encryptedContent =
-          _crypto.encryptString(jsonString, _crypto.masterAppKey);
-      await _updateLastBackupDate();
-      _downloadFile(encryptedContent, 'cryptaf_nominees_backup.enc');
+      await _finishExport(
+          user.uid, nominees, rootKey, 'cryptaf_nominees_backup.enc');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -131,10 +137,13 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Future<void> _exportActivityLog() async {
+    if (_isExporting) return;
     setState(() => _isExportingActivity = true);
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
+      final rootKey = await unlockUserVault(context, user.uid);
+      if (rootKey == null || !_canExport(user.uid)) return;
       final snapshot = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
@@ -150,11 +159,8 @@ class _BackupScreenState extends State<BackupScreen> {
         return {'docId': doc.id, ...data};
       }).toList();
 
-      final jsonString = jsonEncode(logs);
-      final encryptedContent =
-          _crypto.encryptString(jsonString, _crypto.masterAppKey);
-      await _updateLastBackupDate();
-      _downloadFile(encryptedContent, 'cryptaf_activity_backup.enc');
+      await _finishExport(
+          user.uid, logs, rootKey, 'cryptaf_activity_backup.enc');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -210,7 +216,7 @@ class _BackupScreenState extends State<BackupScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'All exports are fully encrypted client-side using military-grade AES-256 encryption before download. Only your Cryptaf master key can restore these files.',
+                      'Exports use your vault key and AES-256-GCM encryption.',
                       style: GoogleFonts.oxanium(
                           color: Colors.white70, fontSize: 14, height: 1.5),
                     ),
