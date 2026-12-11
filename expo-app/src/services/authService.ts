@@ -16,6 +16,54 @@ export interface UserSecurityState {
   biometricsEnabled: boolean;
 }
 
+const INVALID_SESSION_CODES = new Set([
+  'auth/invalid-refresh-token',
+  'auth/user-token-expired',
+  'auth/user-not-found',
+  'auth/user-disabled',
+  'auth/invalid-user-token',
+  'auth/token-expired',
+]);
+
+export function isInvalidSessionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = String((err as { code?: unknown }).code || '').toLowerCase();
+  if (INVALID_SESSION_CODES.has(code)) return true;
+  const message = String(
+    (err as { message?: unknown }).message || ''
+  ).toLowerCase();
+  return (
+    message.includes('invalid-refresh-token') ||
+    message.includes('user-token-expired') ||
+    message.includes('invalid-user-token') ||
+    message.includes('user-not-found')
+  );
+}
+
+/**
+ * Forces a token refresh and user reload to detect stale persisted sessions
+ * (e.g. after Firebase Auth emulator restart). Signs out and returns false
+ * when the refresh token or user record is no longer valid.
+ */
+export async function validateCurrentSession(user: User): Promise<boolean> {
+  try {
+    await user.getIdToken(true);
+    await reload(user);
+    return true;
+  } catch (err) {
+    if (isInvalidSessionError(err)) {
+      try {
+        await signOutUser();
+      } catch {
+        // Ignore sign-out errors while clearing stale session
+      }
+      return false;
+    }
+    // Preserve session on transient offline/network errors
+    return true;
+  }
+}
+
 export async function signInWithEmail(
   email: string,
   password: string

@@ -78,6 +78,47 @@ class AuthService {
   // Get current user
   User? get currentUser => _auth.currentUser;
 
+  static const Set<String> _invalidSessionCodes = {
+    'invalid-refresh-token',
+    'user-token-expired',
+    'user-not-found',
+    'user-disabled',
+    'invalid-user-token',
+    'token-expired',
+  };
+
+  static bool isInvalidSessionError(Object error) {
+    if (error is FirebaseAuthException) {
+      final code = error.code.toLowerCase();
+      if (_invalidSessionCodes.contains(code)) return true;
+    }
+    final msg = error.toString().toLowerCase();
+    return msg.contains('invalid-refresh-token') ||
+        msg.contains('user-token-expired') ||
+        msg.contains('invalid-user-token') ||
+        msg.contains('user-not-found');
+  }
+
+  /// Validates any persisted Firebase Auth session by forcing a token refresh
+  /// and user reload. Clears stale sessions (e.g. after emulator restart)
+  /// and returns false when the session is invalid.
+  Future<bool> validateCurrentSession() async {
+    final user = _auth.currentUser;
+    if (user == null) return false;
+    try {
+      await user.getIdToken(true);
+      await user.reload();
+      return true;
+    } catch (e) {
+      if (isInvalidSessionError(e)) {
+        debugPrint('[AUTH] Clearing invalid persisted session: $e');
+        await signOut();
+        return false;
+      }
+      return true;
+    }
+  }
+
   // Update display name
   Future<void> updateDisplayName(String name) async {
     try {

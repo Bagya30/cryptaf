@@ -81,6 +81,7 @@ void main() async {
       await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
       FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
       debugPrint('[FIREBASE] Connected to local emulators (demo-cryptaf)');
+      await AuthService().validateCurrentSession();
     } else if (kIsWeb) {
       await Firebase.initializeApp(
         options: const FirebaseOptions(
@@ -299,6 +300,7 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
   }
 
   Future<void> _checkFreshness() async {
+    await _auth.validateCurrentSession();
     final prefs = await SharedPreferences.getInstance();
     final lastActive = prefs.getInt('local_last_active') ?? 0;
     final now = DateTime.now().millisecondsSinceEpoch;

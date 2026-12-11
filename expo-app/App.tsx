@@ -30,8 +30,10 @@ import { PinLockScreen } from './src/screens/PinLockScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import {
   fetchUserSecurityState,
+  isInvalidSessionError,
   signOutUser,
   subscribeAuthChanges,
+  validateCurrentSession,
 } from './src/services/authService';
 import {
   AuthSessionSnapshot,
@@ -83,6 +85,22 @@ export default function App() {
     setSession(loadingSnap);
     setLocalTotpSecret(null);
 
+    if (!(await validateCurrentSession(u))) {
+      if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) {
+        return;
+      }
+      const clearedSnap: AuthSessionSnapshot = {
+        ...createInitialAuthSnapshot(),
+        epoch: sessionRef.current.epoch + 1,
+      };
+      sessionRef.current = clearedSnap;
+      setSession(clearedSnap);
+      setUser(null);
+      setLocalTotpSecret(null);
+      setUnauthRoute('login');
+      return;
+    }
+
     if (!u.emailVerified) {
       return;
     }
@@ -112,6 +130,19 @@ export default function App() {
       setSession(loadedSnap);
     } catch (err: any) {
       if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) {
+        return;
+      }
+      if (isInvalidSessionError(err)) {
+        await signOutUser().catch(() => {});
+        const clearedSnap: AuthSessionSnapshot = {
+          ...createInitialAuthSnapshot(),
+          epoch: sessionRef.current.epoch + 1,
+        };
+        sessionRef.current = clearedSnap;
+        setSession(clearedSnap);
+        setUser(null);
+        setLocalTotpSecret(null);
+        setUnauthRoute('login');
         return;
       }
       const errSnap: AuthSessionSnapshot = {
