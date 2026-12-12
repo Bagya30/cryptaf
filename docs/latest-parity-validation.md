@@ -39,4 +39,4 @@ $env:EXPO_PUBLIC_ALLOW_ISOLATED_CLOUDINARY_IN_EMULATOR = 'false'
 npx expo start --go --lan --port 8096
 ```
 
-The backend is shared for authentication and encrypted Firestore records. Flutter demo mode blocks Cloudinary writes and expiry email requests. Expo's isolated file adapter is device-local, so a new upload cannot be carried across clients in this environment. Use the synthetic CI fixtures for cross-client file envelope verification. Real provider and device sharing checks still require approved staging.
+The backend is shared for authentication and encrypted Firestore records. Flutter demo mode blocks Cloudinary writes, login and expiry email requests, and the external login IP lookup. Expo's isolated file adapter is device-local, so a new upload cannot be carried across clients in this environment. Use the synthetic CI fixtures for cross-client file envelope verification. Real provider and device sharing checks still require approved staging.

@@ -266,6 +266,7 @@ class LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _sendLockoutEmail(String userEmail) async {
+    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
     try {
       await http
           .post(
@@ -292,6 +293,7 @@ class LoginScreenState extends State<LoginScreen> {
 
 
   Future<void> _sendLoginAlertEmail(String userEmail) async {
+    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
     try {
       final now = DateTime.now();
       final timeStr =
@@ -323,6 +325,7 @@ class LoginScreenState extends State<LoginScreen> {
 
   Future<void> _sendSuspiciousLoginEmail(
       String userEmail, String ip, String timeStr) async {
+    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
     try {
       final message =
           "New device or location detected on your Cryptaf account. IP: $ip. Time: $timeStr. If this wasn't you, secure your account immediately.";
@@ -352,15 +355,17 @@ class LoginScreenState extends State<LoginScreen> {
   Future<void> _handlePostLogin(String uid, String userEmail,
       {required bool usedLegacyTotp}) async {
     String ipAddress = 'Unknown IP';
-    try {
-      final res = await http
-          .get(Uri.parse('https://api.ipify.org?format=json'))
-          .timeout(const Duration(seconds: 5));
-      if (res.statusCode == 200) {
-        ipAddress = jsonDecode(res.body)['ip'] ?? 'Unknown IP';
+    if (!(const bool.fromEnvironment('USE_FIREBASE_EMULATOR'))) {
+      try {
+        final res = await http
+            .get(Uri.parse('https://api.ipify.org?format=json'))
+            .timeout(const Duration(seconds: 5));
+        if (res.statusCode == 200) {
+          ipAddress = jsonDecode(res.body)['ip'] ?? 'Unknown IP';
+        }
+      } catch (e) {
+        debugPrint('Failed to fetch IP: $e');
       }
-    } catch (e) {
-      debugPrint('Failed to fetch IP: $e');
     }
 
     const String deviceInfo =
