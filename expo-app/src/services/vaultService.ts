@@ -33,6 +33,7 @@ export interface StorageAdapter {
   ): Promise<StorageUploadResult>;
   downloadEncryptedBytes(downloadUrl: string): Promise<Uint8Array>;
   deleteOrphanedBlob?(publicId: string): Promise<void>;
+  commitEncryptedRecord?(uid: string, id: string, record: Record<string, unknown>): Promise<string>;
 }
 
 /**
@@ -246,6 +247,9 @@ export async function prepareAndUploadEncryptedFile(params: {
   };
 
   try {
+    if (storage.commitEncryptedRecord) {
+      return await storage.commitEncryptedRecord(uid, uploaded.publicId, recordPayload);
+    }
     if (writeRecord) {
       return await writeRecord(recordPayload);
     }
@@ -502,11 +506,25 @@ export async function fetchUserVaultFiles(
   return [...records.values()];
 }
 
+async function brokerTransition(uid: string, fileId: string, action: string): Promise<boolean> {
+  const { db, auth } = getFirebaseServices();
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error('Vault session changed.');
+  const [active, trash] = await Promise.all([
+    getDocFromServer(doc(db, 'users', uid, 'files', fileId)),
+    getDocFromServer(doc(db, 'users', uid, 'trash', fileId)),
+  ]);
+  if (![active, trash].some(snapshot => typeof snapshot.data()?.brokerAssetId === 'string')) return false;
+  const { callVaultBroker } = await import('./cloudinaryService');
+  await callVaultBroker(uid, { action, id: fileId });
+  return true;
+}
+
 export async function softDeleteVaultFile(
   uid: string,
   fileId: string,
   deleted: boolean
 ): Promise<void> {
+  if (await brokerTransition(uid, fileId, deleted ? 'trash' : 'restore')) return;
   const { db } = getFirebaseServices();
   if (!db) throw new Error('Firestore is unavailable.');
   const active = doc(db, 'users', uid, 'files', fileId);
@@ -536,6 +554,7 @@ export async function permanentlyDeleteVaultFile(
   uid: string,
   fileId: string
 ): Promise<void> {
+  if (await brokerTransition(uid, fileId, 'delete')) return;
   const { db } = getFirebaseServices();
   if (!db) throw new Error('Firestore is unavailable.');
   const active = doc(db, 'users', uid, 'files', fileId);

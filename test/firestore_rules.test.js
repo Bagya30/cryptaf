@@ -583,3 +583,15 @@ test('clients cannot access server-only asset and share state', async () => {
     await assertFails(record.set({ state: 'active' }));
   }
 });
+
+test('broker-owned metadata cannot be forged or moved directly by the owner', async () => {
+  const path = 'users/broker-owner/files/broker-file';
+  await testEnv.withSecurityRulesDisabled(context => context.firestore().doc(path)
+    .set({ brokerAssetId: 'trusted', schemaVersion: 2, deleted: false }));
+  const db = testEnv.authenticatedContext('broker-owner').firestore();
+  await assertSucceeds(db.doc(path).get());
+  await assertFails(db.doc(path).update({ deleted: true }));
+  await assertFails(db.doc(path).delete());
+  await assertFails(db.doc('users/broker-owner/trash/broker-file')
+    .set({ brokerAssetId: 'trusted', deleted: true }));
+});
