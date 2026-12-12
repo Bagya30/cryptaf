@@ -28,6 +28,21 @@ void main() {
       legacyKey: () => legacy,
     );
     expect(values['encryptedContent'], 'fixture body');
+    expect((await ref.get()).data()!['cryptoVersion'], isNull);
+    await db.doc('users/$uid/privateInheritanceKeys/cutoverPolicy').set({
+      'schemaVersion': 1,
+      'compatibleReaders': true,
+      'migratePersonalRecords': true,
+    });
+    final converted = await readAndMigratePersonalRecord(
+      ref,
+      uid: uid,
+      rootDEK: root,
+      fields: fields,
+      auth: auth,
+      legacyKey: () => legacy,
+    );
+    expect(converted['encryptedContent'], 'fixture body');
     final migrated = (await ref.get()).data()!;
     expect(migrated['cryptoVersion'], 2);
     expect(migrated.containsKey('title'), isFalse);

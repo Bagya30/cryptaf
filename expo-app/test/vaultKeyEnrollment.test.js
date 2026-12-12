@@ -11,6 +11,8 @@ const {
 
 const owner = 'test-owner';
 const path = ['users', owner, 'privateInheritanceKeys', 'rootBundle'].join('/');
+const policyPath = ['users', owner, 'privateInheritanceKeys', 'cutoverPolicy'].join('/');
+const enabledPolicy = { schemaVersion: 1, compatibleReaders: true, mutateRootCredentials: true };
 const password = 'Synthetic test passphrase';
 const oldPhrase = 'vault anchor shield legacy cipher token';
 const db = {};
@@ -186,6 +188,7 @@ test('does not treat a pending local deletion as confirmed server absence', asyn
 });
 
 async function seedLegacyBundle() {
+  documents.set(policyPath, enabledPolicy);
   const seeded = await createUserKeyBundle(password, oldPhrase);
   documents.set(path, { ...seeded.bundle, enrolledAt: serverTime, preserve: { fixture: true } });
   return seeded;
@@ -293,12 +296,14 @@ test('rotation stops when the active account changes', async () => {
 
 test('enrollment, rotation and password change honor exact passphrase bytes', async () => {
   documents.clear();
-  const originalPassword = '  Vault synthetic password  ';
+  documents.set(policyPath, enabledPolicy);
+  const originalPassword = '  Vault synthetic café password  ';
   const newPassword = '  Another synthetic vault password ';
   const { bundle, rootDEKBase64 } = await session.enrollUserKeyBundle(
     owner, originalPassword, session.generateVaultRecoveryPhrase(), true
   );
   await assert.rejects(rotate(bundle, { masterPassword: originalPassword.trim() }));
+  await assert.rejects(rotate(bundle, { masterPassword: originalPassword.normalize('NFD') }));
   const rotated = await rotate(bundle, { masterPassword: originalPassword });
   const changed = await session.changeVaultRootPassword({
     uid: owner,
@@ -308,4 +313,15 @@ test('enrollment, rotation and password change honor exact passphrase bytes', as
   });
   assert.equal(await session.unlockUserRootKey(changed, newPassword, 'password'), rootDEKBase64);
   await assert.rejects(session.unlockUserRootKey(changed, newPassword.trim(), 'password'));
+});
+
+
+test('missing or incompatible rollout policy preserves the existing bundle', async () => {
+  const { bundle } = await seedLegacyBundle();
+  const existing = structuredClone(documents.get(path));
+  for (const policy of [undefined, { ...enabledPolicy, compatibleReaders: false }]) {
+    documents.set(policyPath, policy);
+    await assert.rejects(rotate(bundle), { name: 'VaultKeyCutoverPendingError' });
+    assert.deepEqual(documents.get(path), existing);
+  }
 });

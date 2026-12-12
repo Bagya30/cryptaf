@@ -33,6 +33,26 @@ export class VaultKeyBundleConflictError extends Error {
   }
 }
 
+export class VaultKeyCutoverPendingError extends Error {
+  constructor() {
+    super('Vault credential changes require a compatibility update. Existing credentials still work.');
+    this.name = 'VaultKeyCutoverPendingError';
+  }
+}
+
+function permitsCredentialChange(data: Record<string, unknown> | undefined): boolean {
+  return data?.schemaVersion === 1 &&
+    data.compatibleReaders === true && data.mutateRootCredentials === true;
+}
+
+export async function canChangeVaultCredentials(uid: string): Promise<boolean> {
+  requireAccount(uid);
+  const { db } = getFirebaseServices();
+  if (!db) throw new Error('Firestore is unavailable.');
+  const policy = await getDocFromServer(doc(db, 'users', uid, 'privateInheritanceKeys', 'cutoverPolicy'));
+  return !policy.metadata.hasPendingWrites && permitsCredentialChange(policy.data());
+}
+
 export function generateVaultRecoveryPhrase(): string {
   return crypto.generateDEK().replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
@@ -171,8 +191,11 @@ async function commitVaultKeyUpdate(
   if (!db) throw new Error('Firestore is unavailable.');
 
   const bundleRef = doc(db, 'users', uid, 'privateInheritanceKeys', ROOT_BUNDLE_DOC);
+  const policyRef = doc(db, 'users', uid, 'privateInheritanceKeys', 'cutoverPolicy');
   return runTransaction(db, async (transaction) => {
     requireAccount(uid);
+    const policy = await transaction.get(policyRef);
+    if (!permitsCredentialChange(policy.data())) throw new VaultKeyCutoverPendingError();
     const snapshot = await transaction.get(bundleRef);
     requireAccount(uid);
     const fresh = snapshot.exists() ? parseKeyBundle(snapshot.data()) : undefined;

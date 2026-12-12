@@ -85,6 +85,10 @@ async function run() {
     throw new Error('Start the dedicated loopback vault-key emulator harness first.');
   }
 
+  const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
+  const testEnv = await initializeTestEnvironment({
+    projectId: project, firestore: { host: '127.0.0.1', port: 19875 },
+  });
   const owner = isolatedClient('vault-owner');
   const second = isolatedClient('vault-owner-second-device');
   const other = isolatedClient('vault-other-account');
@@ -116,6 +120,16 @@ async function run() {
     await assert.rejects(rotate(owner, firstPhrase, { savedOffline: false }));
     await assert.rejects(rotate(owner, firstPhrase, { masterPassword: 'wrong value' }));
     assert.deepEqual(await owner.vault.fetchUserKeyBundle(user.uid), original);
+    const cutoverPath = 'users/' + user.uid + '/privateInheritanceKeys/cutoverPolicy';
+    const policy = { schemaVersion: 1, compatibleReaders: true, migratePersonalRecords: true,
+      migratePins: true, mutateRootCredentials: true };
+    await assert.rejects(rotate(owner, firstPhrase), { name: 'VaultKeyCutoverPendingError' });
+    await assert.rejects(setDoc(doc(owner.db, cutoverPath), policy), { code: 'permission-denied' });
+    await assert.rejects(setDoc(ref, { ...previous.bundle, recoverySalt: 'stale-client' }), {
+      code: 'permission-denied',
+    });
+    await testEnv.withSecurityRulesDisabled((context) => context.firestore().doc(cutoverPath).set(policy));
+
 
     await assert.rejects(owner.vault.enrollUserKeyBundle(user.uid, password, firstPhrase, true));
     const races = await Promise.allSettled([rotate(owner, firstPhrase), rotate(second, secondPhrase)]);
@@ -136,10 +150,10 @@ async function run() {
     const noteRef = doc(owner.db, 'users', user.uid, 'notes', 'legacy-note');
     const noteTitle = 'Fixture label';
     const noteContent = 'Fixture content';
-    await setDoc(noteRef, {
+    await testEnv.withSecurityRulesDisabled((context) => context.firestore().doc(noteRef.path).set({
       title: crypto.encryptString(noteTitle, legacyKey),
       content: crypto.encryptString(noteContent, legacyKey),
-    });
+    }));
     const legacyNote = (await getDocFromServer(noteRef)).data();
     const bridge = runFlutter({
       password, legacyPhrase, rotatedPhrase, rootDEKBase64: previous.rootDEKBase64,
@@ -166,6 +180,13 @@ async function run() {
     assert.equal(note.content, undefined);
     assert.equal(decryptFieldV2(note.encryptedTitle, previous.rootDEKBase64), noteTitle);
     assert.equal(decryptFieldV2(note.encryptedContent, previous.rootDEKBase64), noteContent);
+    await assert.rejects(setDoc(noteRef, legacyNote), { code: 'permission-denied' });
+    const profile = doc(owner.db, 'users', user.uid);
+    const verifier = 'pbkdf2_sha256:' + 'A'.repeat(22) + '==:' + 'A'.repeat(43) + '=';
+    await setDoc(profile, { pinHash: verifier });
+    await assert.rejects(setDoc(profile, { vaultPin: 'legacy' }), { code: 'permission-denied' });
+    assert.equal((await getDocFromServer(profile)).data().pinHash, verifier);
+
     console.log('PASS: Flutter-prepared migration survives interruption and Expo reads committed v2 fields');
 
     const flutterRef = doc(other.db, 'users', otherUser.uid, 'privateInheritanceKeys', 'rootBundle');
@@ -195,6 +216,7 @@ async function run() {
     console.log('PASS: Two real Firestore clients racing enrollment preserve the single committed bundle');
   } finally {
     await Promise.all([deleteApp(owner.app), deleteApp(second.app), deleteApp(other.app)]);
+    await testEnv.cleanup();
   }
 }
 run().catch((error) => {

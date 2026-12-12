@@ -13,11 +13,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import {
+  canChangeVaultCredentials,
   changeVaultRootPassword,
   fetchUserKeyBundle,
   generateVaultRecoveryPhrase,
   rotateVaultRecoveryPhrase,
   VaultKeyBundleConflictError,
+  VaultKeyCutoverPendingError,
 } from '../services/vaultKeySessionService';
 import { UserKeyBundle } from '../services/userKeyMigrationService';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
@@ -74,6 +76,7 @@ export const SecuritySettingsScreen: React.FC<Props> = ({
 
   const handleChangeRootPassword = () => runAction('password', async () => {
     try {
+      if (!await canChangeVaultCredentials(uid)) throw new VaultKeyCutoverPendingError();
       const current = await fetchUserKeyBundle(uid);
       if (current.state !== 'ready') {
         throw new Error('Vault key unavailable.');
@@ -93,6 +96,7 @@ export const SecuritySettingsScreen: React.FC<Props> = ({
       if (!mounted.current) return;
       Alert.alert(
         'Could Not Update Passphrase',
+        error instanceof VaultKeyCutoverPendingError ? error.message :
         error instanceof VaultKeyBundleConflictError
           ? 'The vault key changed on another device. Try again.'
           : 'Check your current passphrase and connection and try again.'
@@ -102,15 +106,17 @@ export const SecuritySettingsScreen: React.FC<Props> = ({
 
   const prepareRecovery = () => runAction('prepareRecovery', async () => {
     try {
+      if (!await canChangeVaultCredentials(uid)) throw new VaultKeyCutoverPendingError();
       const current = await fetchUserKeyBundle(uid);
       if (current.state !== 'ready') {
         throw new Error('Vault key unavailable.');
       }
       if (!mounted.current) return;
       setRecovery({ bundle: current.bundle, phrase: generateVaultRecoveryPhrase() });
-    } catch {
+    } catch (error) {
       if (mounted.current) {
-        Alert.alert('Recovery Phrase Unavailable', 'Check your connection and try again.');
+        Alert.alert('Recovery Phrase Unavailable', error instanceof VaultKeyCutoverPendingError
+          ? error.message : 'Check your connection and try again.');
       }
     }
   });
@@ -134,6 +140,7 @@ export const SecuritySettingsScreen: React.FC<Props> = ({
         if (!mounted.current) return;
         Alert.alert(
           'Could Not Confirm Replacement',
+          error instanceof VaultKeyCutoverPendingError ? error.message :
           error instanceof VaultKeyBundleConflictError
             ? 'The vault key changed on another device. Verify your current recovery phrase before starting again.'
             : 'Keep both phrases until you verify which one opens your vault. Check your passphrase and connection before trying again.'

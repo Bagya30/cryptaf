@@ -148,7 +148,11 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
         );
       }
     } catch (e) {
-      setState(() => _errorMsg = 'Failed to save will: $e');
+      if (mounted) {
+        setState(() => _errorMsg = e is FirebaseException && e.code == 'permission-denied'
+            ? 'Changes require a compatibility update. Your stored will is unchanged.'
+            : 'Could not save the will. Try again when online.');
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }

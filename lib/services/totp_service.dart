@@ -1,12 +1,25 @@
 import 'dart:math';
 import 'package:otp/otp.dart';
+import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 
 class TOTPService {
+  String openLegacySeed(String ciphertext, String legacyKey) {
+    final seed = PersonalVaultCryptoHelper().decryptField(
+      legacyCiphertext: ciphertext,
+      legacyMasterKeyBase64: legacyKey,
+    );
+    if (!RegExp(r'^[A-Z2-7]{16,128}$').hasMatch(seed)) {
+      throw const FormatException('Invalid authenticator seed.');
+    }
+    return seed;
+  }
+
   // Generate TOTP secret key for user (base32 encoded)
   String generateTOTPSecret() {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     final rnd = Random.secure();
-    return List.generate(32, (index) => chars[rnd.nextInt(chars.length)]).join();
+    return List.generate(32, (index) => chars[rnd.nextInt(chars.length)])
+        .join();
   }
 
   // Generate QR code data for Google Authenticator

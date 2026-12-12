@@ -1,8 +1,26 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/totp_service.dart';
 import 'package:otp/otp.dart';
 
 void main() {
+  test(
+      'legacy seed reader rejects malformed stored data and preserves valid seeds',
+      () {
+    final crypto = CryptoService();
+    final key = crypto.generateDEK();
+    final service = TOTPService();
+    const fixture = 'JBSWY3DPEHPK3PXP';
+    final wrapped = crypto.encryptString(fixture, key);
+    expect(service.openLegacySeed(wrapped, key), fixture);
+    expect(() => service.openLegacySeed('not encrypted', key),
+        throwsFormatException);
+    expect(
+        () =>
+            service.openLegacySeed(crypto.encryptString('bad-seed', key), key),
+        throwsFormatException);
+  });
+
   group('TOTPService Verification Tests', () {
     late TOTPService totpService;
     late String secret;

@@ -52,6 +52,9 @@ $config = @{
 $configPath = Join-Path $scratch 'firebase.json'
 [IO.File]::WriteAllText($configPath, $config)
 $command = '"{0}" "{1}"' -f $nodePath, $runner
+$previousModulePath = $env:NODE_PATH
+$toolsModules = (Resolve-Path -LiteralPath (Join-Path (Split-Path -Parent $cliPath) '../../..')).Path
+$env:NODE_PATH = $toolsModules
 $previousProject = $env:CRYPTAF_VAULT_TEST_PROJECT
 $env:CRYPTAF_VAULT_TEST_PROJECT = $project
 
@@ -62,4 +65,5 @@ try {
 } finally {
   Pop-Location
   $env:CRYPTAF_VAULT_TEST_PROJECT = $previousProject
+  $env:NODE_PATH = $previousModulePath
 }

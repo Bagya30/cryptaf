@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cryptaf/services/vault_cutover_policy.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -37,6 +38,14 @@ Future<Map<String, String>> readAndMigratePersonalRecord(
       throw StateError('Vault session changed.');
     }
     if (result.updates.isNotEmpty) {
+      final policy =
+          await transaction.get(vaultCutoverPolicy(reference.firestore, uid));
+      if (!permitsVaultCutover(policy.data(), 'migratePersonalRecords')) {
+        return result.plaintext;
+      }
+      if (signedIn.currentUser?.uid != uid) {
+        throw StateError('Vault session changed.');
+      }
       transaction.update(reference, {
         ...result.updates,
         for (final entry in fields.entries)

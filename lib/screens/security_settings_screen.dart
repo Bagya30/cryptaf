@@ -5,6 +5,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/totp_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
+import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:cryptaf/services/vault_pin_store.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
@@ -450,13 +452,19 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
                   try {
                     final uid = FirebaseAuth.instance.currentUser?.uid;
                     if (uid != null) {
-                      final encDuress = _crypto.encryptString(
-                          passwordController.text, _crypto.masterAppKey);
+                      final root = await unlockUserVault(context, uid);
+                      if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+                      if (root == null) {
+                        setDialogState(() => isSaving = false);
+                        return;
+                      }
+                      final encDuress = PersonalVaultCryptoHelper(_crypto)
+                          .encryptFieldV2(passwordController.text, root);
                       await FirebaseFirestore.instance
                           .collection('users')
                           .doc(uid)
                           .set({
-                        'duressPassword': encDuress,
+                        'duressCredentialV2': encDuress,
                       }, SetOptions(merge: true));
 
                       if (mounted) {
@@ -468,7 +476,7 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                               content:
-                                  Text('Duress password set successfully!'),
+                                  Text('Duress credential saved. Automatic duress response requires a trusted service.'),
                               backgroundColor: Colors.greenAccent),
                         );
                       }
@@ -1558,7 +1566,7 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
                                   fontWeight: FontWeight.w600,
                                   fontSize: 16)),
                           subtitle: const Text(
-                              'Set a secondary login password for duress safety',
+                              'Store a duress credential for future response setup',
                               style: TextStyle(
                                   color: Colors.white54, fontSize: 13)),
                           trailing: const Icon(Icons.chevron_right,

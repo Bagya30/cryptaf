@@ -100,21 +100,32 @@ class PinLockScreenState extends State<PinLockScreen> {
   Future<void> _loadSavedPin() async {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final profile = FirebaseFirestore.instance.collection('users').doc(uid);
-        final doc = await profile.get();
-        if (doc.exists) {
-          final data = doc.data()!;
-          savedPinVerifier = VaultPinStore.readVerifier(data);
-          final encPin = data['vaultPin'];
-          if (savedPinVerifier == null &&
-              encPin is String &&
-              encPin.isNotEmpty) {
-            final crypto = CryptoService();
-            savedPin = crypto.decryptString(encPin, crypto.masterAppKey);
-            _legacyCiphertext = encPin;
-            _pinStore = VaultPinStore(profile);
+      if (uid == null) throw StateError('Sign in before checking your PIN.');
+      final profile = FirebaseFirestore.instance.collection('users').doc(uid);
+      final doc = await profile.get(const GetOptions(source: Source.server));
+      if (FirebaseAuth.instance.currentUser?.uid != uid ||
+          doc.metadata.hasPendingWrites) {
+        throw StateError('PIN state could not be confirmed.');
+      }
+      final data = doc.data();
+      if (data != null) {
+        savedPinVerifier = VaultPinStore.readVerifier(data);
+        if (data['pinHash'] != null && savedPinVerifier == null) {
+          throw const FormatException('Invalid PIN verifier.');
+        }
+        final encPin = data['vaultPin'];
+        if (savedPinVerifier == null && encPin != null) {
+          if (encPin is! String || encPin.isEmpty) {
+            throw const FormatException('Invalid PIN.');
           }
+          final crypto = CryptoService();
+          final pin = crypto.decryptString(encPin, crypto.masterAppKey);
+          if (!RegExp(r'^[0-9]{4}$').hasMatch(pin)) {
+            throw const FormatException('Invalid PIN.');
+          }
+          savedPin = pin;
+          _legacyCiphertext = encPin;
+          _pinStore = VaultPinStore(profile);
         }
       }
       hasCustomPin =
@@ -130,20 +141,18 @@ class PinLockScreenState extends State<PinLockScreen> {
           Navigator.pop(context);
         }
       }
-    } catch (e) {
-      savedPin = '';
-      hasCustomPin = false;
-      if (mounted) {
-        setState(() {});
-        if (!hasCustomPin) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content:
-                    Text('No PIN set. Please set a PIN in Security Settings.')),
-          );
-          Navigator.pop(context);
-        }
-      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        savedPin = null;
+        savedPinVerifier = null;
+        hasCustomPin = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text(
+            'Could not verify your PIN settings. The vault is still locked.'),
+        action: SnackBarAction(label: 'Retry', onPressed: _loadSavedPin),
+      ));
     }
   }
 

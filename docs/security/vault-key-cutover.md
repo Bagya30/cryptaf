@@ -68,3 +68,24 @@ The launcher reserves separate loopback ports, copies the current rules to a tem
 The Expo test uses the production key session service with real Firebase client SDK transactions. The Flutter test receives serialized emulator snapshots and exercises the production key unlock, enrollment and migration preparation code in the Flutter test VM. The Node harness writes the verified Flutter outputs to the emulator and tests the resulting records through Expo. The Flutter widget stack is outside the live emulator coverage. Physical-device onboarding and recovery remain release checks.
 
 Enter vault passphrases exactly as stored on either client. Earlier Expo enrollment trimmed outer whitespace before storing the password-derived wrapper, so those users should enter the previously stored text without those outer spaces. There is no recovery-key or legacy cipher fallback after a GCM authentication error.
+
+
+## Implemented activation boundary
+
+The owner may read `users/{uid}/privateInheritanceKeys/cutoverPolicy`. Firestore clients cannot write or delete it. It is absent by default. A trusted operator or service must author numeric `schemaVersion: 1`, boolean `compatibleReaders: true`, and enable the capabilities independently:
+
+| Capability | Effect |
+| --- | --- |
+| `migratePersonalRecords` | Allows a verified legacy conversion in the same Firestore transaction that reads policy. Existing records retain their legacy ciphertext before activation, and version-2 updates cannot be downgraded to legacy. |
+| `migratePins` | Allows storing the salted verifier and eliminating the legacy PIN together. Older clients cannot replace a canonical verifier with legacy ciphertext through a profile update. |
+| `mutateRootCredentials` | Allows transactional changes to either the password or the recovery wrapper. Root creation remains create-only. Updates that also replace other fields are refused. |
+
+PIN settings and Expo wrapper changes report when the compatibility update is required. Existing records and wrappers remain readable under the previously valid credentials. New Flutter duress settings use a per-user authenticated envelope and retain historical `duressPassword` as-is. No automated action currently consumes either field. Old TOTP and recovery data stays readable. Interactive Flutter email and Google sign-in account for the configured legacy TOTP factor, and a missing or malformed seed does not unlock the app. That local prompt cannot establish account-level MFA for existing tokens, modified apps or remembered sessions.
+
+### Trusted infrastructure and production authorization still required
+
+- Restrict and audit the service account that can write cutover policies. Record independently verified supported-client capabilities and enrollment progress. Do not derive trust from an app-supplied version or a user-controlled profile field. The same authenticated token can currently authorize an older client. Before removing a legacy PIN or changing formats, require a trusted upgrade/step-up mechanism for protected access or constrain older builds by a verified rollout. Account deletion, recovery, and direct API access also need a trusted lifecycle gate.
+- Replace the shared-key TOTP writer after approving the identity provider capability and operational cost. Register a verified factor, check it against a server-side challenge with replay and attempt controls, and authorize protected access only with trusted MFA evidence. Provide recent reauthentication, account recovery, Google sign-in and cross-device flows. Firebase's documented platform capabilities differ, so qualify the intended TOTP path on every supported platform before activation. [Firebase Flutter MFA prerequisites](https://firebase.google.com/docs/auth/flutter/multi-factor) · [Firebase TOTP and Identity Platform prerequisites](https://firebase.google.com/docs/auth/web/totp-mfa)
+- Keep legacy profile recovery writers and readers until observed legacy formats, vault-password resets, archived artifacts, and interrupted migrations have a verified recovery path. Retire them after a trusted inventory and mixed-client rehearsal demonstrate preserved access. Distribute no legacy decryption key to new builds after that cutover. Do not substitute the old profile recovery phrase for root-bundle recovery.
+- Define an authenticated duress response contract and a carefully controlled trusted service before claiming any secondary-login behavior. No automatic response or migration of old duress credentials is enabled here.
+- Retain a reader-capable rollback build and rehearse rollback before enabling each capability. Do not roll back by writing legacy ciphertext over already migrated records. A copied old recovery bundle remains subject to the old recovery credential.
