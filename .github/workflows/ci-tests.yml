@@ -264,7 +264,7 @@ jobs:
           exit $EXIT_CODE
 
       - name: Run provider handler and artifact guards
-        run: node --test test/assistant_handler.test.js test/check-web-artifact.test.js
+        run: node --test test/assistant_handler.test.js test/check-web-artifact.test.js test/cloudinary_authorization.test.js test/external_share_authorization.test.js
 
       - name: Run Emergency Audit and Document Expiry Tests
         run: node --test test/audit-emergency-deadlines.test.js test/document_expiry_compat.test.js
@@ -362,7 +362,7 @@ jobs:
           npm test
 
       - name: Run Phase 7 Live Emulator Integration
-        run: npx firebase emulators:exec --only auth,firestore --project demo-cryptaf "node expo-app/test/phase7.integration.test.js"
+        run: npx firebase emulators:exec --only auth,firestore --project demo-cryptaf "node expo-app/test/phase7.integration.test.js && node test/vault_broker.integration.js"
 
       - name: Set up Flutter SDK for file compatibility tests
         uses: subosito/flutter-action@v2
