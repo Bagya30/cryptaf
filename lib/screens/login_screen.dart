@@ -850,9 +850,10 @@ class LoginScreenState extends State<LoginScreen> {
           ),
           TextButton(
             onPressed: () async {
-              if (resetEmailController.text.isNotEmpty) {
+              final resetEmail = resetEmailController.text.trim();
+              if (resetEmail.isNotEmpty) {
                 try {
-                  await _auth.sendPasswordResetEmail(resetEmailController.text);
+                  await _auth.sendPasswordResetEmail(resetEmail);
                   if (!mounted) return;
                   // ignore: use_build_context_synchronously
                   Navigator.pop(context);
@@ -861,7 +862,7 @@ class LoginScreenState extends State<LoginScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                          'Password reset email sent to ${resetEmailController.text}'),
+                          'If an email/password account exists for $resetEmail, a password reset link has been sent. Google-only accounts must first set a password in Security Settings.'),
                       backgroundColor: const Color(0xFFC9A84C),
                     ),
                   );

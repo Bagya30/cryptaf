@@ -503,35 +503,287 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
     );
   }
 
-  void _showChangePasswordDialog(BuildContext context) {
+  void _showLinkPasswordDialog(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
-    final isGoogleOrPasskey =
-        user?.providerData.any((p) => p.providerId != 'password') ?? false;
+    final email = user?.email?.trim() ?? '';
+    if (user == null || email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No authenticated email found for this account.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
 
-    if (isGoogleOrPasskey) {
-      showDialog(
-        context: context,
-        builder: (context) => AlertDialog(
+    final TextEditingController newPassController = TextEditingController();
+    final TextEditingController confirmPassController = TextEditingController();
+    bool isLinking = false;
+    String errorMsg = '';
+    double strength = 0.0;
+    Color strengthColor = Colors.redAccent;
+    bool obscureNew = true;
+    bool obscureConfirm = true;
+
+    void calculateStrength(String pass) {
+      double s = 0.0;
+      if (pass.length >= 8) s += 0.25;
+      if (pass.contains(RegExp(r'[A-Z]'))) s += 0.25;
+      if (pass.contains(RegExp(r'[0-9]'))) s += 0.25;
+      if (pass.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'))) s += 0.25;
+
+      Color c = Colors.redAccent;
+      if (s == 0.5) c = Colors.orangeAccent;
+      if (s == 0.75) c = Colors.yellowAccent;
+      if (s == 1.0) c = Colors.greenAccent;
+
+      strength = s;
+      strengthColor = c;
+    }
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
           backgroundColor: const Color(0xFF0A0A0A),
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
               side: const BorderSide(color: Colors.white12)),
-          title: const Text('Change Master Password',
+          title: const Text('Set Cryptaf Login Password',
               style:
                   TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          content: const Text(
-            'Password change not available for Google accounts. Please use Google account settings.',
-            style: TextStyle(color: Colors.white70),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Link an email/password credential to $email so you can also sign in on Expo Go. Your UID, vault records, nominees, security settings, and vault encryption key remain unchanged.',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(height: 16),
+                const Text('New Password',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: newPassController,
+                  obscureText: obscureNew,
+                  onChanged: (val) =>
+                      setDialogState(() => calculateStrength(val)),
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    hintText: 'Enter new password',
+                    hintStyle: const TextStyle(color: Colors.white24),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.05),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                          obscureNew ? Icons.visibility_off : Icons.visibility,
+                          color: Colors.white54),
+                      onPressed: () =>
+                          setDialogState(() => obscureNew = !obscureNew),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: strength,
+                    backgroundColor: Colors.white12,
+                    color: strengthColor,
+                    minHeight: 6,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Password Strength: ',
+                        style: TextStyle(color: Colors.white54, fontSize: 11)),
+                    Text(
+                      strength <= 0.25
+                          ? 'Weak'
+                          : strength <= 0.5
+                              ? 'Fair'
+                              : strength <= 0.75
+                                  ? 'Good'
+                                  : 'Strong',
+                      style: TextStyle(
+                          color: strengthColor,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Text('Confirm New Password',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: confirmPassController,
+                  obscureText: obscureConfirm,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    hintText: 'Re-enter new password',
+                    hintStyle: const TextStyle(color: Colors.white24),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.05),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                          obscureConfirm
+                              ? Icons.visibility_off
+                              : Icons.visibility,
+                          color: Colors.white54),
+                      onPressed: () => setDialogState(
+                          () => obscureConfirm = !obscureConfirm),
+                    ),
+                  ),
+                ),
+                if (errorMsg.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(errorMsg,
+                      style: const TextStyle(
+                          color: Colors.redAccent, fontSize: 13)),
+                ],
+                const SizedBox(height: 24),
+                GradientButton(
+                  text: 'Re-authenticate & Link Password',
+                  isLoading: isLinking,
+                  onPressed: () async {
+                    if (newPassController.text.length < 8 || strength < 0.75) {
+                      setDialogState(() => errorMsg =
+                          'Choose a stronger password (8+ chars with uppercase, number, or symbol).');
+                      return;
+                    }
+                    if (newPassController.text != confirmPassController.text) {
+                      setDialogState(
+                          () => errorMsg = 'New passwords do not match.');
+                      return;
+                    }
+
+                    setDialogState(() {
+                      isLinking = true;
+                      errorMsg = '';
+                    });
+
+                    try {
+                      if (kIsWeb) {
+                        final googleProvider = GoogleAuthProvider();
+                        googleProvider.addScope('email');
+                        await user.reauthenticateWithPopup(googleProvider);
+                      } else {
+                        final lastSignIn = user.metadata.lastSignInTime;
+                        final isRecent = lastSignIn != null &&
+                            DateTime.now().difference(lastSignIn) <=
+                                const Duration(minutes: 5);
+                        if (!isRecent) {
+                          throw FirebaseAuthException(
+                            code: 'requires-recent-login',
+                            message:
+                                'Please sign out and sign back in with Google before linking a password.',
+                          );
+                        }
+                      }
+
+                      final credential = EmailAuthProvider.credential(
+                        email: email,
+                        password: newPassController.text,
+                      );
+                      await user.linkWithCredential(credential);
+                      await user.reload();
+
+                      if (mounted) {
+                        setState(() {});
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext);
+                        }
+                        // ignore: use_build_context_synchronously
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                                'Cryptaf login password linked! You can now sign in on Expo Go with your email and this password.'),
+                            backgroundColor: Colors.greenAccent,
+                          ),
+                        );
+                      }
+                    } on FirebaseAuthException catch (e) {
+                      String msg;
+                      switch (e.code) {
+                        case 'credential-already-in-use':
+                        case 'email-already-in-use':
+                          msg =
+                              'This email credential is already linked to another account. Cannot link without creating a conflict.';
+                          break;
+                        case 'requires-recent-login':
+                          msg =
+                              'Recent authentication is required. Please complete Google sign-in verification and try again.';
+                          break;
+                        case 'user-mismatch':
+                          msg =
+                              'Re-authenticated with a different Google account. Please select the Google account matching $email.';
+                          break;
+                        case 'popup-closed-by-user':
+                        case 'cancelled-popup-request':
+                          msg =
+                              'Google re-authentication was cancelled before linking.';
+                          break;
+                        case 'weak-password':
+                          msg =
+                              'Password is too weak. Choose a stronger password.';
+                          break;
+                        default:
+                          msg = e.message ??
+                              'Failed to link password (${e.code}).';
+                      }
+                      setDialogState(() {
+                        isLinking = false;
+                        errorMsg = msg;
+                      });
+                    } catch (e) {
+                      setDialogState(() {
+                        isLinking = false;
+                        errorMsg =
+                            'Failed to link password: ${e.toString().split(']').last.trim()}';
+                      });
+                    }
+                  },
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: isLinking ? null : () => Navigator.pop(dialogContext),
               child:
-                  const Text('Close', style: TextStyle(color: Colors.white54)),
+                  const Text('Cancel', style: TextStyle(color: Colors.white54)),
             ),
           ],
         ),
-      );
+      ),
+    );
+  }
+
+  void _showChangePasswordDialog(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final hasPasswordProvider =
+        user?.providerData.any((p) => p.providerId == 'password') ?? false;
+
+    if (!hasPasswordProvider) {
+      _showLinkPasswordDialog(context);
       return;
     }
 
@@ -1483,14 +1735,25 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
                         ),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Change Account Password',
-                              style: TextStyle(
+                          title: Text(
+                              (FirebaseAuth.instance.currentUser?.providerData
+                                          .any((p) =>
+                                              p.providerId == 'password') ??
+                                      false)
+                                  ? 'Change Account Password'
+                                  : 'Set Cryptaf Login Password',
+                              style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w600,
                                   fontSize: 16)),
-                          subtitle: const Text(
-                              'Update your master login password',
-                              style: TextStyle(
+                          subtitle: Text(
+                              (FirebaseAuth.instance.currentUser?.providerData
+                                          .any((p) =>
+                                              p.providerId == 'password') ??
+                                      false)
+                                  ? 'Update your master login password'
+                                  : 'Link an email/password login for Expo Go & mobile access',
+                              style: const TextStyle(
                                   color: Colors.white54, fontSize: 13)),
                           trailing: const Icon(Icons.chevron_right,
                               color: Colors.white54),
