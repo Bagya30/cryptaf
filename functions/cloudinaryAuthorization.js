@@ -26,9 +26,9 @@ function createCloudinaryAuthorization({ cloudName, apiKey, apiSecret }) {
   return {
     // Call only after persisting an owner-bound upload intent.
     newPublicId: () => 'cryptaf_' + randomUUID(),
-    upload(publicId) {
+    upload(publicId, issuedAt = timestamp()) {
       return { url: endpoint + 'upload', fields: signed({
-        ...asset(publicId), overwrite: false, timestamp: timestamp(),
+        ...asset(publicId), overwrite: false, timestamp: issuedAt,
       }) };
     },
     // Call server-side only, after rechecking the current access grant.
@@ -36,6 +36,14 @@ function createCloudinaryAuthorization({ cloudName, apiKey, apiSecret }) {
       const now = timestamp();
       const params = signed({ ...asset(publicId), timestamp: now, expires_at: now + 60 });
       return endpoint + 'download?' + new URLSearchParams(params);
+    },
+    downloadByAssetId(assetId) {
+      if (typeof assetId !== 'string' || !/^[a-f0-9]{32}$/.test(assetId)) {
+        throw new Error('A verified Cloudinary asset ID is required');
+      }
+      const now = timestamp();
+      const params = signed({ asset_id: assetId, timestamp: now, expires_at: now + 60 });
+      return 'https://api.cloudinary.com/v1_1/' + cloudName + '/asset/download?' + new URLSearchParams(params);
     },
     // Call server-side only using the provider asset_id stored at finalize.
     destroy(assetId) {

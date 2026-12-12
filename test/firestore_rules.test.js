@@ -570,3 +570,16 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     await assertSucceeds(unauthDb.collection('users').doc(ownerId).collection('publicMedical').doc('tok_abc').get());
   });
 });
+
+test('clients cannot access server-only asset and share state', async () => {
+  const owner = testEnv.authenticatedContext('vault-owner').firestore();
+  for (const path of [
+    'internalVaultOwners/vault-owner',
+    'internalVaultOwners/vault-owner/assets/example',
+    'internalExternalShares/example',
+  ]) {
+    const record = owner.doc(path);
+    await assertFails(record.get());
+    await assertFails(record.set({ state: 'active' }));
+  }
+});

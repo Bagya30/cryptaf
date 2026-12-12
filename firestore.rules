@@ -342,6 +342,13 @@ service cloud.firestore {
         data.get('downloadCount', null) is int && data.downloadCount >= 0;
     }
 
+    match /internalVaultOwners/{document=**} {
+      allow read, write: if false;
+    }
+    match /internalExternalShares/{document=**} {
+      allow read, write: if false;
+    }
+
     match /share_links/{linkId} {
       function ownsLink() {
         return request.auth != null && request.auth.uid == resource.data.userId;
