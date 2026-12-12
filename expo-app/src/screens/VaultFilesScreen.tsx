@@ -59,13 +59,22 @@ export const VaultFilesScreen: React.FC<Props> = ({
       ? files
       : files.filter((f) => f.category === selectedCategory);
 
-  const handleMoveToTrash = async (file: VaultFileRecord) => {
-    try {
-      await softDeleteVaultFile(uid, file.id, true);
-      setFiles((prev) => prev.filter((f) => f.id !== file.id));
-    } catch (err: any) {
-      Alert.alert('Delete Failed', err?.message || String(err));
-    }
+  const handleMoveToTrash = (file: VaultFileRecord) => {
+    Alert.alert('Move to Trash', `Move "${file.fileName}" to Trash?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Move to Trash',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await softDeleteVaultFile(uid, file.id, true);
+            setFiles((prev) => prev.filter((f) => f.id !== file.id));
+          } catch (err: any) {
+            Alert.alert('Delete Failed', err?.message || String(err));
+          }
+        },
+      },
+    ]);
   };
 
   return (

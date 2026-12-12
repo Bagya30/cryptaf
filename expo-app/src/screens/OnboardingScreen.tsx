@@ -15,7 +15,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { SolidButton } from '../components/SolidButton';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   onNavigate: (next: 'login' | 'signup') => void;
@@ -192,8 +192,8 @@ const styles = StyleSheet.create({
   },
   skipText: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 16,
-    fontWeight: '600',
   },
   pager: {
     flex: 1,
@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
   },
   slideTitle: {
     fontSize: 28,
-    fontWeight: '700',
+    fontFamily: CryptafFonts.bold,
     color: CryptafColors.white,
     letterSpacing: 0.5,
     textAlign: 'center',
@@ -232,6 +232,7 @@ const styles = StyleSheet.create({
   },
   slideSubtitle: {
     fontSize: 16,
+    fontFamily: CryptafFonts.regular,
     color: CryptafColors.textSecondary,
     lineHeight: 24,
     textAlign: 'center',

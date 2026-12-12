@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
 import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import { getFirebaseServices } from '../config/firebase';
@@ -104,7 +105,8 @@ export const MedicalEmergencyScreen: React.FC<Props> = ({ uid, onBack }) => {
       : '';
 
   return (
-    <SafeAreaView style={styles.container}>
+    <AnimatedBackground>
+    <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={{ padding: 4 }}>
           <Ionicons name="arrow-back" size={22} color={CryptafColors.gold} />
@@ -172,6 +174,7 @@ export const MedicalEmergencyScreen: React.FC<Props> = ({ uid, onBack }) => {
         ) : null}
       </ScrollView>
     </SafeAreaView>
+    </AnimatedBackground>
   );
 };
 

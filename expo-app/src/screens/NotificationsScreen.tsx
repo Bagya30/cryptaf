@@ -11,7 +11,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, updateDoc, writeBatch } from 'firebase/firestore';
+import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { getFirebaseServices } from '../config/firebase';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
@@ -23,7 +24,7 @@ interface Props {
 
 export const NotificationsScreen: React.FC<Props> = ({ uid, onBack }) => {
   const [localEnabled, setLocalEnabled] = useState(false);
-  const [items, setItems] = useState<{ id: string; title: string; body: string }[]>([]);
+  const [items, setItems] = useState<{ id: string; title: string; body: string; read: boolean }[]>([]);
 
   useEffect(() => {
     Notifications.getPermissionsAsync()
@@ -39,6 +40,7 @@ export const NotificationsScreen: React.FC<Props> = ({ uid, onBack }) => {
             id: d.id,
             title: String(d.data()?.title || 'Notification'),
             body: String(d.data()?.body || ''),
+            read: d.data()?.read === true,
           }))
         )
       )
@@ -57,14 +59,52 @@ export const NotificationsScreen: React.FC<Props> = ({ uid, onBack }) => {
     setLocalEnabled(next);
   };
 
+  const handleMarkRead = async (id: string) => {
+    const { db } = getFirebaseServices();
+    if (!db) return;
+    await updateDoc(doc(db, 'users', uid, 'notifications', id), { read: true }).catch(() => {});
+    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  };
+
+  const handleDeleteOne = async (id: string) => {
+    const { db } = getFirebaseServices();
+    if (!db) return;
+    await deleteDoc(doc(db, 'users', uid, 'notifications', id)).catch(() => {});
+    setItems((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleClearAll = () => {
+    if (items.length === 0) return;
+    Alert.alert('Clear All Notifications', 'Remove all notifications from your inbox?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Clear All',
+        style: 'destructive',
+        onPress: async () => {
+          const { db } = getFirebaseServices();
+          if (!db) return;
+          const batch = writeBatch(db);
+          items.forEach((n) => batch.delete(doc(db, 'users', uid, 'notifications', n.id)));
+          await batch.commit().catch(() => {});
+          setItems([]);
+        },
+      },
+    ]);
+  };
+
   return (
-    <SafeAreaView style={styles.container}>
+    <AnimatedBackground>
+    <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={{ padding: 4 }}>
           <Ionicons name="arrow-back" size={22} color={CryptafColors.gold} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Notifications</Text>
-        <View style={{ width: 30 }} />
+        <TouchableOpacity onPress={handleClearAll} disabled={items.length === 0}>
+          <Text style={{ color: items.length > 0 ? CryptafColors.gold : CryptafColors.textSubtle, fontFamily: CryptafFonts.semiBold, fontSize: 12 }}>
+            Clear All
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -89,14 +129,26 @@ export const NotificationsScreen: React.FC<Props> = ({ uid, onBack }) => {
           <Text style={styles.empty}>No notifications in your inbox.</Text>
         ) : (
           items.map((n) => (
-            <View key={n.id} style={styles.card}>
-              <Text style={styles.cardTitle}>{n.title}</Text>
+            <TouchableOpacity
+              key={n.id}
+              style={[styles.card, !n.read && { borderColor: CryptafColors.goldBorder }]}
+              onPress={() => handleMarkRead(n.id)}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.cardTitle}>
+                  {!n.read ? '● ' : ''}{n.title}
+                </Text>
+                <TouchableOpacity onPress={() => handleDeleteOne(n.id)}>
+                  <Ionicons name="trash-outline" size={16} color={CryptafColors.danger} />
+                </TouchableOpacity>
+              </View>
               <Text style={styles.cardBody}>{n.body}</Text>
-            </View>
+            </TouchableOpacity>
           ))
         )}
       </ScrollView>
     </SafeAreaView>
+    </AnimatedBackground>
   );
 };
 

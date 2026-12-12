@@ -43,9 +43,22 @@ export const TrashScreen: React.FC<Props> = ({ uid, onBack }) => {
     setItems((prev) => prev.filter((i) => i.id !== id));
   };
 
-  const handlePermanentDelete = async (id: string) => {
-    await permanentlyDeleteVaultFile(uid, id);
-    setItems((prev) => prev.filter((i) => i.id !== id));
+  const handlePermanentDelete = (id: string) => {
+    Alert.alert(
+      'Delete Permanently',
+      'This file will be permanently removed and cannot be recovered.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Forever',
+          style: 'destructive',
+          onPress: async () => {
+            await permanentlyDeleteVaultFile(uid, id);
+            setItems((prev) => prev.filter((i) => i.id !== id));
+          },
+        },
+      ]
+    );
   };
 
   return (

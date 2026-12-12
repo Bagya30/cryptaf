@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import {
@@ -38,6 +40,7 @@ export const SecureNotesScreen: React.FC<Props> = ({
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [saving, setSaving] = useState(false);
+  const [selectedNote, setSelectedNote] = useState<{ title: string; body: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -74,7 +77,8 @@ export const SecureNotesScreen: React.FC<Props> = ({
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <AnimatedBackground>
+    <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={{ padding: 4 }}>
           <Ionicons name="arrow-back" size={22} color={CryptafColors.gold} />
@@ -114,41 +118,72 @@ export const SecureNotesScreen: React.FC<Props> = ({
           />
         </GlassContainer>
 
-        {notes.map((n) => {
-          let decTitle = 'Locked Note';
-          let decBody = 'Unlock Root DEK to view';
-          if (ownerRootDEKBase64) {
-            try {
-              decTitle = decryptFieldV2(n.encryptedTitle, ownerRootDEKBase64);
-              decBody = decryptFieldV2(n.encryptedContent, ownerRootDEKBase64);
-            } catch {
-              decTitle = 'Decryption Error';
-              decBody = 'Key mismatch or tampered record';
-            }
-          }
-          return (
-            <View key={n.id} style={styles.noteCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.noteTitle}>{decTitle}</Text>
-                <Text style={styles.noteBody}>{decBody}</Text>
-              </View>
-              <TouchableOpacity
-                onPress={async () => {
-                  await deleteSecureNote(uid, n.id);
-                  setNotes((prev) => prev.filter((item) => item.id !== n.id));
-                }}
-              >
-                <Ionicons
-                  name="trash-outline"
-                  size={20}
-                  color={CryptafColors.danger}
-                />
-              </TouchableOpacity>
+        {notes.map((n) => (
+          <TouchableOpacity
+            key={n.id}
+            style={styles.noteCard}
+            onPress={() => {
+              if (!ownerRootDEKBase64) {
+                onRequireKeyUnlock();
+                return;
+              }
+              try {
+                setSelectedNote({
+                  title: decryptFieldV2(n.encryptedTitle, ownerRootDEKBase64),
+                  body: decryptFieldV2(n.encryptedContent, ownerRootDEKBase64),
+                });
+              } catch {
+                Alert.alert('Decryption Error', 'Key mismatch or tampered record.');
+              }
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.noteTitle}>••••••••••••</Text>
+              <Text style={styles.noteBody}>Tap to decrypt &amp; view secure note</Text>
             </View>
-          );
-        })}
+            <Ionicons name="eye-outline" size={20} color={CryptafColors.gold} style={{ marginRight: 10 }} />
+            <TouchableOpacity
+              onPress={() => {
+                Alert.alert('Delete Note', 'Delete this encrypted note?', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                      await deleteSecureNote(uid, n.id);
+                      setNotes((prev) => prev.filter((item) => item.id !== n.id));
+                    },
+                  },
+                ]);
+              }}
+            >
+              <Ionicons
+                name="trash-outline"
+                size={20}
+                color={CryptafColors.danger}
+              />
+            </TouchableOpacity>
+          </TouchableOpacity>
+        ))}
       </ScrollView>
+
+      <Modal visible={selectedNote !== null} transparent animationType="fade">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'center', padding: 20 }}>
+          <GlassContainer>
+            <Text style={{ color: CryptafColors.gold, fontFamily: CryptafFonts.bold, fontSize: 18, marginBottom: 10 }}>
+              {selectedNote?.title}
+            </Text>
+            <ScrollView style={{ maxHeight: 280, marginBottom: 16 }}>
+              <Text selectable style={{ color: CryptafColors.white, fontFamily: CryptafFonts.regular, fontSize: 14, lineHeight: 21 }}>
+                {selectedNote?.body}
+              </Text>
+            </ScrollView>
+            <GradientButton text="Close" onPressed={() => setSelectedNote(null)} />
+          </GlassContainer>
+        </View>
+      </Modal>
     </SafeAreaView>
+    </AnimatedBackground>
   );
 };
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   ScrollView,
@@ -11,10 +11,25 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
+import { getFirebaseServices } from '../config/firebase';
+import { fetchUserSecurityState } from '../services/authService';
+import {
+  EmergencySettingsState,
+  NomineeRecord,
+  fetchEmergencySettings,
+  fetchNominees,
+} from '../services/emergencyNomineeService';
+import {
+  calculateSecurityScore,
+  fetchActivityLogs,
+  getSecurityRecommendations,
+} from '../services/personalSecurityService';
 import { fetchUserKeyBundle, VaultKeyBundleLookup } from '../services/vaultKeySessionService';
-import { VaultFileRecord } from '../services/vaultService';
+import { VaultFileRecord, fetchUserVaultFiles } from '../services/vaultService';
 import {
   isBiometricAvailable,
   isBiometricEnabled,
@@ -47,6 +62,7 @@ import { MedicalEmergencyScreen } from './MedicalEmergencyScreen';
 import { AssistantScreen } from './AssistantScreen';
 import { NotificationsScreen } from './NotificationsScreen';
 import { InfoLegalScreen, LegalTopic } from './InfoLegalScreen';
+import { ProfileScreen } from './ProfileScreen';
 
 interface Props {
   uid: string;
@@ -147,6 +163,20 @@ export const DashboardScreen: React.FC<Props> = ({
   const [keyLookupAttempt, setKeyLookupAttempt] = useState(0);
   const keyBundle = keyBundleStatus.state === 'ready' ? keyBundleStatus.bundle : null;
   const [ownerRootDEK, setOwnerRootDEK] = useState<string | null>(null);
+  const [vaultFiles, setVaultFiles] = useState<VaultFileRecord[]>([]);
+  const [nominees, setNominees] = useState<NomineeRecord[]>([]);
+  const [emergencyState, setEmergencyState] = useState<EmergencySettingsState>({
+    emergencyEnabled: false,
+    emergencyStatus: 'disabled',
+    emergencyDurationHours: 72,
+    effectiveDeadline: null,
+  });
+  const [activityLogs, setActivityLogs] = useState<
+    Awaited<ReturnType<typeof fetchActivityLogs>>
+  >([]);
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [subScreen, setSubScreen] = useState<
     | null
     | 'files'
@@ -174,18 +204,52 @@ export const DashboardScreen: React.FC<Props> = ({
   const [legalTopic, setLegalTopic] = useState<LegalTopic>('info');
   const [selectedFile, setSelectedFile] = useState<VaultFileRecord | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      const [hasPin, avail, enabled] = await Promise.all([
+  const loadDashboardData = useCallback(async () => {
+    const { auth, db } = getFirebaseServices();
+    setEmailVerified(Boolean(auth?.currentUser?.emailVerified));
+    const [hasPin, avail, enabled, files, noms, emg, logs, sec] =
+      await Promise.all([
         isPinConfigured(uid),
         isBiometricAvailable(),
         isBiometricEnabled(uid),
+        fetchUserVaultFiles(uid, false).catch(() => []),
+        fetchNominees(uid).catch(() => []),
+        fetchEmergencySettings(uid).catch(() => ({
+          emergencyEnabled: false,
+          emergencyStatus: 'disabled',
+          emergencyDurationHours: 72,
+          effectiveDeadline: null,
+        })),
+        fetchActivityLogs(uid).catch(() => []),
+        fetchUserSecurityState(uid).catch(() => ({
+          twoFactorEnabled: false,
+          biometricsEnabled: false,
+        })),
       ]);
-      setPinConfigured(hasPin);
-      setBioAvailable(avail);
-      setBioEnabled(enabled);
-    })();
+    setPinConfigured(hasPin);
+    setBioAvailable(avail);
+    setBioEnabled(enabled);
+    setVaultFiles(files);
+    setNominees(noms);
+    setEmergencyState(emg);
+    setActivityLogs(logs);
+    setTwoFactorEnabled(sec.twoFactorEnabled);
+
+    if (db) {
+      getDocs(
+        query(
+          collection(db, 'users', uid, 'notifications'),
+          where('read', '==', false)
+        )
+      )
+        .then((snap) => setUnreadNotifications(snap.size))
+        .catch(() => setUnreadNotifications(0));
+    }
   }, [uid]);
+
+  useEffect(() => {
+    loadDashboardData();
+  }, [loadDashboardData, subScreen, activeTab]);
 
   useEffect(() => {
     let active = true;
@@ -336,10 +400,18 @@ export const DashboardScreen: React.FC<Props> = ({
   if (subScreen === 'wizard') {
     return (
       <SetupWizardScreen
-        emailVerified={true}
+        emailVerified={emailVerified}
         rootKeyStatus={keyBundleStatus.state}
         pinConfigured={pinConfigured}
+        hasNominee={nominees.length > 0}
+        emergencyEnabled={emergencyState.emergencyEnabled}
         onEnrollKey={() => setSubScreen('keyGate')}
+        onConfigurePin={() => {
+          setSubScreen(null);
+          setActiveTab('profile');
+        }}
+        onAddNominee={() => setSubScreen('addNominee')}
+        onOpenEmergency={() => setSubScreen('emergency')}
         onBack={() => setSubScreen(null)}
       />
     );
@@ -361,7 +433,7 @@ export const DashboardScreen: React.FC<Props> = ({
       <NomineePortalScreen
         nomineeUid={uid}
         nomineeEmail={userEmail}
-        emailVerified={true}
+        emailVerified={emailVerified}
         onBack={() => setSubScreen(null)}
       />
     );
@@ -439,133 +511,380 @@ export const DashboardScreen: React.FC<Props> = ({
     );
   }
 
+  const totalBytes = vaultFiles.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
+  const usedMb = totalBytes / (1024 * 1024);
+  const quotaPct = Math.min(100, (totalBytes / (1024 * 1024 * 1024)) * 100);
+  const verifiedNominees = nominees.filter((n) => n.verified).length;
+  const setupDoneCount = [
+    emailVerified,
+    Boolean(keyBundle),
+    pinConfigured,
+    nominees.length > 0,
+    emergencyState.emergencyEnabled,
+  ].filter(Boolean).length;
+  const setupPct = Math.round((setupDoneCount / 5) * 100);
+  const securityScore = calculateSecurityScore({
+    has2FA: twoFactorEnabled,
+    hasEmergencyProtocol: emergencyState.emergencyEnabled,
+    nomineeCount: nominees.length,
+    fileCount: vaultFiles.length,
+  });
+  const insights = getSecurityRecommendations({
+    has2FA: twoFactorEnabled,
+    hasEmergencyProtocol: emergencyState.emergencyEnabled,
+    nomineeCount: nominees.length,
+    fileCount: vaultFiles.length,
+  });
+
+  const handleOpenModule = (key: string) => {
+    if (key === 'documents') setSubScreen('files');
+    else if (key === 'trash') setSubScreen('trash');
+    else if (key === 'emergency') setSubScreen('emergency');
+    else if (key === 'notes') setSubScreen('notes');
+    else if (key === 'will') setSubScreen('will');
+    else if (key === 'expiry') setSubScreen('expiry');
+    else if (key === 'health') setSubScreen('health');
+    else if (key === 'scan') setSubScreen('scan');
+    else if (key === 'medical') setSubScreen('medical');
+    else if (key === 'assistant') setSubScreen('assistant');
+    else if (key === 'upload') setActiveTab('upload');
+    else notifyPendingModule(key, '');
+  };
+
+  const confirmSignOut = () => {
+    Alert.alert('Sign Out', 'Are you sure you want to sign out of Cryptaf?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign Out', style: 'destructive', onPress: onSignOut },
+    ]);
+  };
+
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Original Flutter AppBar */}
-      <View style={styles.appBar}>
-        <Text
-          style={[
-            styles.appBarTitle,
-            activeTab === 'vault' && { color: CryptafColors.gold },
-          ]}
-        >
-          {TAB_TITLES[activeTab]}
-        </Text>
-        <View style={styles.appBarActions}>
-          <TouchableOpacity
-            style={styles.iconAction}
-            onPress={() => setSubScreen('search')}
+    <AnimatedBackground>
+      <SafeAreaView style={styles.container}>
+        {/* Original Flutter AppBar */}
+        <View style={styles.appBar}>
+          <Text
+            style={[
+              styles.appBarTitle,
+              activeTab === 'vault' && { color: CryptafColors.gold },
+            ]}
           >
-            <Ionicons name="search" size={22} color={CryptafColors.textSecondary} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.iconAction}
-            onPress={() => setSubScreen('notifications')}
-          >
-            <Ionicons
-              name="notifications-outline"
-              size={22}
-              color={CryptafColors.textSecondary}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.iconAction} onPress={onSignOut}>
-            <MaterialIcons
-              name="logout"
-              size={22}
-              color={CryptafColors.textSecondary}
-            />
-          </TouchableOpacity>
+            {TAB_TITLES[activeTab]}
+          </Text>
+          <View style={styles.appBarActions}>
+            <TouchableOpacity
+              style={styles.iconAction}
+              onPress={() => setSubScreen('search')}
+            >
+              <Ionicons name="search" size={22} color={CryptafColors.textSecondary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.iconAction}
+              onPress={() => setSubScreen('notifications')}
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={22}
+                color={CryptafColors.textSecondary}
+              />
+              {unreadNotifications > 0 ? <View style={styles.unreadDot} /> : null}
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.iconAction} onPress={confirmSignOut}>
+              <MaterialIcons
+                name="logout"
+                size={22}
+                color={CryptafColors.textSecondary}
+              />
+            </TouchableOpacity>
+          </View>
         </View>
-      </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        {activeTab === 'vault' ? (
-          <>
-            {/* Setup Wizard Progress Card */}
-            <GlassContainer style={{ marginBottom: 20 }} contentStyle={{ padding: 16 }}>
-              <View style={styles.setupHeader}>
-                <Text style={styles.setupTitle}>Vault Setup Progress</Text>
-                <Text style={styles.setupPercent}>Pending Sync</Text>
-              </View>
-              <View style={styles.progressTrack}>
-                <View style={styles.progressFill} />
-              </View>
-              <Text style={styles.setupDesc}>
-                Complete the setup wizard checklist to fully secure your account.
-              </Text>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          {activeTab === 'vault' ? (
+            <>
+              {/* 1. Setup Wizard Progress Card (auto-hides at 100%) */}
+              {setupPct < 100 ? (
+                <GlassContainer style={{ marginBottom: 18 }} contentStyle={{ padding: 16 }}>
+                  <View style={styles.setupHeader}>
+                    <Text style={styles.setupTitle}>Vault Setup Progress</Text>
+                    <Text style={styles.setupPercent}>{setupPct}% Complete</Text>
+                  </View>
+                  <View style={styles.progressTrack}>
+                    <View style={[styles.progressFill, { width: `${setupPct}%` }]} />
+                  </View>
+                  <Text style={styles.setupDesc}>
+                    {setupDoneCount} of 5 security steps completed to protect your vault.
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.wizardBtn}
+                    onPress={() => setSubScreen('wizard')}
+                  >
+                    <Ionicons name="sparkles" size={16} color={CryptafColors.cyan} />
+                    <Text style={styles.wizardBtnText}>Continue Setup Wizard</Text>
+                  </TouchableOpacity>
+                </GlassContainer>
+              ) : null}
+
+              {/* 2. VAULT SECURED Card + Live Security Score Ring */}
               <TouchableOpacity
-                style={styles.wizardBtn}
-                onPress={() => setSubScreen('wizard')}
+                activeOpacity={0.85}
+                onPress={() => setSubScreen('health')}
+                style={styles.vaultCard}
               >
-                <Ionicons name="sparkles" size={16} color={CryptafColors.cyan} />
-                <Text style={styles.wizardBtnText}>Open Setup Wizard</Text>
+                <View style={styles.lockCircle}>
+                  <Ionicons
+                    name={ownerRootDEK ? 'lock-closed' : 'lock-open-outline'}
+                    size={22}
+                    color={CryptafColors.gold}
+                  />
+                </View>
+                <View style={styles.vaultCardCenter}>
+                  <Text style={styles.vaultSecuredTitle}>
+                    {ownerRootDEK ? 'VAULT SECURED' : 'VAULT READY'}
+                  </Text>
+                  <Text style={styles.vaultSyncText}>
+                    {ownerRootDEK
+                      ? 'Per-user AES-256-GCM key unlocked'
+                      : 'Tap Files or Upload to unlock Root Key'}
+                  </Text>
+                  <View style={styles.securedPill}>
+                    <View style={styles.securedDot} />
+                    <Text style={styles.securedPillText}>
+                      {ownerRootDEK ? 'SECURED' : 'KEY LOCKED'}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.scoreRing}>
+                  <Text style={styles.scoreNumber}>{securityScore}</Text>
+                  <Text style={styles.scoreLabel}>SCORE</Text>
+                </View>
               </TouchableOpacity>
-            </GlassContainer>
 
-            {/* VAULT SECURED Card + Security Score Ring */}
-            <View style={styles.vaultCard}>
-              <View style={styles.lockCircle}>
-                <Ionicons
-                  name="lock-closed-outline"
-                  size={22}
-                  color={CryptafColors.gold}
-                />
+              {/* 3. Three Stat Cards */}
+              <View style={styles.statsRow}>
+                <GlassContainer style={styles.statCard} contentStyle={styles.statInner}>
+                  <Ionicons name="document-text-outline" size={20} color={CryptafColors.gold} />
+                  <Text style={styles.statVal}>{vaultFiles.length}</Text>
+                  <Text style={styles.statLbl}>Total Files</Text>
+                </GlassContainer>
+                <GlassContainer style={styles.statCard} contentStyle={styles.statInner}>
+                  <Ionicons name="people-outline" size={20} color={CryptafColors.cyan} />
+                  <Text style={styles.statVal}>{nominees.length}</Text>
+                  <Text style={styles.statLbl}>Nominees</Text>
+                </GlassContainer>
+                <GlassContainer style={styles.statCard} contentStyle={styles.statInner}>
+                  <Ionicons name="cloud-outline" size={20} color={CryptafColors.gold} />
+                  <Text style={styles.statVal}>{usedMb.toFixed(1)}</Text>
+                  <Text style={styles.statLbl}>MB Used</Text>
+                </GlassContainer>
               </View>
-              <View style={styles.vaultCardCenter}>
-                <Text style={styles.vaultSecuredTitle}>
-                  {ownerRootDEK ? 'VAULT SECURED' : 'VAULT LOCKED'}
-                </Text>
-                <Text style={styles.vaultSyncText}>
-                  {ownerRootDEK
-                    ? 'Per-user AES-256-GCM key active'
-                    : 'Tap Vault Files or Upload to unlock Root Key'}
-                </Text>
-                <View style={styles.securedPill}>
-                  <View style={styles.securedDot} />
-                  <Text style={styles.securedPillText}>
-                    {ownerRootDEK ? 'SECURED' : 'KEY LOCKED'}
+
+              {/* 4. Storage Status Card */}
+              <GlassContainer style={{ marginBottom: 20 }} contentStyle={{ padding: 16 }}>
+                <View style={styles.setupHeader}>
+                  <Text style={styles.cardSubHeading}>Storage Status</Text>
+                  <Text style={styles.storageQuota}>
+                    {usedMb.toFixed(2)} MB used · 25 MB/file max
                   </Text>
                 </View>
-              </View>
-              <View style={styles.scoreRing}>
-                <Text style={styles.scoreNumber}>—</Text>
-                <Text style={styles.scoreLabel}>SCORE</Text>
-              </View>
-            </View>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { width: `${Math.max(2, quotaPct)}%`, backgroundColor: CryptafColors.gold },
+                    ]}
+                  />
+                </View>
+              </GlassContainer>
 
-            {/* Vault Modules Grid */}
-            <Text style={styles.sectionHeading}>Vault Modules</Text>
-            <View style={styles.grid}>
-              {QUICK_MODULES.map((mod) => (
-                <TouchableOpacity
-                  key={mod.key}
-                  style={styles.gridCard}
-                  onPress={() => {
-                    if (mod.key === 'documents') setSubScreen('files');
-                    else if (mod.key === 'trash') setSubScreen('trash');
-                    else if (mod.key === 'emergency') setSubScreen('emergency');
-                    else if (mod.key === 'notes') setSubScreen('notes');
-                    else if (mod.key === 'will') setSubScreen('will');
-                    else if (mod.key === 'expiry') setSubScreen('expiry');
-                    else if (mod.key === 'health') setSubScreen('health');
-                    else if (mod.key === 'scan') setSubScreen('scan');
-                    else if (mod.key === 'medical') setSubScreen('medical');
-                    else if (mod.key === 'assistant') setSubScreen('assistant');
-                    else notifyPendingModule(mod.label, mod.flutterSource);
-                  }}
+              {/* 5. Quick Actions Horizontal Pills */}
+              <Text style={styles.sectionHeading}>Quick Actions</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.pillsRow}
+                style={{ marginBottom: 22 }}
+              >
+                {QUICK_MODULES.map((mod) => (
+                  <TouchableOpacity
+                    key={mod.key}
+                    style={styles.quickPill}
+                    onPress={() => handleOpenModule(mod.key)}
+                  >
+                    <Ionicons name={mod.icon} size={17} color={CryptafColors.gold} />
+                    <Text style={styles.quickPillText}>{mod.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              {/* 6. Recent Files Carousel */}
+              <View style={styles.sectionRow}>
+                <Text style={styles.sectionHeading}>Recent Files</Text>
+                <TouchableOpacity onPress={() => setSubScreen('files')}>
+                  <Text style={styles.viewAllText}>View All</Text>
+                </TouchableOpacity>
+              </View>
+              {vaultFiles.length === 0 ? (
+                <GlassContainer style={{ marginBottom: 22 }} contentStyle={{ padding: 16 }}>
+                  <Text style={styles.emptyText}>
+                    No encrypted files yet. Tap Upload or Scan to add your first document.
+                  </Text>
+                </GlassContainer>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.recentRow}
+                  style={{ marginBottom: 22 }}
                 >
-                  <View style={styles.gridIconWrap}>
-                    <Ionicons
-                      name={mod.icon}
-                      size={22}
-                      color={CryptafColors.gold}
+                  {vaultFiles.slice(0, 3).map((file) => (
+                    <TouchableOpacity
+                      key={file.id}
+                      style={styles.recentCard}
+                      onPress={() => {
+                        setSelectedFile(file);
+                        setSubScreen('view');
+                      }}
+                    >
+                      <Ionicons name="lock-closed" size={20} color={CryptafColors.gold} />
+                      <Text style={styles.recentName} numberOfLines={1}>
+                        {file.fileName}
+                      </Text>
+                      <Text style={styles.recentMeta}>{file.category}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+
+              {/* 7. Categories 2x2 Grid */}
+              <Text style={styles.sectionHeading}>Categories</Text>
+              <View style={styles.grid}>
+                {(
+                  [
+                    { name: 'Documents', icon: 'document-outline' as const },
+                    { name: 'Medical', icon: 'medkit-outline' as const },
+                    { name: 'Financial', icon: 'card-outline' as const },
+                    { name: 'Legal', icon: 'briefcase-outline' as const },
+                  ] as const
+                ).map((cat) => {
+                  const count = vaultFiles.filter((f) => f.category === cat.name).length;
+                  return (
+                    <TouchableOpacity
+                      key={cat.name}
+                      style={styles.gridCard}
+                      onPress={() => setSubScreen('files')}
+                    >
+                      <View style={styles.gridIconWrap}>
+                        <Ionicons name={cat.icon} size={22} color={CryptafColors.gold} />
+                      </View>
+                      <Text style={styles.gridLabel}>{cat.name}</Text>
+                      <Text style={styles.catCount}>{count} files</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* 8. Dead Man's Switch Status Card */}
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => setSubScreen('emergency')}
+                style={{ marginTop: 22 }}
+              >
+                <GlassContainer contentStyle={{ padding: 16 }}>
+                  <View style={styles.setupHeader}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Ionicons
+                        name="timer-outline"
+                        size={20}
+                        color={emergencyState.emergencyEnabled ? '#4ADE80' : CryptafColors.gold}
+                      />
+                      <Text style={styles.cardSubHeading}>Dead Man&apos;s Switch</Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.dmsBadge,
+                        { color: emergencyState.emergencyEnabled ? '#4ADE80' : CryptafColors.textMuted },
+                      ]}
+                    >
+                      {emergencyState.emergencyEnabled
+                        ? `ARMED (${emergencyState.emergencyDurationHours}h)`
+                        : 'DISABLED'}
+                    </Text>
+                  </View>
+                  <Text style={styles.emptyText}>
+                    {emergencyState.emergencyEnabled && emergencyState.effectiveDeadline
+                      ? `Next deadline: ${emergencyState.effectiveDeadline.toLocaleDateString()}`
+                      : 'Tap to configure automated emergency inheritance.'}
+                  </Text>
+                </GlassContainer>
+              </TouchableOpacity>
+
+              {/* 9. Nominee Verification Card */}
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => setActiveTab('nominees')}
+                style={{ marginTop: 14 }}
+              >
+                <GlassContainer contentStyle={{ padding: 16 }}>
+                  <View style={styles.setupHeader}>
+                    <Text style={styles.cardSubHeading}>Nominee Verification</Text>
+                    <Text style={styles.setupPercent}>
+                      {verifiedNominees} / {nominees.length} Verified
+                    </Text>
+                  </View>
+                  <View style={styles.progressTrack}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${nominees.length > 0 ? (verifiedNominees / nominees.length) * 100 : 0}%`,
+                        },
+                      ]}
                     />
                   </View>
-                  <Text style={styles.gridLabel}>{mod.label}</Text>
+                </GlassContainer>
+              </TouchableOpacity>
+
+              {/* 10. Recent Activity Feed */}
+              <View style={[styles.sectionRow, { marginTop: 22 }]}>
+                <Text style={styles.sectionHeading}>Recent Activity</Text>
+                <TouchableOpacity onPress={() => setSubScreen('logs')}>
+                  <Text style={styles.viewAllText}>View All</Text>
                 </TouchableOpacity>
-              ))}
-            </View>
-          </>
+              </View>
+              <GlassContainer style={{ marginBottom: 16 }} contentStyle={{ padding: 14 }}>
+                {activityLogs.length === 0 ? (
+                  <Text style={styles.emptyText}>No recent vault activity recorded.</Text>
+                ) : (
+                  activityLogs.slice(0, 5).map((log) => (
+                    <View key={log.id} style={styles.activityRow}>
+                      <Ionicons name="pulse-outline" size={16} color={CryptafColors.gold} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.activityTitle}>{log.action}</Text>
+                        <Text style={styles.activitySub} numberOfLines={1}>
+                          {log.details}
+                        </Text>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </GlassContainer>
+
+              {/* 11. Security Insights */}
+              <Text style={styles.sectionHeading}>Security Insights</Text>
+              <GlassContainer contentStyle={{ padding: 14 }}>
+                {insights.slice(0, 3).map((tip, idx) => (
+                  <View key={idx} style={styles.insightRow}>
+                    <Ionicons
+                      name="shield-checkmark-outline"
+                      size={16}
+                      color={CryptafColors.cyan}
+                    />
+                    <Text style={styles.insightText}>{tip}</Text>
+                  </View>
+                ))}
+              </GlassContainer>
+            </>
         ) : activeTab === 'upload' ? (
           <FileUploadScreen
             uid={uid}
@@ -586,139 +905,20 @@ export const DashboardScreen: React.FC<Props> = ({
             onRequireKeyUnlock={() => setSubScreen('keyGate')}
           />
         ) : (
-          <View style={styles.pendingTabWrap}>
-            <GlassContainer style={{ marginBottom: 16 }}>
-              <Text style={styles.pendingTitle}>Account &amp; Security</Text>
-              <Text style={styles.profileEmail}>{userEmail}</Text>
-              <Text style={styles.profileUid}>UID: {uid}</Text>
-            </GlassContainer>
-
-            <GlassContainer style={{ marginBottom: 16 }}>
-              <View style={styles.settingRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.settingTitle}>Vault PIN Lock</Text>
-                  <Text style={styles.settingSub}>
-                    {pinConfigured
-                      ? 'Configured (PBKDF2-HMAC-SHA256)'
-                      : 'Not configured'}
-                  </Text>
-                </View>
-                {pinConfigured ? (
-                  <TouchableOpacity
-                    style={styles.lockNowBtn}
-                    onPress={onLockNow}
-                  >
-                    <Text style={styles.lockNowText}>Lock Now</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              <TextInput
-                style={styles.pinField}
-                placeholder="New PIN (4-6 digits)"
-                placeholderTextColor={CryptafColors.textSubtle}
-                keyboardType="number-pad"
-                secureTextEntry
-                maxLength={6}
-                value={newPin}
-                onChangeText={setNewPin}
-              />
-              <TextInput
-                style={styles.pinField}
-                placeholder="Confirm PIN"
-                placeholderTextColor={CryptafColors.textSubtle}
-                keyboardType="number-pad"
-                secureTextEntry
-                maxLength={6}
-                value={confirmPin}
-                onChangeText={setConfirmPin}
-              />
-              <GradientButton
-                text={pinConfigured ? 'Update Vault PIN' : 'Enable Vault PIN'}
-                isLoading={savingPin}
-                onPressed={handleSavePin}
-              />
-            </GlassContainer>
-
-            <GlassContainer style={{ marginBottom: 16 }}>
-              <View style={styles.settingRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.settingTitle}>Biometric Unlock</Text>
-                  <Text style={styles.settingSub}>
-                    {bioAvailable
-                      ? 'Device biometrics available'
-                      : 'No enrolled device biometrics detected'}
-                  </Text>
-                </View>
-                <Switch
-                  value={bioEnabled}
-                  disabled={!bioAvailable}
-                  onValueChange={handleToggleBiometrics}
-                  trackColor={{
-                    false: 'rgba(255,255,255,0.15)',
-                    true: CryptafColors.gold,
-                  }}
-                />
-              </View>
-            </GlassContainer>
-
-            <View style={{ gap: 10 }}>
-              <TouchableOpacity
-                style={styles.profileLinkBtn}
-                onPress={() => setSubScreen('securitySettings')}
-              >
-                <Text style={styles.profileLinkText}>Security Settings (Rewrap Root Key)</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.profileLinkBtn}
-                onPress={() => setSubScreen('backup')}
-              >
-                <Text style={styles.profileLinkText}>Backup &amp; Recovery</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.profileLinkBtn}
-                onPress={() => setSubScreen('logs')}
-              >
-                <Text style={styles.profileLinkText}>Activity Logs</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.profileLinkBtn}
-                onPress={() => {
-                  setLegalTopic('terms');
-                  setSubScreen('legal');
-                }}
-              >
-                <Text style={styles.profileLinkText}>Terms &amp; Conditions</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.profileLinkBtn}
-                onPress={() => {
-                  setLegalTopic('privacy');
-                  setSubScreen('legal');
-                }}
-              >
-                <Text style={styles.profileLinkText}>Privacy Policy</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.profileLinkBtn}
-                onPress={() => {
-                  setLegalTopic('gdpr');
-                  setSubScreen('legal');
-                }}
-              >
-                <Text style={styles.profileLinkText}>GDPR &amp; Data Management</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.profileLinkBtn}
-                onPress={() => {
-                  setLegalTopic('info');
-                  setSubScreen('legal');
-                }}
-              >
-                <Text style={styles.profileLinkText}>App Information</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <ProfileScreen
+            uid={uid}
+            userEmail={userEmail}
+            pinConfigured={pinConfigured}
+            bioAvailable={bioAvailable}
+            bioEnabled={bioEnabled}
+            onPinUpdated={loadDashboardData}
+            onBioChanged={setBioEnabled}
+            onLockNow={onLockNow}
+            onOpenSubScreen={(screen, topic) => {
+              if (topic) setLegalTopic(topic);
+              setSubScreen(screen);
+            }}
+          />
         )}
       </ScrollView>
 
@@ -778,13 +978,13 @@ export const DashboardScreen: React.FC<Props> = ({
         })}
       </View>
     </SafeAreaView>
+    </AnimatedBackground>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: CryptafColors.background,
   },
   appBar: {
     flexDirection: 'row',
@@ -792,7 +992,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: CryptafColors.background,
+    backgroundColor: 'rgba(10, 10, 10, 0.72)',
   },
   appBarTitle: {
     color: CryptafColors.white,
@@ -1088,5 +1288,149 @@ const styles = StyleSheet.create({
     color: CryptafColors.gold,
     fontFamily: CryptafFonts.semiBold,
     fontSize: 13,
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: CryptafColors.danger,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 16,
+  },
+  statCard: {
+    flex: 1,
+  },
+  statInner: {
+    padding: 12,
+    alignItems: 'center',
+  },
+  statVal: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
+    fontSize: 18,
+    marginTop: 6,
+  },
+  statLbl: {
+    color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  cardSubHeading: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 14,
+  },
+  storageQuota: {
+    color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 12,
+  },
+  pillsRow: {
+    gap: 10,
+    paddingRight: 8,
+  },
+  quickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 22,
+    backgroundColor: 'rgba(201, 168, 76, 0.12)',
+    borderWidth: 1,
+    borderColor: CryptafColors.goldBorder,
+  },
+  quickPillText: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 12,
+  },
+  sectionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  viewAllText: {
+    color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 13,
+  },
+  emptyText: {
+    color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  recentRow: {
+    gap: 12,
+    paddingRight: 8,
+  },
+  recentCard: {
+    width: 148,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: CryptafColors.surface,
+    borderWidth: 1,
+    borderColor: CryptafColors.borderSubtle,
+    gap: 6,
+  },
+  recentName: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 13,
+  },
+  recentMeta: {
+    color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 11,
+  },
+  catCount: {
+    color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  dmsBadge: {
+    fontFamily: CryptafFonts.bold,
+    fontSize: 12,
+  },
+  activityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  activityTitle: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 12,
+  },
+  activitySub: {
+    color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 11,
+  },
+  insightRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  insightText: {
+    color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 12,
+    flex: 1,
+    lineHeight: 17,
   },
 });

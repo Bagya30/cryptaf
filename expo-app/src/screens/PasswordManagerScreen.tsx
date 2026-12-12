@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Modal,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -26,6 +28,24 @@ interface Props {
   onRequireKeyUnlock: () => void;
 }
 
+function generateStrongPassword(opts: {
+  length: number;
+  upper: boolean;
+  lower: boolean;
+  digits: boolean;
+  symbols: boolean;
+}): string {
+  let charset = '';
+  if (opts.upper) charset += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  if (opts.lower) charset += 'abcdefghijklmnopqrstuvwxyz';
+  if (opts.digits) charset += '0123456789';
+  if (opts.symbols) charset += '!@#$%^&*()-_=+[]{}';
+  if (!charset) charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const buf = new Uint32Array(opts.length);
+  globalThis.crypto.getRandomValues(buf);
+  return Array.from(buf, (n) => charset[n % charset.length]).join('');
+}
+
 export const PasswordManagerScreen: React.FC<Props> = ({
   uid,
   ownerRootDEKBase64,
@@ -37,6 +57,15 @@ export const PasswordManagerScreen: React.FC<Props> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showGen, setShowGen] = useState(false);
+  const [genLen, setGenLen] = useState(16);
+  const [genUpper, setGenUpper] = useState(true);
+  const [genLower, setGenLower] = useState(true);
+  const [genDigits, setGenDigits] = useState(true);
+  const [genSymbols, setGenSymbols] = useState(true);
+  const [generated, setGenerated] = useState(() =>
+    generateStrongPassword({ length: 16, upper: true, lower: true, digits: true, symbols: true })
+  );
 
   const load = useCallback(async () => {
     try {
@@ -135,12 +164,83 @@ export const PasswordManagerScreen: React.FC<Props> = ({
           value={password}
           onChangeText={setPassword}
         />
+        <TouchableOpacity
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}
+          onPress={() => {
+            setGenerated(generateStrongPassword({ length: genLen, upper: genUpper, lower: genLower, digits: genDigits, symbols: genSymbols }));
+            setShowGen(true);
+          }}
+        >
+          <Ionicons name="key-outline" size={16} color={CryptafColors.gold} />
+          <Text style={{ color: CryptafColors.gold, fontFamily: CryptafFonts.semiBold, fontSize: 12 }}>
+            Generate Strong Password
+          </Text>
+        </TouchableOpacity>
         <GradientButton
           text="Save Encrypted Password"
           isLoading={saving}
           onPressed={handleAdd}
         />
       </GlassContainer>
+
+      <Modal visible={showGen} transparent animationType="fade">
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 }}>
+          <GlassContainer>
+            <Text style={styles.title}>Password Generator</Text>
+            <View style={{ padding: 12, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.06)', marginVertical: 10 }}>
+              <Text selectable style={{ color: CryptafColors.gold, fontFamily: CryptafFonts.bold, fontSize: 15, textAlign: 'center' }}>
+                {generated}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={{ color: CryptafColors.white, fontFamily: CryptafFonts.semiBold, fontSize: 13 }}>
+                Length: {genLen}
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity onPress={() => setGenLen((l) => Math.max(8, l - 2))} style={styles.iconBtn}>
+                  <Ionicons name="remove-circle-outline" size={22} color={CryptafColors.gold} />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setGenLen((l) => Math.min(32, l + 2))} style={styles.iconBtn}>
+                  <Ionicons name="add-circle-outline" size={22} color={CryptafColors.gold} />
+                </TouchableOpacity>
+              </View>
+            </View>
+            {(
+              [
+                ['Uppercase (A-Z)', genUpper, setGenUpper],
+                ['Lowercase (a-z)', genLower, setGenLower],
+                ['Numbers (0-9)', genDigits, setGenDigits],
+                ['Symbols (!@#$)', genSymbols, setGenSymbols],
+              ] as const
+            ).map(([label, val, setter]) => (
+              <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <Text style={{ color: CryptafColors.textSecondary, fontFamily: CryptafFonts.regular, fontSize: 13 }}>{label}</Text>
+                <Switch value={val} onValueChange={setter} trackColor={{ false: 'rgba(255,255,255,0.15)', true: CryptafColors.gold }} />
+              </View>
+            ))}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <TouchableOpacity
+                onPress={() => setGenerated(generateStrongPassword({ length: genLen, upper: genUpper, lower: genLower, digits: genDigits, symbols: genSymbols }))}
+                style={{ flex: 1, borderWidth: 1, borderColor: CryptafColors.goldBorder, borderRadius: 10, padding: 12, alignItems: 'center' }}
+              >
+                <Text style={{ color: CryptafColors.gold, fontFamily: CryptafFonts.bold, fontSize: 13 }}>Regenerate</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setPassword(generated);
+                  setShowGen(false);
+                }}
+                style={{ flex: 1, backgroundColor: CryptafColors.gold, borderRadius: 10, padding: 12, alignItems: 'center' }}
+              >
+                <Text style={{ color: '#0A0A0A', fontFamily: CryptafFonts.bold, fontSize: 13 }}>Use Password</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity onPress={() => setShowGen(false)} style={{ marginTop: 12, alignItems: 'center' }}>
+              <Text style={{ color: CryptafColors.textMuted, fontFamily: CryptafFonts.regular, fontSize: 13 }}>Close</Text>
+            </TouchableOpacity>
+          </GlassContainer>
+        </View>
+      </Modal>
 
       {entries.map((item) => (
         <View key={item.id} style={styles.card}>
@@ -162,9 +262,18 @@ export const PasswordManagerScreen: React.FC<Props> = ({
             />
           </TouchableOpacity>
           <TouchableOpacity
-            onPress={async () => {
-              await deletePasswordEntry(uid, item.id);
-              setEntries((prev) => prev.filter((p) => p.id !== item.id));
+            onPress={() => {
+              Alert.alert('Delete Password', `Delete entry "${item.title}"?`, [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Delete',
+                  style: 'destructive',
+                  onPress: async () => {
+                    await deletePasswordEntry(uid, item.id);
+                    setEntries((prev) => prev.filter((p) => p.id !== item.id));
+                  },
+                },
+              ]);
             }}
             style={styles.iconBtn}
           >

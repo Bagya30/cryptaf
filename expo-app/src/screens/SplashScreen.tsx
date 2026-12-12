@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Image, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   onComplete: (next: 'onboarding' | 'login') => void;
@@ -108,13 +108,13 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 42,
-    fontWeight: '700',
+    fontFamily: CryptafFonts.bold,
     color: CryptafColors.white,
     letterSpacing: 2,
   },
   tagline: {
     fontSize: 16,
-    fontWeight: '500',
+    fontFamily: CryptafFonts.medium,
     color: CryptafColors.gold,
     letterSpacing: 1.2,
   },

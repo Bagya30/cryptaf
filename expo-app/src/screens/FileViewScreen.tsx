@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import {
+  Alert,
+  Image,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -8,9 +11,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { File as ExpoFile, Paths } from 'expo-file-system';
+import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
-import { CryptoService } from '../services/cryptoService';
+import { CryptoService, bytesToBase64 } from '../services/cryptoService';
 import { getActiveStorageAdapter } from '../services/cloudinaryService';
 import {
   VaultFileRecord,
@@ -27,16 +32,37 @@ interface Props {
 
 const crypto = new CryptoService();
 
+function detectMimeType(fileName: string, fileType?: string): string {
+  if (fileType && fileType.includes('/')) return fileType;
+  const ext = fileName.split('.').pop()?.toLowerCase() || '';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'json') return 'application/json';
+  if (ext === 'csv') return 'text/csv';
+  if (ext === 'txt' || ext === 'md' || ext === 'log') return 'text/plain';
+  return 'application/octet-stream';
+}
+
 export const FileViewScreen: React.FC<Props> = ({
   file,
   ownerRootDEKBase64,
   onRequireKeyUnlock,
   onBack,
 }) => {
-  const [decryptedPreview, setDecryptedPreview] = useState<string | null>(null);
+  const [decryptedBytes, setDecryptedBytes] = useState<Uint8Array | null>(null);
+  const [decryptedText, setDecryptedText] = useState<string | null>(null);
+  const [imageDataUri, setImageDataUri] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [benchResult, setBenchResult] = useState<string | null>(null);
+
+  const mime = detectMimeType(file.fileName, file.fileType);
+  const isImage = mime.startsWith('image/');
+  const isText =
+    mime.startsWith('text/') || mime === 'application/json';
 
   const handleDecrypt = async () => {
     if (!ownerRootDEKBase64) {
@@ -51,14 +77,37 @@ export const FileViewScreen: React.FC<Props> = ({
         ownerRootDEKBase64,
         storage: getActiveStorageAdapter(),
       });
-      const text = new TextDecoder('utf-8', { fatal: false }).decode(
-        plainBytes.slice(0, 2000)
-      );
-      setDecryptedPreview(text || `[Binary payload: ${plainBytes.length} bytes]`);
+      setDecryptedBytes(plainBytes);
+      if (isImage) {
+        setImageDataUri(`data:${mime};base64,${bytesToBase64(plainBytes)}`);
+        setDecryptedText(null);
+      } else if (isText) {
+        setDecryptedText(new TextDecoder('utf-8', { fatal: false }).decode(plainBytes));
+        setImageDataUri(null);
+      } else {
+        setImageDataUri(null);
+        setDecryptedText(null);
+      }
     } catch (err: any) {
       setError(err?.message || 'Decryption failed (authentication mismatch).');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleExport = async () => {
+    if (!decryptedBytes) return;
+    try {
+      const safeName = file.fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'vault_file';
+      const outFile = new ExpoFile(Paths.cache, safeName);
+      outFile.write(decryptedBytes);
+      await Share.share({
+        title: file.fileName,
+        url: outFile.uri,
+        message: `Decrypted Cryptaf file: ${file.fileName}`,
+      });
+    } catch (err: any) {
+      Alert.alert('Export Failed', err?.message || String(err));
     }
   };
 
@@ -80,7 +129,8 @@ export const FileViewScreen: React.FC<Props> = ({
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <AnimatedBackground>
+    <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={styles.backBtn}>
           <Ionicons name="arrow-back" size={22} color={CryptafColors.gold} />
@@ -88,16 +138,18 @@ export const FileViewScreen: React.FC<Props> = ({
         <Text style={styles.title} numberOfLines={1}>
           {file.fileName}
         </Text>
-        <View style={{ width: 30 }} />
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>
+            {file.encryptionVersion === 2 ? 'AES-256-GCM' : 'LEGACY CBC'}
+          </Text>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
         <GlassContainer style={{ marginBottom: 16 }}>
           <Text style={styles.metaLine}>Category: {file.category}</Text>
+          <Text style={styles.metaLine}>Type: {mime}</Text>
           <Text style={styles.metaLine}>Size: {file.sizeBytes} bytes</Text>
-          <Text style={styles.metaLine}>
-            Cipher: {file.encryptionVersion === 2 ? 'AES-256-GCM' : 'Legacy CBC'}
-          </Text>
           <Text style={styles.metaLine}>
             Inheritable: {file.isInheritable ? 'Yes' : 'Owner Only'}
           </Text>
@@ -112,10 +164,28 @@ export const FileViewScreen: React.FC<Props> = ({
           />
         </GlassContainer>
 
-        {decryptedPreview !== null ? (
+        {decryptedBytes !== null ? (
           <GlassContainer style={{ marginBottom: 16 }}>
-            <Text style={styles.previewTitle}>Decrypted Content Preview</Text>
-            <Text style={styles.previewText}>{decryptedPreview}</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={styles.previewTitle}>Decrypted Preview</Text>
+              <TouchableOpacity style={styles.exportBtn} onPress={handleExport}>
+                <Ionicons name="download-outline" size={16} color={CryptafColors.gold} />
+                <Text style={styles.exportText}>Export / Save</Text>
+              </TouchableOpacity>
+            </View>
+            {imageDataUri ? (
+              <Image
+                source={{ uri: imageDataUri }}
+                style={{ width: '100%', height: 280, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.4)' }}
+                resizeMode="contain"
+              />
+            ) : decryptedText !== null ? (
+              <Text selectable style={styles.previewText}>{decryptedText}</Text>
+            ) : (
+              <Text style={styles.previewText}>
+                Decrypted {decryptedBytes.length} bytes ({mime}). Tap Export / Save to open in a compatible viewer.
+              </Text>
+            )}
           </GlassContainer>
         ) : null}
 
@@ -133,6 +203,7 @@ export const FileViewScreen: React.FC<Props> = ({
         </GlassContainer>
       </ScrollView>
     </SafeAreaView>
+    </AnimatedBackground>
   );
 };
 
@@ -195,5 +266,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 10,
     lineHeight: 18,
+  },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: CryptafColors.goldSoft,
+    borderWidth: 1,
+    borderColor: CryptafColors.goldBorder,
+  },
+  badgeText: {
+    color: CryptafColors.gold,
+    fontFamily: CryptafFonts.bold,
+    fontSize: 10,
+  },
+  exportBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: CryptafColors.goldSoft,
+    borderWidth: 1,
+    borderColor: CryptafColors.goldBorder,
+  },
+  exportText: {
+    color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 12,
   },
 });

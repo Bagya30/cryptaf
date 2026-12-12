@@ -15,7 +15,7 @@ import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import { isValidSixDigitCode, verifyTotpCode } from '../services/totpService';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   totpSecret: string | null;
@@ -109,19 +109,21 @@ const styles = StyleSheet.create({
   },
   title: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 22,
-    fontWeight: '700',
     textAlign: 'center',
     marginBottom: 6,
   },
   subtitle: {
     color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.regular,
     fontSize: 13,
     textAlign: 'center',
     marginBottom: 20,
   },
   errorText: {
     color: CryptafColors.danger,
+    fontFamily: CryptafFonts.medium,
     fontSize: 13,
     textAlign: 'center',
     marginBottom: 12,
@@ -132,8 +134,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.bold,
     fontSize: 26,
-    fontWeight: '700',
     letterSpacing: 10,
     textAlign: 'center',
     paddingVertical: 14,
@@ -145,6 +147,7 @@ const styles = StyleSheet.create({
   },
   cancelText: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
     fontSize: 13,
   },
 });
