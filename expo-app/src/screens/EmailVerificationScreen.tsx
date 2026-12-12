@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
@@ -16,7 +17,7 @@ import {
   reloadCurrentUser,
   sendVerificationEmailToCurrentUser,
 } from '../services/authService';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   email: string;
@@ -31,6 +32,28 @@ export const EmailVerificationScreen: React.FC<Props> = ({
 }) => {
   const [isChecking, setIsChecking] = useState(false);
   const [isResending, setIsResending] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+
+  useEffect(() => {
+    const poll = setInterval(async () => {
+      try {
+        const refreshed = await reloadCurrentUser();
+        if (refreshed?.emailVerified) {
+          clearInterval(poll);
+          onVerified();
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 3000);
+    return () => clearInterval(poll);
+  }, [onVerified]);
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const t = setTimeout(() => setCooldownSeconds((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldownSeconds]);
 
   const handleCheckVerified = async () => {
     setIsChecking(true);
@@ -52,9 +75,11 @@ export const EmailVerificationScreen: React.FC<Props> = ({
   };
 
   const handleResend = async () => {
+    if (cooldownSeconds > 0) return;
     setIsResending(true);
     try {
       await sendVerificationEmailToCurrentUser();
+      setCooldownSeconds(30);
       Alert.alert('Email Sent', `Verification email sent to ${email}.`);
     } catch (err: any) {
       Alert.alert('Resend Failed', err?.message || String(err));
@@ -82,6 +107,11 @@ export const EmailVerificationScreen: React.FC<Props> = ({
               email before unlocking your vault.
             </Text>
 
+            <View style={styles.waitingRow}>
+              <ActivityIndicator size="small" color={CryptafColors.gold} />
+              <Text style={styles.waitingText}>Waiting for verification...</Text>
+            </View>
+
             <GradientButton
               text="I've Verified — Continue"
               isLoading={isChecking}
@@ -90,16 +120,25 @@ export const EmailVerificationScreen: React.FC<Props> = ({
 
             <TouchableOpacity
               style={styles.resendBtn}
-              disabled={isResending}
+              disabled={isResending || cooldownSeconds > 0}
               onPress={handleResend}
             >
-              <Text style={styles.resendText}>
-                {isResending ? 'Sending...' : 'Resend Verification Email'}
+              <Text
+                style={[
+                  styles.resendText,
+                  (isResending || cooldownSeconds > 0) && { opacity: 0.5 },
+                ]}
+              >
+                {isResending
+                  ? 'Sending...'
+                  : cooldownSeconds > 0
+                    ? `Resend Email (${cooldownSeconds}s)`
+                    : 'Resend Verification Email'}
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.signOutBtn} onPress={onSignOut}>
-              <Text style={styles.signOutText}>Sign Out</Text>
+              <Text style={styles.signOutText}>Sign Out / Back to Login</Text>
             </TouchableOpacity>
           </GlassContainer>
         </ScrollView>
@@ -121,21 +160,34 @@ const styles = StyleSheet.create({
   },
   title: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 22,
-    fontWeight: '700',
     textAlign: 'center',
     marginBottom: 10,
   },
   subtitle: {
     color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.regular,
     fontSize: 14,
     lineHeight: 22,
     textAlign: 'center',
-    marginBottom: 24,
+    marginBottom: 16,
+  },
+  waitingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 20,
+  },
+  waitingText: {
+    color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
+    fontSize: 12,
   },
   emailHighlight: {
     color: CryptafColors.gold,
-    fontWeight: '700',
+    fontFamily: CryptafFonts.bold,
   },
   resendBtn: {
     marginTop: 18,
@@ -144,8 +196,8 @@ const styles = StyleSheet.create({
   },
   resendText: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 14,
-    fontWeight: '600',
   },
   signOutBtn: {
     marginTop: 8,
@@ -154,6 +206,7 @@ const styles = StyleSheet.create({
   },
   signOutText: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
     fontSize: 13,
   },
 });

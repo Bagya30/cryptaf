@@ -41,6 +41,7 @@ import {
   isSecurityResultCurrent,
   resolveAuthGateStatus,
 } from './src/services/authStateMachine';
+import { clearPreviousExportCache } from './src/services/decryptedFileExport';
 import { InactivityMonitor } from './src/services/inactivityService';
 import {
   isPinConfigured,
@@ -65,6 +66,10 @@ export default function App() {
   const sessionRef = useRef<AuthSessionSnapshot>(session);
   sessionRef.current = session;
   const monitorRef = useRef<InactivityMonitor | null>(null);
+
+  useEffect(() => {
+    clearPreviousExportCache();
+  }, []);
 
   const loadSecurityForUser = useCallback(async (u: User) => {
     const nextEpoch = sessionRef.current.epoch + 1;

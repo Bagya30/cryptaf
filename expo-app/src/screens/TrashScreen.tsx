@@ -47,11 +47,11 @@ export const TrashScreen: React.FC<Props> = ({ uid, onBack }) => {
     }
   };
 
-  const handlePermanentDelete = async (id: string) => {
-    Alert.alert('Delete Permanently', 'Remove this file permanently from your vault?', [
+  const handlePermanentDelete = (id: string) => {
+    Alert.alert('Delete Permanently', 'Remove this record permanently from your vault?', [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
+        text: 'Delete Forever',
         style: 'destructive',
         onPress: async () => {
           try {

@@ -27,6 +27,13 @@ export interface NomineeRecord {
   migratedToCanonical?: boolean;
 }
 
+export function hasCanonicalNomineeBinding(nominee: NomineeRecord): boolean {
+  // Presentation only. Firestore always checks the request token and deadline.
+  return nominee.migratedToCanonical !== true &&
+    typeof nominee.email === 'string' && nominee.id === nominee.email.trim().toLowerCase() &&
+    typeof nominee.uid === 'string' && nominee.uid.length > 0;
+}
+
 export interface EmergencySettingsState {
   emergencyEnabled: boolean;
   emergencyStatus: string;

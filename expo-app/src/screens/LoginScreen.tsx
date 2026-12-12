@@ -17,9 +17,10 @@ import { User } from 'firebase/auth';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
+import { USE_FIREBASE_EMULATOR } from '../config/firebase';
 import { getTotpSignInChallenge, sendPasswordReset, signInWithEmail } from '../services/authService';
 import { TwoFactorVerificationScreen } from './TwoFactorVerificationScreen';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   onLoginSuccess: (user: User) => void;
@@ -83,8 +84,8 @@ export const LoginScreen: React.FC<Props> = ({
     try {
       await sendPasswordReset(trimmed);
       Alert.alert(
-        'Password Reset Sent',
-        `If an account exists for ${trimmed}, a password reset link has been sent.`
+        'Password Reset Requested',
+        `If an email/password account exists for ${trimmed}, a password reset link has been sent. Google-only accounts must first set a password in Web Security Settings.`
       );
     } catch (err: any) {
       Alert.alert('Password Reset Failed', err?.message || String(err));
@@ -225,8 +226,9 @@ export const LoginScreen: React.FC<Props> = ({
 
               <View style={styles.backendNotice}>
                 <Text style={styles.backendNoticeText}>
-                  Firebase Auth active (Emulator/Dev config). Google Sign-In
-                  requires a custom build with registered OAuth redirect URIs.
+                  {USE_FIREBASE_EMULATOR
+                    ? 'Firebase Auth active (Local Emulator: demo-cryptaf). Google Sign-In requires a custom build with registered OAuth redirect URIs.'
+                    : 'Firebase Auth active (cryptaf-36296). Shared account & vault sync with the hosted Cryptaf web app. Google Sign-In requires a custom build with registered OAuth redirect URIs.'}
                 </Text>
               </View>
             </GlassContainer>
@@ -270,24 +272,25 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 28,
-    fontWeight: '700',
     letterSpacing: 1.5,
   },
   brandSubtitle: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.medium,
     fontSize: 13,
-    fontWeight: '500',
     marginTop: 2,
   },
   cardTitle: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 22,
-    fontWeight: '700',
     marginBottom: 4,
   },
   cardSubtitle: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
     fontSize: 13,
     marginBottom: 20,
   },
@@ -304,13 +307,14 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: CryptafColors.danger,
+    fontFamily: CryptafFonts.medium,
     fontSize: 13,
     flex: 1,
   },
   inputLabel: {
     color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 13,
-    fontWeight: '600',
     marginBottom: 6,
   },
   inputWrap: {
@@ -330,6 +334,7 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.regular,
     fontSize: 15,
   },
   eyeBtn: {
@@ -341,8 +346,8 @@ const styles = StyleSheet.create({
   },
   forgotText: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 13,
-    fontWeight: '600',
   },
   dividerRow: {
     flexDirection: 'row',
@@ -356,8 +361,8 @@ const styles = StyleSheet.create({
   },
   dividerText: {
     color: CryptafColors.textSubtle,
+    fontFamily: CryptafFonts.bold,
     fontSize: 12,
-    fontWeight: '700',
     marginHorizontal: 14,
   },
   googleBtn: {
@@ -372,8 +377,8 @@ const styles = StyleSheet.create({
   },
   googleBtnText: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 15,
-    fontWeight: '700',
   },
   backendNotice: {
     marginTop: 14,
@@ -383,6 +388,7 @@ const styles = StyleSheet.create({
   },
   backendNoticeText: {
     color: CryptafColors.textSubtle,
+    fontFamily: CryptafFonts.regular,
     fontSize: 11,
     textAlign: 'center',
   },
@@ -392,14 +398,16 @@ const styles = StyleSheet.create({
   },
   footerText: {
     color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.regular,
     fontSize: 14,
   },
   footerGold: {
     color: CryptafColors.gold,
-    fontWeight: '700',
+    fontFamily: CryptafFonts.bold,
   },
   replayText: {
     color: CryptafColors.textSubtle,
+    fontFamily: CryptafFonts.regular,
     fontSize: 12,
     textDecorationLine: 'underline',
   },
