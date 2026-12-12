@@ -47,7 +47,7 @@ class ActivityLogScreen extends StatelessWidget {
     }
   }
 
-  Widget _buildHeatmap(List<QueryDocumentSnapshot> docs) {
+  Widget _buildHeatmap(List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
     DateTime now = DateTime.now();
     DateTime threeMonthsAgo = now.subtract(const Duration(days: 91));
 
