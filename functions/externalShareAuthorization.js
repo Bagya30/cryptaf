@@ -18,6 +18,8 @@ function permitsExternalDelivery({ grant, owner, file, nowMs }) {
   return grant?.state === 'active' &&
     Number.isSafeInteger(nowMs) && Number.isSafeInteger(grant.expiresAtMs) &&
     nowMs < grant.expiresAtMs &&
+    typeof grant.ownerId === 'string' && grant.ownerId.length > 0 &&
+    typeof grant.fileId === 'string' && grant.fileId.length > 0 &&
     owner?.state === 'active' && owner.id === grant.ownerId &&
     file?.state === 'active' && file.ownerId === grant.ownerId &&
     file.id === grant.fileId &&
