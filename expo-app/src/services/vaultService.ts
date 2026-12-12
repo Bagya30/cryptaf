@@ -3,18 +3,18 @@ declare var require: (id: string) => any;
 import {
   addDoc,
   collection,
-  deleteDoc,
+  deleteField,
   doc,
   getDocs,
+  getDocFromServer,
   query,
+  runTransaction,
   serverTimestamp,
-  updateDoc,
   where,
 } from 'firebase/firestore';
 import { getFirebaseServices } from '../config/firebase';
 import {
   CryptoService,
-  GCMEnvelope,
   base64ToBytes,
   bytesToBase64,
 } from './cryptoService';
@@ -116,6 +116,8 @@ export class SyntheticMemoryStorageAdapter extends PersistentExpoFileStorageAdap
 
 export const sharedSyntheticStorage = new PersistentExpoFileStorageAdapter();
 
+type LegacyFileEnvelope = { ciphertext: string; iv: string; salt?: string; v?: number };
+
 export interface VaultFileRecord {
   id: string;
   fileName: string;
@@ -124,13 +126,15 @@ export interface VaultFileRecord {
   sizeBytes: number;
   downloadUrl: string;
   publicId?: string;
-  isEncrypted: boolean;
+  isEncrypted?: boolean;
+  encrypted?: boolean;
+  schemaVersion?: number;
   encryptionVersion?: number;
   iv?: string;
   salt?: string;
-  ownerWrappedDEK?: string;
+  ownerWrappedDEK?: string | LegacyFileEnvelope;
   ownerWrapIv?: string;
-  nomineeWrappedDEK?: string;
+  nomineeWrappedDEK?: string | LegacyFileEnvelope;
   nomineeWrapIv?: string;
   nomineeSalt?: string;
   isInheritable: boolean;
@@ -176,7 +180,8 @@ export async function prepareAndUploadEncryptedFile(params: {
   if (!ownerRootDEKBase64) {
     throw new Error('Vault key must be unlocked before uploading encrypted files.');
   }
-  if (isInheritable && (!nomineeOfflineKey || nomineeOfflineKey.trim().length < 8)) {
+  if (isInheritable && (!nomineeOfflineKey || /\s/.test(nomineeOfflineKey) ||
+      nomineeOfflineKey.length < 12 || new Set(nomineeOfflineKey).size < 4)) {
     throw new Error(
       'Inheritable files require a valid Nominee Offline Access Key.'
     );
@@ -188,7 +193,8 @@ export async function prepareAndUploadEncryptedFile(params: {
   const fileEnv = crypto.encryptFileGCM(item.bytes, fileDEK);
 
   // 2. Wrap DEK for owner using ownerRootDEK
-  const ownerWrapEnv = crypto.encryptFileGCM(fileDEKBytes, ownerRootDEKBase64);
+  const ownerRoot = bytesToBase64(decodeFileBase64(ownerRootDEKBase64, 32));
+  const ownerWrapEnv = crypto.encryptFileGCM(fileDEKBytes, ownerRoot);
 
   // 3. Optionally wrap DEK for nominee using PBKDF2 v2 + AES-GCM
   let nomineeWrappedDEK: string | undefined;
@@ -223,6 +229,7 @@ export async function prepareAndUploadEncryptedFile(params: {
     downloadUrl: uploaded.downloadUrl,
     publicId: uploaded.publicId,
     isEncrypted: true,
+    schemaVersion: 2,
     encryptionVersion: 2,
     iv: fileEnv.ivBase64,
     ownerWrappedDEK: bytesToBase64(ownerWrapEnv.ciphertext),
@@ -308,63 +315,103 @@ export async function executeBatchEncryptedUpload(params: {
   return { succeededIds, definiteFailedIds, uncertainIds };
 }
 
+type OwnerEncryptionMetadata = Pick<VaultFileRecord,
+  'isEncrypted' | 'encrypted' | 'encryptionVersion' | 'iv' | 'salt' |
+  'ownerWrappedDEK' | 'ownerWrapIv' | 'isInheritable' | 'nomineeWrappedDEK' |
+  'nomineeWrapIv' | 'nomineeSalt'>;
+
+export function ownerFileEncryption(record: OwnerEncryptionMetadata) {
+  const { encryptionVersion: version, encrypted, isEncrypted, ownerWrappedDEK } = record;
+  if (encrypted !== undefined && isEncrypted !== undefined && encrypted !== isEncrypted) {
+    throw new Error('Conflicting file encryption markers.');
+  }
+  if (version === 2 && isEncrypted === true) return 'v2';
+  if (version !== undefined && version !== 1) {
+    throw new Error('Unsupported file encryption version.');
+  }
+  const usesEnvelope = ownerWrappedDEK !== undefined || record.ownerWrapIv !== undefined ||
+    record.isInheritable === true || record.nomineeWrappedDEK !== undefined ||
+    record.nomineeWrapIv !== undefined || record.nomineeSalt !== undefined;
+  if (usesEnvelope) {
+    if (encrypted === true && ownerWrappedDEK && typeof ownerWrappedDEK === 'object' &&
+        record.ownerWrapIv === undefined && record.salt) return 'legacyGcm';
+    throw new Error('Malformed file encryption envelope.');
+  }
+  if (encrypted === true) return 'legacyPasswordCbc';
+  if (isEncrypted === true && record.salt === undefined) return 'legacyRootCbc';
+  if (version === undefined && (encrypted === false || isEncrypted === false) &&
+      record.iv === undefined && record.salt === undefined) return 'plaintext';
+  throw new Error('Missing or malformed file encryption metadata.');
+}
+
+function decodeFileBase64(value: unknown, expectedLength: number): Uint8Array {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    throw new Error('Malformed file encryption metadata.');
+  }
+  const bytes = base64ToBytes(value);
+  if (bytes.length !== expectedLength || bytesToBase64(bytes) !== value) {
+    throw new Error('Malformed file encryption metadata.');
+  }
+  return bytes;
+}
+
 export async function decryptVaultFileForOwner(params: {
   record: VaultFileRecord;
-  ownerRootDEKBase64: string;
+  ownerRootDEKBase64?: string | null;
+  legacyVaultPassword?: string;
   storage: StorageAdapter;
 }): Promise<Uint8Array> {
-  const { record, ownerRootDEKBase64, storage } = params;
-  const encryptedBytes = await storage.downloadEncryptedBytes(record.downloadUrl);
-
-  if (!record.isEncrypted) {
-    return encryptedBytes;
-  }
-
-  // AES-256-GCM v2 path (fail-closed, never fall back to CBC on auth failure)
-  // Supports both Expo split fields (ownerWrappedDEK + ownerWrapIv) and Flutter JSON GCMEnvelope
-  if (
-    record.encryptionVersion === 2 ||
-    (record.ownerWrappedDEK && (record.ownerWrapIv || record.ownerWrappedDEK.startsWith('{')))
-  ) {
-    if (!record.ownerWrappedDEK || !record.iv) {
-      throw new Error('Malformed v2 GCM encryption metadata.');
+  const { record, ownerRootDEKBase64, legacyVaultPassword, storage } = params;
+  if (record.deleted === true) throw new Error('This file is in Trash.');
+  const mode = ownerFileEncryption(record);
+  let fileDEK: string;
+  let iv = record.iv;
+  if (mode === 'v2' || mode === 'legacyGcm') {
+    if (mode === 'v2' && !ownerRootDEKBase64) throw new Error('Unlock your vault to open this file.');
+    if (mode === 'legacyGcm' && !legacyVaultPassword) throw new Error('Enter the password originally used for this file.');
+    decodeFileBase64(iv, 12);
+    let wrapped = record.ownerWrappedDEK;
+    let wrapIv = record.ownerWrapIv;
+    // The v2 JSON representation was accepted by earlier Expo builds.
+    if (mode === 'v2' && typeof wrapped === 'string' && wrapped.startsWith('{') && wrapIv === undefined) {
+      wrapped = JSON.parse(wrapped) as LegacyFileEnvelope;
     }
-    let wrappedCipher = record.ownerWrappedDEK;
-    let wrapIv = record.ownerWrapIv || '';
-    if (wrappedCipher.startsWith('{')) {
-      const parsed = JSON.parse(wrappedCipher);
-      wrappedCipher = parsed.ciphertext;
-      wrapIv = parsed.iv;
+    if (wrapped && typeof wrapped === 'object') {
+      if (wrapIv !== undefined || (wrapped.v !== undefined && wrapped.v !== 1) ||
+          (mode === 'legacyGcm' && wrapped.salt !== undefined && wrapped.salt !== record.salt)) {
+        throw new Error('Malformed file encryption envelope.');
+      }
+      wrapIv = wrapped.iv;
+      wrapped = wrapped.ciphertext;
     }
-    if (!wrapIv) {
-      throw new Error('Missing ownerWrapIv for v2 GCM decryption.');
-    }
-    const dekBytes = crypto.decryptFileGCM(
-      base64ToBytes(wrappedCipher),
-      ownerRootDEKBase64,
-      wrapIv
-    );
-    return crypto.decryptFileGCM(
-      encryptedBytes,
-      bytesToBase64(dekBytes),
-      record.iv
-    );
+    decodeFileBase64(wrapIv, 12);
+    const wrapperBytes = decodeFileBase64(wrapped, mode === 'v2' ? 48 : 60);
+    const wrappingKey = mode === 'v2'
+      ? bytesToBase64(decodeFileBase64(ownerRootDEKBase64, 32))
+      : crypto.deriveKey(legacyVaultPassword!, record.salt!);
+    const opened = crypto.decryptFileGCM(wrapperBytes, wrappingKey, wrapIv!);
+    fileDEK = mode === 'v2' ? bytesToBase64(opened) : new TextDecoder('utf-8', { fatal: true }).decode(opened);
+    decodeFileBase64(fileDEK, 32);
+    return crypto.decryptFileGCM(await storage.downloadEncryptedBytes(record.downloadUrl), fileDEK, iv!);
   }
-
-  // Legacy AES-256-CBC path
-  if (!record.iv) {
-    throw new Error('Missing legacy CBC IV.');
+  if (mode === 'plaintext') return storage.downloadEncryptedBytes(record.downloadUrl);
+  if (mode === 'legacyPasswordCbc') {
+    if (!legacyVaultPassword) throw new Error('Enter the password originally used for this file.');
+    fileDEK = crypto.deriveKey(legacyVaultPassword, record.salt || 'DefaultCryptafSalt123!@#');
+    iv = iv || undefined;
+  } else {
+    if (!ownerRootDEKBase64) throw new Error('Unlock your vault to open this file.');
+    fileDEK = bytesToBase64(decodeFileBase64(ownerRootDEKBase64, 32));
+    decodeFileBase64(iv, 16);
   }
-  return crypto.decryptFile(encryptedBytes, ownerRootDEKBase64, record.iv);
+  if (iv !== undefined) decodeFileBase64(iv, 16);
+  return crypto.decryptFile(await storage.downloadEncryptedBytes(record.downloadUrl), fileDEK, iv);
 }
 
 type NomineeEncryptedRecord = Pick<VaultFileRecord,
   'downloadUrl' | 'isInheritable' | 'encryptionVersion' | 'iv' |
-  'salt' | 'nomineeSalt' | 'nomineeWrapIv' | 'deleted'> & {
-  encrypted?: boolean;
-  isEncrypted?: boolean;
-  nomineeWrappedDEK?: string | { ciphertext: string; iv: string; salt?: string; v?: number };
-};
+  'salt' | 'nomineeSalt' | 'nomineeWrapIv' | 'deleted' | 'encrypted' |
+  'isEncrypted' | 'nomineeWrappedDEK'>;
 
 export async function decryptVaultFileForNominee(params: {
   record: NomineeEncryptedRecord;
@@ -412,21 +459,47 @@ export async function decryptVaultFileForNominee(params: {
   return crypto.decryptFileGCM(ciphertext, bytesToBase64(dek), record.iv);
 }
 
+function readFileRecord(id: string, data: Record<string, unknown>): VaultFileRecord {
+  return {
+    ...(data as Omit<VaultFileRecord, 'id'>),
+    id,
+    fileName: String(data.name ?? data.fileName ?? 'Unknown File'),
+    fileType: String(data.type ?? data.fileType ?? 'Unknown'),
+    downloadUrl: String(data.downloadUrl ?? data.fileUrl ?? data.url ??
+      data.file_url ?? data.link ?? data.cloudinaryUrl ?? ''),
+  };
+}
+
+export async function fetchActiveVaultFile(uid: string, id: string): Promise<VaultFileRecord> {
+  const { auth, db } = getFirebaseServices();
+  if (!db) throw new Error('Firestore is unavailable.');
+  if (auth?.currentUser?.uid !== uid) throw new Error('Vault session changed.');
+  const data = (await getDocFromServer(doc(db, 'users', uid, 'files', id))).data();
+  if (auth.currentUser?.uid !== uid) throw new Error('Vault session changed.');
+  if (!data || data.deleted === true) throw new Error('File is no longer available in your vault.');
+  return readFileRecord(id, data);
+}
+
 export async function fetchUserVaultFiles(
   uid: string,
   includeDeleted: boolean = false
 ): Promise<VaultFileRecord[]> {
   const { db } = getFirebaseServices();
   if (!db) return [];
-  const q = query(
-    collection(db, 'users', uid, 'files'),
-    where('deleted', '==', includeDeleted)
-  );
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => ({
-    id: d.id,
-    ...(d.data() as Omit<VaultFileRecord, 'id'>),
-  }));
+  const files = collection(db, 'users', uid, 'files');
+  if (!includeDeleted) {
+    const active = await getDocs(files);
+    return active.docs
+      .filter(d => d.data().deleted !== true)
+      .map(d => readFileRecord(d.id, d.data()));
+  }
+  const [inline, trash] = await Promise.all([
+    getDocs(query(files, where('deleted', '==', true))),
+    getDocs(collection(db, 'users', uid, 'trash')),
+  ]);
+  const records = new Map(inline.docs.map(d => [d.id, readFileRecord(d.id, d.data())]));
+  for (const d of trash.docs) records.set(d.id, readFileRecord(d.id, d.data()));
+  return [...records.values()];
 }
 
 export async function softDeleteVaultFile(
@@ -436,7 +509,27 @@ export async function softDeleteVaultFile(
 ): Promise<void> {
   const { db } = getFirebaseServices();
   if (!db) throw new Error('Firestore is unavailable.');
-  await updateDoc(doc(db, 'users', uid, 'files', fileId), { deleted });
+  const active = doc(db, 'users', uid, 'files', fileId);
+  const trash = doc(db, 'users', uid, 'trash', fileId);
+  await runTransaction(db, async transaction => {
+    const current = (await transaction.get(active)).data();
+    const trashed = (await transaction.get(trash)).data();
+    if (current && trashed) throw new Error('This file exists in both Vault and Trash.');
+    if (deleted) {
+      if (trashed || current?.deleted === true) return;
+      if (!current) throw new Error('File is no longer available.');
+      transaction.set(trash, { ...current, deleted: true, deletedAt: serverTimestamp() });
+      transaction.delete(active);
+    } else if (trashed) {
+      const { deletedAt, ...metadata } = trashed;
+      transaction.set(active, { ...metadata, deleted: false });
+      transaction.delete(trash);
+    } else if (current?.deleted === true) {
+      transaction.update(active, { deleted: false, deletedAt: deleteField() });
+    } else if (!current) {
+      throw new Error('File is no longer available.');
+    }
+  });
 }
 
 export async function permanentlyDeleteVaultFile(
@@ -445,5 +538,18 @@ export async function permanentlyDeleteVaultFile(
 ): Promise<void> {
   const { db } = getFirebaseServices();
   if (!db) throw new Error('Firestore is unavailable.');
-  await deleteDoc(doc(db, 'users', uid, 'files', fileId));
+  const active = doc(db, 'users', uid, 'files', fileId);
+  const trash = doc(db, 'users', uid, 'trash', fileId);
+  await runTransaction(db, async transaction => {
+    const trashed = await transaction.get(trash);
+    const current = (await transaction.get(active)).data();
+    if (current && trashed.exists()) throw new Error('This file exists in both Vault and Trash.');
+    if (trashed.exists()) {
+      transaction.delete(trash);
+    } else if (current?.deleted === true) {
+      transaction.delete(active);
+    } else {
+      throw new Error('File is no longer in Trash.');
+    }
+  });
 }

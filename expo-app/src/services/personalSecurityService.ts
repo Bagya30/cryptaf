@@ -3,18 +3,29 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
+  getDocFromServer,
   getDocs,
   serverTimestamp,
-  setDoc,
+  runTransaction,
+  Timestamp,
 } from 'firebase/firestore';
+import {
+  activityTime,
+  dateOnly,
+  expiryDay,
+  firstText,
+  plainWill,
+  readWillDelta,
+  selectWill,
+  WillContent,
+  WillRevision,
+  willRecordRevision,
+} from './personalRecordSchema';
 import { getFirebaseServices } from '../config/firebase';
 import {
   CryptoService,
   GCMEnvelope,
   GCMEnvelopeMap,
-  base64ToBytes,
-  bytesToBase64,
 } from './cryptoService';
 
 const crypto = new CryptoService();
@@ -39,7 +50,7 @@ export function decryptFieldV2(
   if (!rootDEKBase64) {
     throw new Error('Vault Root Key must be unlocked.');
   }
-  if (!envelope || !envelope.ciphertext || !envelope.iv) {
+  if (!envelope || envelope.v !== 2 || !envelope.ciphertext || !envelope.iv) {
     throw new Error('Malformed v2 encrypted field.');
   }
   const parsed = GCMEnvelope.fromMap(envelope);
@@ -97,7 +108,8 @@ export interface PasswordEntry {
   title: string;
   username: string;
   url?: string;
-  encryptedPassword?: GCMEnvelopeMap;
+  encryptedPassword?: GCMEnvelopeMap | string;
+  createdAt?: Timestamp;
   cryptoVersion?: number;
 }
 
@@ -105,10 +117,15 @@ export async function fetchPasswords(uid: string): Promise<PasswordEntry[]> {
   const { db } = getFirebaseServices();
   if (!db) return [];
   const snap = await getDocs(collection(db, 'users', uid, 'passwords'));
-  return snap.docs.map((d) => ({
-    id: d.id,
-    ...(d.data() as Omit<PasswordEntry, 'id'>),
-  }));
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      ...data,
+      id: d.id,
+      title: firstText(data.website, data.title, data.url) || 'Unknown',
+      username: firstText(data.username),
+    };
+  });
 }
 
 export async function addPasswordEntry(
@@ -120,9 +137,10 @@ export async function addPasswordEntry(
   if (!db) throw new Error('Firestore is unavailable.');
   const encryptedPassword = encryptFieldV2(params.password, rootDEKBase64);
   const ref = await addDoc(collection(db, 'users', uid, 'passwords'), {
-    title: params.title.trim(),
+    schemaVersion: 2,
+    website: params.title.trim(),
     username: params.username.trim(),
-    url: params.url?.trim() || '',
+    ...(params.url?.trim() ? { url: params.url.trim() } : {}),
     encryptedPassword,
     cryptoVersion: 2,
     createdAt: serverTimestamp(),
@@ -180,33 +198,72 @@ export async function deleteSecureNote(uid: string, id: string): Promise<void> {
 }
 
 // --- Digital Will ---
+export interface LoadedDigitalWill {
+  content: WillContent;
+  revision: WillRevision;
+}
+
 export async function fetchDigitalWill(
   uid: string,
   rootDEKBase64: string
-): Promise<string> {
+): Promise<LoadedDigitalWill> {
   const { db } = getFirebaseServices();
-  if (!db) return '';
-  const snap = await getDoc(doc(db, 'users', uid, 'digital_will', 'main'));
-  if (!snap.exists()) return '';
-  const data = snap.data();
-  if (data?.encryptedContent) {
-    return decryptFieldV2(data.encryptedContent, rootDEKBase64);
+  if (!db) throw new Error('Firestore is unavailable.');
+  const canonicalRef = doc(db, 'users', uid, 'digital_will', 'user_will');
+  const legacyRef = doc(db, 'users', uid, 'digital_will', 'main');
+  const [canonical, legacy] = await Promise.all([
+    getDocFromServer(canonicalRef),
+    getDocFromServer(legacyRef),
+  ]);
+  if (canonical.metadata.hasPendingWrites || legacy.metadata.hasPendingWrites) {
+    throw new Error('Wait for the stored will to finish syncing before editing.');
   }
-  return '';
+  const primary = canonical.data();
+  const previous = legacy.data();
+  const revision = {
+    canonical: willRecordRevision(primary),
+    legacy: willRecordRevision(previous),
+  };
+  const content = selectWill(
+    primary && readWillDelta(decryptFieldV2(primary.encryptedContent, rootDEKBase64)),
+    previous && plainWill(decryptFieldV2(previous.encryptedContent, rootDEKBase64)),
+    revision,
+    primary?.legacyMainRevision,
+  );
+  return { content, revision };
 }
 
 export async function saveDigitalWill(
   uid: string,
   rootDEKBase64: string,
-  content: string
-): Promise<void> {
+  content: string,
+  loaded: LoadedDigitalWill
+): Promise<LoadedDigitalWill> {
+  if (loaded.content.formatted) throw new Error('Use Flutter to edit this formatted will.');
   const { db } = getFirebaseServices();
   if (!db) throw new Error('Firestore is unavailable.');
-  await setDoc(doc(db, 'users', uid, 'digital_will', 'main'), {
-    encryptedContent: encryptFieldV2(content, rootDEKBase64),
+  const canonicalRef = doc(db, 'users', uid, 'digital_will', 'user_will');
+  const legacyRef = doc(db, 'users', uid, 'digital_will', 'main');
+  const next = plainWill(content);
+  const record = {
+    encryptedContent: encryptFieldV2(JSON.stringify(next.operations), rootDEKBase64),
     cryptoVersion: 2,
+    schemaVersion: 2,
+    contentFormat: 'quill-delta-v1',
+    legacyMainRevision: loaded.revision.legacy,
     updatedAt: serverTimestamp(),
+  };
+  await runTransaction(db, async (transaction) => {
+    const canonical = await transaction.get(canonicalRef);
+    const legacy = await transaction.get(legacyRef);
+    if (willRecordRevision(canonical.data()) !== loaded.revision.canonical ||
+        willRecordRevision(legacy.data()) !== loaded.revision.legacy) {
+      throw new Error('The stored will changed. Reload it before saving.');
+    }
+    if (canonical.exists()) transaction.update(canonicalRef, record);
+    else transaction.set(canonicalRef, record);
   });
+  return { content: next, revision: { canonical: willRecordRevision(record), legacy: loaded.revision.legacy } };
 }
 
 // --- Document Expiry ---
@@ -222,10 +279,16 @@ export async function fetchExpiryDocs(uid: string): Promise<ExpiryDocEntry[]> {
   const { db } = getFirebaseServices();
   if (!db) return [];
   const snap = await getDocs(collection(db, 'users', uid, 'expiry_docs'));
-  return snap.docs.map((d) => ({
-    id: d.id,
-    ...(d.data() as Omit<ExpiryDocEntry, 'id'>),
-  }));
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      ...data,
+      id: d.id,
+      docName: firstText(data.title, data.docName) || 'Document',
+      category: firstText(data.type, data.category) || 'Other',
+      expiryDateIso: expiryDay(data) ?? '',
+    };
+  }).sort((a, b) => (a.expiryDateIso || '\uffff').localeCompare(b.expiryDateIso || '\uffff'));
 }
 
 export async function addExpiryDoc(
@@ -234,8 +297,16 @@ export async function addExpiryDoc(
 ): Promise<string> {
   const { db } = getFirebaseServices();
   if (!db) throw new Error('Firestore is unavailable.');
+  const expiryDateIso = dateOnly(params.expiryDateIso);
+  if (!expiryDateIso) throw new Error('Enter a valid expiry date (YYYY-MM-DD).');
   const ref = await addDoc(collection(db, 'users', uid, 'expiry_docs'), {
-    ...params,
+    schemaVersion: 2,
+    title: params.docName,
+    type: params.category,
+    expiryDate: Timestamp.fromDate(new Date(expiryDateIso + 'T00:00:00.000Z')),
+    expiryDateIso,
+    alertSent: false,
+    ...(params.notes !== undefined ? { notes: params.notes } : {}),
     createdAt: serverTimestamp(),
   });
   return ref.id;
@@ -263,10 +334,10 @@ export async function logVaultActivity(
   const { db } = getFirebaseServices();
   if (!db) return;
   await addDoc(collection(db, 'users', uid, 'activity_logs'), {
-    action,
+    schemaVersion: 2,
+    type: action,
     details,
-    timestampIso: new Date().toISOString(),
-    createdAt: serverTimestamp(),
+    timestamp: serverTimestamp(),
   });
 }
 
@@ -276,10 +347,15 @@ export async function fetchActivityLogs(
   const { db } = getFirebaseServices();
   if (!db) return [];
   const snap = await getDocs(collection(db, 'users', uid, 'activity_logs'));
-  return snap.docs.map((d) => ({
-    id: d.id,
-    ...(d.data() as Omit<ActivityLogEntry, 'id'>),
-  }));
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      action: firstText(data.type, data.action) || 'unknown',
+      details: firstText(data.details),
+      timestampIso: activityTime(data),
+    };
+  }).sort((a, b) => (b.timestampIso ?? '').localeCompare(a.timestampIso ?? ''));
 }
 
 // --- Encrypted Backup & Restore + Password Change Rewrap ---

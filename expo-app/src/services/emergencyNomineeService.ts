@@ -5,6 +5,8 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  runTransaction,
+  deleteField,
   query,
   serverTimestamp,
   setDoc,
@@ -132,13 +134,20 @@ export async function addNominee(
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
     throw new Error('Valid nominee email is required.');
   }
-  await setDoc(doc(db, 'users', uid, 'nominees', normalizedEmail), {
-    name: params.name.trim(),
-    email: normalizedEmail,
-    relationship: params.relationship.trim() || 'Trusted Contact',
-    uid: null,
-    verified: false,
-    addedAt: serverTimestamp(),
+  const { auth } = getFirebaseServices();
+  if (auth?.currentUser?.uid !== uid) throw new Error('Sign in to add a nominee.');
+  const ref = doc(db, 'users', uid, 'nominees', normalizedEmail);
+  await runTransaction(db, async (transaction) => {
+    if ((await transaction.get(ref)).exists()) throw new Error('This nominee already exists.');
+    if (auth.currentUser?.uid !== uid) throw new Error('The account changed.');
+    transaction.set(ref, {
+      name: params.name.trim(),
+      email: normalizedEmail,
+      relationship: params.relationship.trim() || 'Trusted Contact',
+      uid: null,
+      verified: false,
+      addedAt: serverTimestamp(),
+    });
   });
 }
 
@@ -182,16 +191,25 @@ export async function enableOrResetEmergencySwitch(
   uid: string,
   durationHours: number
 ): Promise<void> {
-  const { db } = getFirebaseServices();
-  if (!db) throw new Error('Firestore is unavailable.');
+  const { db, auth } = getFirebaseServices();
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error('Sign in to check in.');
   if (!Number.isInteger(durationHours) || durationHours <= 0 || durationHours > 87600) {
     throw new Error('Duration must be an integer between 1 and 87600 hours.');
   }
-  await setDoc(doc(db, 'users', uid, 'publicMeta', 'info'), {
-    emergencyEnabled: true,
-    emergencyStatus: 'active',
-    emergencyResetAt: serverTimestamp(),
-    emergencyDurationHours: durationHours,
+  const ref = doc(db, 'users', uid, 'publicMeta', 'info');
+  await runTransaction(db, async (transaction) => {
+    const current = (await transaction.get(ref)).data();
+    if (auth.currentUser?.uid !== uid) throw new Error('The account changed.');
+    transaction.set(ref, {
+      emergencySchemaVersion: 2,
+      emergencyAction: current?.emergencyEnabled === true ? 'checkIn' : 'arm',
+      emergencyActionAt: serverTimestamp(),
+      emergencyEnabled: true,
+      emergencyStatus: 'active',
+      emergencyResetAt: serverTimestamp(),
+      emergencyDeadline: deleteField(),
+      emergencyDurationHours: durationHours,
+    }, { merge: true });
   });
 }
 
@@ -199,15 +217,22 @@ export async function disableEmergencySwitch(
   uid: string,
   durationHours?: number
 ): Promise<void> {
-  const { db } = getFirebaseServices();
-  if (!db) throw new Error('Firestore is unavailable.');
+  const { db, auth } = getFirebaseServices();
+  if (!db || auth?.currentUser?.uid !== uid) throw new Error('Sign in to disarm.');
+  if (durationHours !== undefined &&
+      (!Number.isInteger(durationHours) || durationHours <= 0 || durationHours > 87600)) {
+    throw new Error('Duration must be an integer between 1 and 87600 hours.');
+  }
   await setDoc(doc(db, 'users', uid, 'publicMeta', 'info'), {
+    emergencySchemaVersion: 2,
+    emergencyAction: 'disarm',
+    emergencyActionAt: serverTimestamp(),
     emergencyEnabled: false,
     emergencyStatus: 'disabled',
-    ...(durationHours && Number.isInteger(durationHours)
-      ? { emergencyDurationHours: durationHours }
-      : {}),
-  });
+    emergencyResetAt: deleteField(),
+    emergencyDeadline: deleteField(),
+    ...(durationHours !== undefined ? { emergencyDurationHours: durationHours } : {}),
+  }, { merge: true });
 }
 
 export async function loadNomineePortalFiles(params: {

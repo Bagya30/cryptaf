@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
+import 'package:cryptaf/services/owner_file_crypto.dart';
+import 'package:cryptaf/services/personal_record_schema.dart';
 
 class VaultSearchDelegate extends SearchDelegate {
   final FirestoreService firestore;
@@ -97,11 +99,11 @@ class VaultSearchDelegate extends SearchDelegate {
             children: [
               if (files.isNotEmpty) ...[
                 _buildHeader('Files'),
-                ...files.map((doc) => _buildResultTile(
-                    context,
-                    Icons.insert_drive_file,
-                    doc['name'],
-                    'File • ${doc['category']}')),
+                ...files.map((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  return _buildResultTile(context, Icons.insert_drive_file,
+                      vaultFileName(data), data['category'] as String? ?? 'File');
+                }),
               ],
               if (nominees.isNotEmpty) ...[
                 _buildHeader('Nominees'),
@@ -126,20 +128,23 @@ class VaultSearchDelegate extends SearchDelegate {
     // Fetch everything (for real-time filtering, this is simpler than complex Firestore queries)
     final filesSnap = await firestore.getFiles().first;
     final nomineesSnap = await firestore.getNominees().first;
-    final logsSnap = await firestore.getActivityLogs().first;
+    final logs = await firestore.getActivityLogs().first;
 
-    final filteredFiles = filesSnap.docs
-        .where(
-            (doc) => doc['name'].toString().toLowerCase().contains(lowerQuery))
-        .toList();
+    final filteredFiles = filesSnap.docs.where((doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      return data['deleted'] != true &&
+          vaultFileName(data).toLowerCase().contains(lowerQuery);
+    }).toList();
     final filteredNominees = nomineesSnap.docs
         .where(
             (doc) => doc['name'].toString().toLowerCase().contains(lowerQuery))
         .toList();
-    final filteredLogs = logsSnap.docs
-        .where((doc) =>
-            doc['details'].toString().toLowerCase().contains(lowerQuery))
-        .toList();
+    final filteredLogs = logs.where((doc) {
+      final data = doc.data();
+      final label = firstStoredText(data['details'], null).toLowerCase();
+      return label.contains(lowerQuery) ||
+          activityType(data).toLowerCase().contains(lowerQuery);
+    }).toList();
 
     return {
       'files': filteredFiles,

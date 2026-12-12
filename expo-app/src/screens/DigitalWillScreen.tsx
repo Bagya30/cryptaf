@@ -14,6 +14,7 @@ import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import {
   fetchDigitalWill,
+  LoadedDigitalWill,
   saveDigitalWill,
 } from '../services/personalSecurityService';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
@@ -32,26 +33,38 @@ export const DigitalWillScreen: React.FC<Props> = ({
   onBack,
 }) => {
   const [content, setContent] = useState('');
+  const [loaded, setLoaded] = useState<LoadedDigitalWill & { uid: string; root: string }>();
+  const [loadError, setLoadError] = useState('');
+  const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState(false);
+  const current = loaded?.uid === uid && loaded.root === ownerRootDEKBase64 ? loaded : undefined;
 
   useEffect(() => {
-    if (!ownerRootDEKBase64) return;
-    fetchDigitalWill(uid, ownerRootDEKBase64)
-      .then(setContent)
-      .catch(() => {});
-  }, [uid, ownerRootDEKBase64]);
+    let active = true;
+    setLoaded(undefined);
+    setContent('');
+    setLoadError('');
+    if (ownerRootDEKBase64) {
+      fetchDigitalWill(uid, ownerRootDEKBase64).then((result) => {
+        if (!active) return;
+        setLoaded({ ...result, uid, root: ownerRootDEKBase64 });
+        setContent(result.content.text);
+      }).catch((error: unknown) => {
+        if (active) setLoadError(error instanceof Error ? error.message : 'Could not read the stored will.');
+      });
+    }
+    return () => { active = false; };
+  }, [uid, ownerRootDEKBase64, reload]);
 
   const handleSave = async () => {
-    if (!ownerRootDEKBase64) {
-      onRequireKeyUnlock();
-      return;
-    }
+    if (!ownerRootDEKBase64 || !current || current.content.formatted || saving) return;
     setSaving(true);
     try {
-      await saveDigitalWill(uid, ownerRootDEKBase64, content);
+      const result = await saveDigitalWill(uid, ownerRootDEKBase64, content, current);
+      setLoaded((value) => value === current ? { ...result, uid, root: ownerRootDEKBase64 } : value);
       Alert.alert('Saved', 'Digital Will encrypted and saved.');
-    } catch (err: any) {
-      Alert.alert('Save Failed', err?.message || String(err));
+    } catch (err: unknown) {
+      Alert.alert('Save Failed', err instanceof Error ? err.message : 'Could not save the will.');
     } finally {
       setSaving(false);
     }
@@ -77,19 +90,48 @@ export const DigitalWillScreen: React.FC<Props> = ({
             </TouchableOpacity>
           ) : null}
           <Text style={styles.label}>Last Wishes &amp; Asset Instructions</Text>
-          <TextInput
-            style={styles.editor}
-            placeholder="Write your encrypted digital will instructions..."
-            placeholderTextColor={CryptafColors.textSubtle}
-            multiline
-            value={content}
-            onChangeText={setContent}
-          />
+          {loadError ? (
+            <Text style={styles.warnText}>{loadError}</Text>
+          ) : !current && ownerRootDEKBase64 ? (
+            <Text style={styles.warnText}>Loading Digital Will…</Text>
+          ) : null}
+          {current?.content.formatted ? (
+            <>
+              <Text style={styles.editor} selectable>
+                {current.content.operations.map(({ insert, attributes }, index) => (
+                  <Text key={index} style={{
+                    fontWeight: attributes?.bold ? 'bold' : undefined,
+                    fontStyle: attributes?.italic ? 'italic' : undefined,
+                    textDecorationLine: attributes?.underline && attributes?.strike ? 'underline line-through'
+                      : attributes?.underline ? 'underline' : attributes?.strike ? 'line-through' : undefined,
+                  }}>
+                    {typeof insert === 'string' ? insert : '[Embedded content]'}
+                  </Text>
+                ))}
+              </Text>
+              <Text style={styles.warnText}>Open in Flutter to view all formatting and edit this will.</Text>
+            </>
+          ) : (
+            <TextInput
+              style={styles.editor}
+              placeholder="Write your encrypted digital will instructions..."
+              placeholderTextColor={CryptafColors.textSubtle}
+              multiline
+              editable={!!current && !saving}
+              value={current ? content : ''}
+              onChangeText={setContent}
+            />
+          )}
           <GradientButton
             text="Save Encrypted Digital Will"
             isLoading={saving}
-            onPressed={handleSave}
+            onPressed={current && !current.content.formatted ? handleSave : null}
           />
+          {ownerRootDEKBase64 && (loadError || current) ? (
+            <TouchableOpacity disabled={saving} onPress={() => setReload((value) => value + 1)}>
+              <Text style={styles.warnText}>Reload stored will</Text>
+            </TouchableOpacity>
+          ) : null}
         </GlassContainer>
       </ScrollView>
     </SafeAreaView>

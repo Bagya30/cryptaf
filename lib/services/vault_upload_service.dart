@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'crypto_service.dart';
 import 'cloudinary_service.dart';
 import 'firestore_service.dart';
+import 'owner_file_crypto.dart';
 
 class UploadReconciliationException implements Exception {
   final String message;
@@ -50,6 +51,8 @@ class VaultUploadService {
     Map<String, dynamic>? nomineeWrappedDEK,
     Map<String, dynamic>? ownerWrappedDEK,
   }) _saveMetadata;
+  final Future<void> Function(String uid, Map<String, dynamic> record)
+      _saveRootMetadata;
   final Future<void> Function(String downloadUrl)? _onOrphanedUpload;
   final Duration _firestoreTimeout;
 
@@ -73,6 +76,8 @@ class VaultUploadService {
       Map<String, dynamic>? nomineeWrappedDEK,
       Map<String, dynamic>? ownerWrappedDEK,
     })? saveMetadata,
+    Future<void> Function(String uid, Map<String, dynamic> record)?
+        saveRootMetadata,
     Future<void> Function(String downloadUrl)? onOrphanedUpload,
     Duration firestoreTimeout = const Duration(minutes: 10),
   })  : _crypto = crypto ?? CryptoService(),
@@ -106,6 +111,9 @@ class VaultUploadService {
                   nomineeWrappedDEK: nomineeWrappedDEK,
                   ownerWrappedDEK: ownerWrappedDEK,
                 )),
+        _saveRootMetadata = saveRootMetadata ??
+            ((uid, record) => (firestore ?? FirestoreService())
+                .uploadRootEncryptedFileRecord(uid, record)),
         _onOrphanedUpload = onOrphanedUpload,
         _firestoreTimeout = firestoreTimeout;
 
@@ -189,7 +197,9 @@ class VaultUploadService {
     required String originalFileName,
     required bool isEncrypted,
     required String category,
-    required String vaultPassword,
+    String vaultPassword = '',
+    String? ownerRootDEKBase64,
+    String? ownerUid,
     bool isInheritable = false,
     String? batchOfflineNomineeKey,
     String? fileTypeOverride,
@@ -199,7 +209,11 @@ class VaultUploadService {
       throw ArgumentError(
           'Inheritable documents must be encrypted before upload.');
     }
-    if (isEncrypted && vaultPassword.isEmpty) {
+    if (ownerRootDEKBase64 != null &&
+        (!isEncrypted || ownerUid == null || ownerUid.isEmpty)) {
+      throw ArgumentError('A signed-in vault owner is required.');
+    }
+    if (isEncrypted && ownerRootDEKBase64 == null && vaultPassword.isEmpty) {
       throw ArgumentError('Vault encryption password is required.');
     }
     final String? validatedNomineeKey = (isEncrypted && isInheritable)
@@ -214,7 +228,37 @@ class VaultUploadService {
     Map<String, dynamic>? nomineeWrappedDEK;
     Map<String, dynamic>? ownerWrappedDEK;
 
-    if (isEncrypted) {
+    Map<String, dynamic>? rootMetadata;
+    if (ownerRootDEKBase64 != null) {
+      final rootKey = decodeFileBase64(ownerRootDEKBase64, 32);
+      final fileKey = _crypto.generateDEK();
+      final fileKeyBytes = base64Decode(fileKey);
+      final payload = _crypto.encryptFileGCM(fileBytes, fileKey);
+      final ownerWrap =
+          _crypto.encryptFileGCM(fileKeyBytes, base64Encode(rootKey));
+      bytesToUpload = payload.ciphertext;
+      rootMetadata = {
+        'isEncrypted': true,
+        'schemaVersion': 2,
+        'encryptionVersion': 2,
+        'iv': payload.ivBase64,
+        'ownerWrappedDEK': base64Encode(ownerWrap.ciphertext),
+        'ownerWrapIv': ownerWrap.ivBase64,
+        'isInheritable': isInheritable,
+        'deleted': false,
+      };
+      if (validatedNomineeKey != null) {
+        final nomineeSalt = _crypto.generateSalt();
+        final nomineeKEK =
+            await _crypto.deriveKeyV2(validatedNomineeKey, nomineeSalt);
+        final nomineeWrap = _crypto.encryptFileGCM(fileKeyBytes, nomineeKEK);
+        rootMetadata.addAll({
+          'nomineeWrappedDEK': base64Encode(nomineeWrap.ciphertext),
+          'nomineeWrapIv': nomineeWrap.ivBase64,
+          'nomineeSalt': nomineeSalt,
+        });
+      }
+    } else if (isEncrypted) {
       if (isInheritable) {
         salt = _crypto.generateSalt();
         final rawDEK = _crypto.generateDEK();
@@ -243,7 +287,7 @@ class VaultUploadService {
       }
     }
 
-    if (isInheritable &&
+    if (rootMetadata == null && isInheritable &&
         (nomineeWrappedDEK == null || ownerWrappedDEK == null)) {
       throw StateError(
           'Failed to create wrapped DEK keys for inheritable upload.');
@@ -274,19 +318,32 @@ class VaultUploadService {
     final String fileType =
         fileTypeOverride ?? originalFileName.split('.').last.toUpperCase();
     try {
-      await _saveMetadata(
-        fileName: originalFileName,
-        fileType: fileType,
-        isEncrypted: isEncrypted,
-        downloadUrl: downloadUrl,
-        sizeBytes: fileBytes.length,
-        category: category,
-        salt: salt,
-        iv: iv,
-        isInheritable: isInheritable,
-        nomineeWrappedDEK: nomineeWrappedDEK,
-        ownerWrappedDEK: ownerWrappedDEK,
-      ).timeout(_firestoreTimeout);
+      final Future<void> save;
+      if (rootMetadata != null) {
+        save = _saveRootMetadata(ownerUid!, {
+          ...rootMetadata,
+          'fileName': originalFileName,
+          'fileType': fileType,
+          'downloadUrl': downloadUrl,
+          'sizeBytes': fileBytes.length,
+          'category': category,
+        });
+      } else {
+        save = _saveMetadata(
+          fileName: originalFileName,
+          fileType: fileType,
+          isEncrypted: isEncrypted,
+          downloadUrl: downloadUrl,
+          sizeBytes: fileBytes.length,
+          category: category,
+          salt: salt,
+          iv: iv,
+          isInheritable: isInheritable,
+          nomineeWrappedDEK: nomineeWrappedDEK,
+          ownerWrappedDEK: ownerWrappedDEK,
+        );
+      }
+      await save.timeout(_firestoreTimeout);
     } catch (e) {
       final definite = isDefiniteFirestoreFailure(e);
       if (definite) {

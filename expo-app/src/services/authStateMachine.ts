@@ -33,6 +33,16 @@ export function createInitialAuthSnapshot(): AuthSessionSnapshot {
   };
 }
 
+export function requiresLegacyTotp(profile: Record<string, unknown> | undefined): boolean {
+  if (!profile) throw new Error('Your account security settings are unavailable.');
+  if (profile.twoFactorEnabled === false) return false;
+  if (!('twoFactorEnabled' in profile) && !('totpSecret' in profile)) return false;
+  if (profile.twoFactorEnabled !== true) {
+    throw new Error('Your authenticator setup is unavailable.');
+  }
+  return true;
+}
+
 export function resolveAuthGateStatus(s: AuthSessionSnapshot): AuthGateStatus {
   if (!s.uid) return 'unauthenticated';
   if (!s.emailVerified) return 'email_unverified';

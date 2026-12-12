@@ -1,5 +1,9 @@
 import {
   User,
+  MultiFactorError,
+  TotpMultiFactorGenerator,
+  getMultiFactorResolver,
+  multiFactor,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reload,
@@ -8,7 +12,8 @@ import {
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
+import { requiresLegacyTotp } from './authStateMachine';
 import { getFirebaseServices } from '../config/firebase';
 
 export interface UserSecurityState {
@@ -53,14 +58,13 @@ export async function validateCurrentSession(user: User): Promise<boolean> {
   } catch (err) {
     if (isInvalidSessionError(err)) {
       try {
-        await signOutUser();
+        if (getFirebaseServices().auth?.currentUser === user) await signOutUser();
       } catch {
         // Ignore sign-out errors while clearing stale session
       }
       return false;
     }
-    // Preserve session on transient offline/network errors
-    return true;
+    throw err;
   }
 }
 
@@ -76,6 +80,39 @@ export async function signInWithEmail(
   }
   const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
   return cred.user;
+}
+
+export function getTotpSignInChallenge(error: unknown) {
+  const { auth } = getFirebaseServices();
+  if (!auth || typeof error !== 'object' || error === null ||
+      (error as { code?: string }).code !== 'auth/multi-factor-auth-required') {
+    return null;
+  }
+  const resolver = getMultiFactorResolver(auth, error as MultiFactorError);
+  const factors = resolver.hints.filter(
+    (factor) => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID
+  );
+  if (factors.length === 0) throw new Error('This second-factor method is unavailable on this device.');
+  return {
+    factors,
+    async verify(factorId: string, code: string) {
+      if (!factors.some((factor) => factor.uid === factorId)) {
+        throw new Error('Select an enrolled authenticator.');
+      }
+      const assertion = TotpMultiFactorGenerator.assertionForSignIn(factorId, code);
+      return (await resolver.resolveSignIn(assertion)).user;
+    },
+  };
+}
+
+export async function hasProviderTotp(user: User): Promise<boolean> {
+  const { claims } = await user.getIdTokenResult();
+  const firebase = claims.firebase as { sign_in_second_factor?: string } | undefined;
+  const hasTotp = firebase?.sign_in_second_factor === TotpMultiFactorGenerator.FACTOR_ID;
+  if (!hasTotp && multiFactor(user).enrolledFactors.length > 0) {
+    throw new Error('Sign out and sign in again with your enrolled authenticator.');
+  }
+  return hasTotp;
 }
 
 export async function signUpWithEmail(
@@ -133,7 +170,13 @@ export async function sendPasswordReset(email: string): Promise<void> {
       'Firebase is not configured. Set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true or EXPO_PUBLIC_FIREBASE_* environment variables.'
     );
   }
-  await sendPasswordResetEmail(auth, email.trim());
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code !== 'auth/user-not-found') {
+      throw err;
+    }
+  }
 }
 
 export async function signOutUser(): Promise<void> {
@@ -161,13 +204,13 @@ export async function fetchUserSecurityState(
   if (!db) {
     throw new Error('Firestore is unavailable to verify security settings.');
   }
-  const snap = await getDoc(doc(db, 'users', uid));
-  if (!snap.exists()) {
-    return { twoFactorEnabled: false, biometricsEnabled: false };
+  const snap = await getDocFromServer(doc(db, 'users', uid));
+  if (snap.metadata.hasPendingWrites) {
+    throw new Error('Your account security settings are waiting to sync.');
   }
   const data = snap.data();
   return {
-    twoFactorEnabled: data?.twoFactorEnabled === true,
+    twoFactorEnabled: requiresLegacyTotp(data),
     biometricsEnabled: data?.biometricsEnabled === true,
   };
 }

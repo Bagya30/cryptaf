@@ -17,7 +17,8 @@ import { User } from 'firebase/auth';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
-import { sendPasswordReset, signInWithEmail } from '../services/authService';
+import { getTotpSignInChallenge, sendPasswordReset, signInWithEmail } from '../services/authService';
+import { TwoFactorVerificationScreen } from './TwoFactorVerificationScreen';
 import { CryptafColors } from '../theme/cryptafTheme';
 
 interface Props {
@@ -36,6 +37,7 @@ export const LoginScreen: React.FC<Props> = ({
   const [obscurePassword, setObscurePassword] = useState(true);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [challenge, setChallenge] = useState<ReturnType<typeof getTotpSignInChallenge>>(null);
 
   const handleSignIn = async () => {
     const trimmed = email.trim();
@@ -53,7 +55,17 @@ export const LoginScreen: React.FC<Props> = ({
       const user = await signInWithEmail(trimmed, password);
       onLoginSuccess(user);
     } catch (err: any) {
-      setError(err?.message || 'Authentication failed.');
+      try {
+        const nextChallenge = getTotpSignInChallenge(err);
+        if (nextChallenge) {
+          setPassword('');
+          setChallenge(nextChallenge);
+          return;
+        }
+        setError(err?.message || 'Authentication failed.');
+      } catch (challengeError) {
+        setError(challengeError instanceof Error ? challengeError.message : 'Authenticator is unavailable.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -78,6 +90,20 @@ export const LoginScreen: React.FC<Props> = ({
       Alert.alert('Password Reset Failed', err?.message || String(err));
     }
   };
+
+  if (challenge) {
+    return (
+      <TwoFactorVerificationScreen
+        factors={challenge.factors}
+        verify={async (factorId, code) => {
+          const verifiedUser = await challenge.verify(factorId, code);
+          setChallenge(null);
+          onLoginSuccess(verifiedUser);
+        }}
+        onCancel={() => setChallenge(null)}
+      />
+    );
+  }
 
   return (
     <AnimatedBackground>

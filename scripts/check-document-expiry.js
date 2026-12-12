@@ -1,4 +1,18 @@
-const admin = require('firebase-admin');
+function recordedExpiryDay(data) {
+  const iso = data.expiryDateIso;
+  if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso >= '0001-01-01') {
+    const date = new Date(iso + 'T00:00:00.000Z');
+    if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso) return date;
+  }
+  const timestamp = data.expiryDate;
+  if (!timestamp) return;
+  const date = typeof timestamp.toDate === 'function'
+    ? timestamp.toDate()
+    : new Date(timestamp.seconds * 1000);
+  if (date instanceof Date && Number.isFinite(date.getTime())) {
+    return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  }
+}
 
 async function checkDocumentExpiry(dbMock = null, fetchMock = null) {
   console.log('Starting Document Expiry Check...');
@@ -8,6 +22,7 @@ async function checkDocumentExpiry(dbMock = null, fetchMock = null) {
 
   if (!dbMock) {
     try {
+      const admin = require('firebase-admin');
       if (process.env.FIREBASE_SERVICE_ACCOUNT) {
         const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
         if (admin.apps.length === 0) {
@@ -48,8 +63,8 @@ async function checkDocumentExpiry(dbMock = null, fetchMock = null) {
       return;
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0); // Normalize to start of day for accurate day calculation
+    const now = new Date();
+    const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     
     console.log(`Checking ${snapshot.size} total users for document expiry...`);
 
@@ -70,25 +85,12 @@ async function checkDocumentExpiry(dbMock = null, fetchMock = null) {
 
       for (const expiryDoc of docsSnapshot.docs) {
         const data = expiryDoc.data();
-        const alertSent = data.alertSent || false;
-        const ts = data.expiryDate;
-        
-        if (!ts) continue;
-        
-        let date;
-        if (ts.toDate) {
-           date = ts.toDate();
-        } else {
-           date = new Date(ts.seconds * 1000);
-        }
-        
-        const expDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-        
-        // Calculate days remaining
-        const diffTime = expDate.getTime() - today.getTime();
-        const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        
-        console.log(`User ${doc.id} - Document "${data.title}" (${data.type}) | daysRemaining: ${daysRemaining} | alertSent: ${alertSent}`);
+        const alertSent = data.alertSent === true;
+        const expDate = recordedExpiryDay(data);
+        if (!expDate) continue;
+        const title = data.title || data.docName || 'Document';
+        const type = data.type || data.category;
+        const daysRemaining = (expDate.getTime() - today) / (1000 * 60 * 60 * 24);
 
         // Condition: <= 30 days, > 0 days, not yet sent
         if (daysRemaining <= 0) {
@@ -101,9 +103,9 @@ async function checkDocumentExpiry(dbMock = null, fetchMock = null) {
           console.log(`  -> Action: Sending alert...`);
           
           if (EMAILJS_SERVICE_ID) {
-            const formattedDate = expDate.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
-            const docTypeStr = data.type ? `${data.type} document` : 'document';
-            const message = `Your ${docTypeStr} "${data.title}" is expiring in ${daysRemaining} days on ${formattedDate}. Please review your vault.`;
+            const formattedDate = expDate.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', timeZone: 'UTC' });
+            const docTypeStr = type ? `${type} document` : 'document';
+            const message = `Your ${docTypeStr} "${title}" is expiring in ${daysRemaining} days on ${formattedDate}. Please review your vault.`;
             
             const payload = {
               service_id: EMAILJS_SERVICE_ID,

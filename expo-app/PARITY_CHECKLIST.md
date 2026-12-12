@@ -6,10 +6,10 @@ Source of Truth: `lib/` (Flutter application)
 |---|---|---|---|
 | `splash_screen.dart` | `SplashScreen.tsx` | Migrated | Pulsing logo, typing title, `#0A0A0A` + `#C9A84C`, Oxanium font |
 | `onboarding_screen.dart` | `OnboardingScreen.tsx` | Migrated | 4 slides, aurora background, gold dots, accurate client-encryption copy |
-| `login_screen.dart` | `LoginScreen.tsx` | Migrated | GlassContainer, Firebase Auth email/pw, forgot password; Google OAuth blocked in Expo Go |
+| `login_screen.dart` | `LoginScreen.tsx` | Migrated | GlassContainer, Firebase Auth email/password and reset; Google users can link a password in Flutter Security Settings |
 | `signup_screen.dart` | `SignupScreen.tsx` | Migrated | Firebase Auth registration + auto email verification |
 | `email_verification_screen.dart` | `EmailVerificationScreen.tsx` | Migrated | Verification gate + `reload()` refresh + resend |
-| `two_factor_verification_screen.dart` | `TwoFactorVerificationScreen.tsx` | Migrated | 6-digit RFC 6238 TOTP gate (server-side 2FA pending) |
+| `two_factor_verification_screen.dart` | `TwoFactorVerificationScreen.tsx` | Migrated | Firebase provider TOTP challenge for enrolled users; legacy accounts require Flutter or recovery |
 | `pin_lock_screen.dart` | `PinLockScreen.tsx` | Migrated | UID-scoped PBKDF2 PIN + throttling + `expo-local-authentication` |
 | `dashboard_screen.dart` | `DashboardScreen.tsx` | Migrated | AppBar, 5-tab bottom nav, Profile PIN/Biometrics, Setup card, Vault card |
 | `vault_view_screen.dart` | `VaultFilesScreen.tsx` | Migrated | Category chips (`AppConstants.fileCategories`), search, soft delete |

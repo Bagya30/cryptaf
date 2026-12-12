@@ -14,40 +14,44 @@ import { Ionicons } from '@expo/vector-icons';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
-import { isValidSixDigitCode, verifyTotpCode } from '../services/totpService';
+import { isValidSixDigitCode } from '../services/totpService';
 import { CryptafColors } from '../theme/cryptafTheme';
 
 interface Props {
-  totpSecret: string | null;
-  onSuccess: () => void;
+  factors: readonly { uid: string; displayName?: string | null }[];
+  verify: (factorId: string, code: string) => Promise<void>;
   onCancel: () => void;
 }
 
 export const TwoFactorVerificationScreen: React.FC<Props> = ({
-  totpSecret,
-  onSuccess,
+  factors,
+  verify,
   onCancel,
 }) => {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [factorId, selectFactor] = useState(factors[0]?.uid ?? '');
 
-  const handleVerify = () => {
+  const handleVerify = async () => {
+    if (isVerifying) return;
     if (!isValidSixDigitCode(code)) {
       setError('Enter a valid 6-digit numeric authenticator code.');
       return;
     }
-    if (!totpSecret) {
-      setError(
-        'TOTP secret is not provisioned locally. Server-side 2FA verification or re-enrollment is required.'
-      );
-      return;
-    }
-    if (!verifyTotpCode(totpSecret, code)) {
-      setError('Invalid 2FA code. Please try again.');
-      return;
-    }
     setError('');
-    onSuccess();
+    setIsVerifying(true);
+    try {
+      await verify(factorId, code.trim());
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code === 'auth/invalid-verification-code') {
+        setError('Invalid authenticator code. Please try again.');
+      } else {
+        setError('Could not verify the code. Return to sign-in to try again.');
+      }
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   return (
@@ -73,6 +77,19 @@ export const TwoFactorVerificationScreen: React.FC<Props> = ({
 
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
+              {factors.length > 1 && factors.map((factor, index) => (
+                <TouchableOpacity
+                  key={factor.uid}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: factor.uid === factorId }}
+                  disabled={isVerifying}
+                  onPress={() => selectFactor(factor.uid)}
+                >
+                  <Text style={styles.cancelText}>
+                    {factor.uid === factorId ? '✓ ' : ''}{factor.displayName || `Authenticator ${index + 1}`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
               <TextInput
                 style={styles.codeInput}
                 placeholder="000000"
@@ -83,10 +100,10 @@ export const TwoFactorVerificationScreen: React.FC<Props> = ({
                 onChangeText={setCode}
               />
 
-              <GradientButton text="Verify Code" onPressed={handleVerify} />
+              <GradientButton text="Verify Code" onPressed={handleVerify} isLoading={isVerifying} />
 
-              <TouchableOpacity style={styles.cancelBtn} onPress={onCancel}>
-                <Text style={styles.cancelText}>Sign Out</Text>
+              <TouchableOpacity style={styles.cancelBtn} disabled={isVerifying} onPress={onCancel}>
+                <Text style={styles.cancelText}>Back to Sign In</Text>
               </TouchableOpacity>
             </GlassContainer>
           </ScrollView>

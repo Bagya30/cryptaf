@@ -7,6 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cryptaf/screens/login_screen.dart';
 import 'package:cryptaf/screens/dashboard_screen.dart';
+import 'package:cryptaf/screens/email_verification_screen.dart';
+import 'package:cryptaf/screens/two_factor_verification_screen.dart';
+import 'package:cryptaf/services/totp_service.dart';
 import 'package:cryptaf/services/auth_service.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cryptaf/screens/splash_screen.dart';
@@ -293,7 +296,8 @@ class CryptafAppState extends State<CryptafApp> with WidgetsBindingObserver {
 }
 
 class AuthenticationWrapper extends StatefulWidget {
-  const AuthenticationWrapper({super.key});
+  final bool checkInactivity;
+  const AuthenticationWrapper({super.key, this.checkInactivity = true});
 
   @override
   State<AuthenticationWrapper> createState() => _AuthenticationWrapperState();
@@ -301,65 +305,101 @@ class AuthenticationWrapper extends StatefulWidget {
 
 class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
   final AuthService _auth = AuthService();
-  bool _isCheckingFreshness = true;
-  bool _requiresReauth = false;
-  // 1-hour inactivity threshold for cold-start re-authentication.
+  late Future<(User?, String?)> _verification;
+  bool _verifiedLegacyTotp = false;
+  String? _loginMessage;
   static const int _thresholdMs = 3600000;
 
   @override
   void initState() {
     super.initState();
-    _checkFreshness();
+    _verification = _verifyRememberedSession();
   }
 
-  Future<void> _checkFreshness() async {
-    await _auth.validateCurrentSession();
+  Future<(User?, String?)> _verifyRememberedSession() async {
+    // Wait for Firebase to restore persisted authentication on a cold start.
+    final initialUser = await _auth.user.first;
+    if (initialUser == null || !await _auth.validateCurrentSession()) {
+      return (null, null);
+    }
+    final user = _auth.currentUser;
+    if (user == null || initialUser.uid != user.uid) return (null, null);
+
     final prefs = await SharedPreferences.getInstance();
     final lastActive = prefs.getInt('local_last_active') ?? 0;
     final now = DateTime.now().millisecondsSinceEpoch;
-
-    if (lastActive > 0 && (now - lastActive) > _thresholdMs) {
-      _requiresReauth = true;
+    if (widget.checkInactivity && lastActive > 0 && (now - lastActive) > _thresholdMs) {
+      await _auth.signOut();
+      _loginMessage = 'Session expired due to inactivity. Please sign in again.';
+      return (null, null);
     }
+    if (!user.emailVerified) return (user, null);
+    return (user, await _auth.readLegacyTotpSeed(user));
+  }
 
-    if (mounted) {
-      setState(() {
-        _isCheckingFreshness = false;
-      });
-    }
+  Future<void> _returnToSignIn() async {
+    await _auth.signOut();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (_) => false,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isCheckingFreshness) {
-      return Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: Center(
-            child: CircularProgressIndicator(
-                color: Theme.of(context).colorScheme.secondary)),
-      );
-    }
-
-    return StreamBuilder<User?>(
-      stream: _auth.user,
+    return FutureBuilder<(User?, String?)>(
+      future: _verification,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (snapshot.connectionState != ConnectionState.done) {
           return Scaffold(
-            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
             body: Center(
-                child: CircularProgressIndicator(
-                    color: Theme.of(context).colorScheme.secondary)),
+              child: CircularProgressIndicator(
+                color: Theme.of(context).colorScheme.secondary,
+              ),
+            ),
           );
-        } else if (snapshot.hasData) {
-          if (_requiresReauth) {
-            return const LoginScreen(
-                message:
-                    'Session expired due to inactivity. Please verify your credentials.');
-          }
-          return const DashboardScreen();
-        } else {
-          return const LoginScreen();
         }
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Could not verify your account security settings.'),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _verification = _verifyRememberedSession();
+                    }),
+                    child: const Text('Retry'),
+                  ),
+                  TextButton(
+                    onPressed: _returnToSignIn,
+                    child: const Text('Sign Out'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final (user, seed) = snapshot.requireData;
+        if (user == null || _auth.currentUser?.uid != user.uid) {
+          return LoginScreen(message: _loginMessage);
+        }
+        if (!user.emailVerified) {
+          return EmailVerificationScreen(email: user.email ?? '');
+        }
+        if (seed != null && !_verifiedLegacyTotp) {
+          return TwoFactorVerificationScreen(
+            verify: (code) async =>
+                _auth.currentUser?.uid == user.uid &&
+                TOTPService().verifyTOTP(seed, code),
+            onVerified: () => setState(() => _verifiedLegacyTotp = true),
+            onCancel: _returnToSignIn,
+          );
+        }
+        return const DashboardScreen();
       },
     );
   }
