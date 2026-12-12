@@ -9,8 +9,6 @@ import 'package:cryptaf/screens/backup_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
-import 'package:cryptaf/services/firestore_service.dart';
-import 'package:cryptaf/screens/login_screen.dart';
 import 'package:cryptaf/screens/app_info_screen.dart';
 import 'package:cryptaf/screens/gdpr_screen.dart';
 import 'package:file_picker/file_picker.dart';
@@ -136,67 +134,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _deleteAccount() async {
-    bool? confirm = await showDialog<bool>(
+  Future<void> _deleteAccount() {
+    return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF0A0A0A),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: Colors.white12)),
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded,
-                color: Colors.redAccent, size: 28),
-            SizedBox(width: 10),
-            Text('Delete Account',
-                style: TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.bold)),
-          ],
-        ),
+        title: const Text('Delete Account'),
         content: const Text(
-          'This will permanently delete ALL your vault data, files, nominees and account. This cannot be undone.',
-          style: TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
+          'Account deletion requires verified removal of your vault records, '
+          'shared access, and stored files. This service is unavailable in this build.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child:
-                const Text('Cancel', style: TextStyle(color: Colors.white54)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete Permanently',
-                style: TextStyle(
-                    color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
           ),
         ],
       ),
     );
-
-    if (confirm == true) {
-      setState(() => _isLoading = true);
-      try {
-        final firestore = FirestoreService();
-        await firestore.deleteAllUserData();
-        await _auth.deleteAccount();
-        if (mounted) {
-          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const LoginScreen()),
-            (route) => false,
-          );
-        }
-      } catch (e) {
-        if (mounted) {
-          setState(() => _isLoading = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Error deleting account: ${e.toString()}'),
-                backgroundColor: Colors.redAccent),
-          );
-        }
-      }
-    }
   }
 
   @override

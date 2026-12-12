@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/provider_staging.dart';
 import 'dart:convert';
 import 'package:cryptaf/services/inactivity_timer_service.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -19,7 +20,7 @@ import 'package:cryptaf/widgets/gradient_button.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/screens/email_verification_screen.dart';
-import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/account_profile_store.dart';
 import 'package:cryptaf/services/totp_service.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -79,99 +80,11 @@ class LoginScreenState extends State<LoginScreen> {
         }
         return;
       }
-      final uid = user.uid;
-      final doc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .get(const GetOptions(source: Source.server));
-      if (!doc.exists && credential?.additionalUserInfo?.isNewUser == true) {
-        // First time Google Signup: generate recovery key
-        final crypto = CryptoService();
-        final recoveryKey = crypto.generate24WordRecoveryKey();
-        final encryptedRecoveryKey =
-            crypto.encryptString(recoveryKey, crypto.masterAppKey);
-
-        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-          'email': user.email,
-          'createdAt': FieldValue.serverTimestamp(),
-          'twoFactorEnabled': false,
-          'biometricsEnabled': false,
-          'recoveryKey': encryptedRecoveryKey,
-        }, SetOptions(merge: true));
-
-        if (mounted) {
-          setState(() => _isLoading = false);
-          // Show recovery key dialog
-          showDialog(
-            context: context,
-            barrierDismissible: false,
-            builder: (context) => AlertDialog(
-              backgroundColor: const Color(0xFF0A0A0A),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: const BorderSide(color: Colors.white12)),
-              title: const Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded,
-                      color: Colors.orangeAccent, size: 28),
-                  SizedBox(width: 10),
-                  Text('Save Vault Password Reset Phrase',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18)),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Store these words securely. Use them within the app to reset your vault password if you forget it while still logged in. This does NOT work if you are logged out or locked out of your account.',
-                    style: TextStyle(
-                        color: Colors.white70, fontSize: 14, height: 1.4),
-                  ),
-                  const SizedBox(height: 20),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFC9A84C).withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                          color: const Color(0xFFC9A84C).withOpacity(0.3)),
-                    ),
-                    child: SelectableText(
-                      recoveryKey,
-                      style: const TextStyle(
-                          color: Color(0xFFC9A84C),
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                          height: 1.5),
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () async {
-                    Navigator.pop(context); // close dialog
-                    await _finishSignIn(user!, recordLogin: false);
-                  },
-                  child: const Text('I Have Saved It Securely',
-                      style: TextStyle(
-                          color: Color(0xFFC9A84C),
-                          fontWeight: FontWeight.bold)),
-                ),
-              ],
-            ),
-          );
-        }
-      } else {
-        if (mounted) {
-          await _finishSignIn(user, recordLogin: false);
-        }
+      if (credential?.additionalUserInfo?.isNewUser == true) {
+        await createAccountProfileIfAbsent(
+            FirebaseAuth.instance, FirebaseFirestore.instance, user);
       }
+      if (mounted) await _finishSignIn(user, recordLogin: false);
     } catch (_) {
       if (user != null && FirebaseAuth.instance.currentUser?.uid == user.uid) {
         await _auth.signOut();
@@ -266,7 +179,7 @@ class LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _sendLockoutEmail(String userEmail) async {
-    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
+    if (!allowLegacyProviderSideEffects) return;
     try {
       await http
           .post(
@@ -293,7 +206,7 @@ class LoginScreenState extends State<LoginScreen> {
 
 
   Future<void> _sendLoginAlertEmail(String userEmail) async {
-    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
+    if (!allowLegacyProviderSideEffects) return;
     try {
       final now = DateTime.now();
       final timeStr =
@@ -325,7 +238,7 @@ class LoginScreenState extends State<LoginScreen> {
 
   Future<void> _sendSuspiciousLoginEmail(
       String userEmail, String ip, String timeStr) async {
-    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
+    if (!allowLegacyProviderSideEffects) return;
     try {
       final message =
           "New device or location detected on your Cryptaf account. IP: $ip. Time: $timeStr. If this wasn't you, secure your account immediately.";
@@ -355,7 +268,7 @@ class LoginScreenState extends State<LoginScreen> {
   Future<void> _handlePostLogin(String uid, String userEmail,
       {required bool usedLegacyTotp}) async {
     String ipAddress = 'Unknown IP';
-    if (!(const bool.fromEnvironment('USE_FIREBASE_EMULATOR'))) {
+    if (allowLegacyProviderSideEffects) {
       try {
         final res = await http
             .get(Uri.parse('https://api.ipify.org?format=json'))

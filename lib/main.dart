@@ -11,6 +11,7 @@ import 'package:cryptaf/screens/email_verification_screen.dart';
 import 'package:cryptaf/screens/two_factor_verification_screen.dart';
 import 'package:cryptaf/services/totp_service.dart';
 import 'package:cryptaf/services/auth_service.dart';
+import 'package:cryptaf/services/provider_staging.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cryptaf/screens/splash_screen.dart';
 
@@ -44,47 +45,64 @@ bool _isLocalFirebaseEmulatorHost(String host) {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SemanticsBinding.instance.ensureSemantics();
-  // Load environment config. NOTE: .env is a dotfile and gets ignored by
-  // Firebase Hosting's "**/.*" rule, so it never reaches the server.
-  // app_config.txt is the non-dotfile copy that Firebase DOES deploy.
-  bool envLoaded = false;
-  try {
-    await dotenv.load(fileName: 'app_config.txt');
-    envLoaded = true;
-    debugPrint('[ENV] Loaded from app_config.txt. '
-        'Keys: ${dotenv.env.keys.toList()}');
-  } catch (e1) {
-    debugPrint('[ENV] app_config.txt FAILED: $e1');
-    // Fallback: try .env (works on Android/iOS, blocked on web by Firebase)
+  if (isProviderStaging && (useFirebaseEmulator || !kIsWeb)) {
+    throw StateError('Provider staging requires an isolated Flutter Web build.');
+  }
+  if (!isProviderStaging) {
+    // Load environment config. NOTE: .env is a dotfile and gets ignored by
+    // Firebase Hosting's "**/.*" rule, so it never reaches the server.
+    // app_config.txt is the non-dotfile copy that Firebase DOES deploy.
+    bool envLoaded = false;
     try {
-      await dotenv.load(fileName: '.env');
+      await dotenv.load(fileName: 'app_config.txt');
       envLoaded = true;
-      debugPrint('[ENV] Loaded from .env. '
+      debugPrint('[ENV] Loaded from app_config.txt. '
           'Keys: ${dotenv.env.keys.toList()}');
-    } catch (e2) {
-      debugPrint('[ENV] .env ALSO FAILED: $e2');
-      // Last resort: try the assets/ prefix path
+    } catch (e1) {
+      debugPrint('[ENV] app_config.txt FAILED: $e1');
+      // Fallback: try .env (works on Android/iOS, blocked on web by Firebase)
       try {
-        await dotenv.load(fileName: 'assets/.env');
+        await dotenv.load(fileName: '.env');
         envLoaded = true;
-        debugPrint('[ENV] Loaded from assets/.env. '
+        debugPrint('[ENV] Loaded from .env. '
             'Keys: ${dotenv.env.keys.toList()}');
-      } catch (e3) {
-        debugPrint('[ENV] ALL env load attempts failed. '
-            'Last error: $e3. App will run without credentials.');
+      } catch (e2) {
+        debugPrint('[ENV] .env ALSO FAILED: $e2');
+        // Last resort: try the assets/ prefix path
+        try {
+          await dotenv.load(fileName: 'assets/.env');
+          envLoaded = true;
+          debugPrint('[ENV] Loaded from assets/.env. '
+              'Keys: ${dotenv.env.keys.toList()}');
+        } catch (e3) {
+          debugPrint('[ENV] ALL env load attempts failed. '
+              'Last error: $e3. App will run without credentials.');
+        }
       }
     }
+    if (!envLoaded) {
+      debugPrint('[ENV] WARNING: No env file loaded. '
+          'Cloudinary uploads will fail.');
+    }
   }
-  if (!envLoaded) {
-    debugPrint('[ENV] WARNING: No env file loaded. '
-        'Cloudinary uploads will fail.');
-  }
-
-  const bool useFirebaseEmulator =
-      bool.fromEnvironment('USE_FIREBASE_EMULATOR', defaultValue: false);
 
   try {
-    if (useFirebaseEmulator) {
+    if (isProviderStaging) {
+      final options = stagingFirebaseOptions(
+        projectId: const String.fromEnvironment('CRYPTAF_STAGING_PROJECT'),
+        apiKey: const String.fromEnvironment('CRYPTAF_STAGING_API_KEY'),
+        appId: const String.fromEnvironment('CRYPTAF_STAGING_APP_ID'),
+        messagingSenderId:
+            const String.fromEnvironment('CRYPTAF_STAGING_SENDER_ID'),
+      );
+      final app = await Firebase.initializeApp(options: options);
+      if (app.options.projectId != options.projectId ||
+          app.options.appId != options.appId ||
+          app.options.apiKey != options.apiKey ||
+          app.options.authDomain != options.authDomain) {
+        throw StateError('Active Firebase target does not match staging.');
+      }
+    } else if (useFirebaseEmulator) {
       const project =
           String.fromEnvironment('FIREBASE_EMULATOR_PROJECT', defaultValue: 'demo-cryptaf');
       const host =
@@ -135,7 +153,7 @@ void main() async {
       );
     }
   } catch (e) {
-    if (useFirebaseEmulator) rethrow;
+    if (!allowLegacyProviderSideEffects) rethrow;
     debugPrint("Firebase initialization error: $e");
   }
 

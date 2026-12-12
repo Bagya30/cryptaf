@@ -154,7 +154,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'We sent a verification link to ${widget.email}. Check your inbox and click the link.',
+                    'Open the verification link for ${widget.email}. If it has not arrived, request a new link below.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.oxanium(
                         fontSize: 14, color: Colors.white70, height: 1.4),

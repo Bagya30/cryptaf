@@ -114,7 +114,7 @@ export const ProfileScreen: React.FC<Props> = ({
   const handleDeleteAccount = () => {
     Alert.alert(
       'Delete Account',
-      'Full account deletion requires server-coordinated Firestore subcollection & Cloudinary cleanup (pending backend release). Use the hosted Web profile once backend cleanup is approved.',
+      'Account deletion requires verified removal of your vault records, shared access, and stored files. This service is unavailable in this build.',
       [{ text: 'OK' }]
     );
   };

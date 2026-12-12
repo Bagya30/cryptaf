@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/provider_staging.dart';
 import 'package:flutter/foundation.dart';
 import 'uploader/uploader_mobile.dart'
     if (dart.library.html) 'uploader/uploader_web.dart';
@@ -8,7 +9,7 @@ class CloudinaryService {
 
   Future<String?> uploadFile(String fileName, Uint8List fileBytes,
       {String resourceType = 'auto'}) async {
-    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) {
+    if (!allowLegacyProviderSideEffects) {
       throw StateError('Cloudinary uploads require an authorized storage environment.');
     }
     try {
