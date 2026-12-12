@@ -1,9 +1,10 @@
-const functions = require("firebase-functions");
-const admin = require("firebase-admin");
+const functions = require("firebase-functions/v1");
+const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
 const cors = require("cors")({ origin: true });
 const axios = require("axios");
 
-admin.initializeApp();
+initializeApp();
 
 const rateLimits = {};
 
@@ -36,7 +37,7 @@ exports.askGemini = functions.https.onRequest((req, res) => {
 
       const idToken = authHeader.split('Bearer ')[1];
       try {
-        await admin.auth().verifyIdToken(idToken);
+        await getAuth().verifyIdToken(idToken);
       } catch (error) {
         return res.status(401).send({ error: 'Unauthorized: Invalid token' });
       }

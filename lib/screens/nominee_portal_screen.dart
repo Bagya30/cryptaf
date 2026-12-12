@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
-import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/nominee_file_crypto.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
@@ -36,7 +36,6 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
   final FocusNode _otpFocusNode = FocusNode();
   final FocusNode _decryptFocusNode = FocusNode();
 
-  final CryptoService _crypto = CryptoService();
 
   bool _isSendingOtp = false;
   bool _otpSent = false;
@@ -381,22 +380,8 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
   // Decrypt and view file
   Future<void> _decryptFile(DocumentSnapshot doc) async {
     final data = doc.data() as Map<String, dynamic>;
-    final name = data['name'] ?? 'file';
-    final downloadUrl = data['downloadUrl'] as String?;
-    final encrypted = data['encrypted'] ?? true;
-    final saltRaw = data['salt'] as String?;
-    final iv = data['iv'] as String?;
-    final isInheritable = data['isInheritable'] ?? false;
-    final nomineeWrappedDEK = data['nomineeWrappedDEK'] as Map<String, dynamic>?;
-
-    if (downloadUrl == null) return;
-
-    if (!encrypted) {
-      if (await canLaunchUrl(Uri.parse(downloadUrl))) {
-        await launchUrl(Uri.parse(downloadUrl));
-      }
-      return;
-    }
+    final name = (data['fileName'] ?? data['name'] ?? 'file').toString();
+    if (data['deleted'] == true) return;
 
     // Ask for password
     showDialog(
@@ -472,29 +457,24 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
                   );
 
                   try {
-                    final res = await http.get(Uri.parse(downloadUrl));
-                    if (res.statusCode != 200) {
-                      throw Exception('Download failed');
+                    final latest = await doc.reference.get(
+                      const GetOptions(source: Source.server),
+                    );
+                    final current = latest.data() as Map<String, dynamic>?;
+                    if (current == null || current['deleted'] == true ||
+                        current['isInheritable'] != true) {
+                      throw StateError('Nominee file is unavailable.');
                     }
-
-                    final salt = (saltRaw != null && saltRaw.isNotEmpty)
-                        ? saltRaw
-                        : 'DefaultCryptafSalt123!@#';
-
-                    // Nominee decryption: use the Offline Access Key with nomineeWrappedDEK.
-                    // deriveKey() uses 10,000 PBKDF2-HMAC-SHA256 iterations — matching
-                    // exactly how nomineeWrappedDEK was created in vault_upload_service.dart.
-                    if (!isInheritable || nomineeWrappedDEK == null) {
-                      throw Exception('This file does not have nominee access configured.');
+                    final uri = Uri.tryParse(current['downloadUrl'] as String? ?? '');
+                    if (uri == null || uri.scheme != 'https' ||
+                        uri.host != 'res.cloudinary.com' || uri.userInfo.isNotEmpty ||
+                        uri.hasPort && uri.port != 443) {
+                      throw const FormatException('Untrusted file origin.');
                     }
-
-                    final nomineeKey = _crypto.deriveKey(password, salt);
-                    final env = GCMEnvelope.fromMap(nomineeWrappedDEK);
-                    final rawDEKBytes = _crypto.decryptFileGCM(
-                        env.ciphertext, nomineeKey, ivBase64: env.ivBase64);
-                    final rawDEK = utf8.decode(rawDEKBytes);
-                    final List<int> decBytes =
-                        _crypto.decryptFileGCM(res.bodyBytes, rawDEK, ivBase64: iv);
+                    final res = await http.get(uri).timeout(const Duration(seconds: 30));
+                    if (res.statusCode != 200) throw StateError('Download failed.');
+                    final decBytes = await decryptNomineeFile(
+                        current, res.bodyBytes, password);
 
                     // Save or open decrypted bytes
                     if (kIsWeb) {
@@ -779,10 +759,10 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
                               itemBuilder: (context, index) {
                                 final doc = _vaultFiles[index];
                                 final data = doc.data() as Map<String, dynamic>;
-                                final name = data['name'] ?? 'file';
+                                final name = (data['fileName'] ?? data['name'] ?? 'file').toString();
                                 final type = data['type'] ?? 'bin';
                                 final category = data['category'] ?? 'General';
-                                final encrypted = data['encrypted'] ?? true;
+                                final encrypted = data['isEncrypted'] ?? data['encrypted'] ?? true;
 
                                 return GlassContainer(
                                   padding: const EdgeInsets.symmetric(

@@ -12,12 +12,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
-import { loadNomineePortalFiles } from '../services/emergencyNomineeService';
-import {
-  VaultFileRecord,
-  decryptVaultFileForNominee,
-  sharedSyntheticStorage,
-} from '../services/vaultService';
+import { loadNomineePortalFiles, openNomineePortalFile } from '../services/emergencyNomineeService';
+import { VaultFileRecord } from '../services/vaultService';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
@@ -35,6 +31,7 @@ export const NomineePortalScreen: React.FC<Props> = ({
 }) => {
   const [ownerUid, setOwnerUid] = useState('');
   const [offlineKey, setOfflineKey] = useState('');
+  const [loadedOwnerUid, setLoadedOwnerUid] = useState('');
   const [files, setFiles] = useState<VaultFileRecord[]>([]);
   const [decryptedText, setDecryptedText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,13 +43,15 @@ export const NomineePortalScreen: React.FC<Props> = ({
     }
     setBusy(true);
     setDecryptedText(null);
+    const owner = ownerUid.trim();
     try {
       const list = await loadNomineePortalFiles({
-        ownerUid: ownerUid.trim(),
+        ownerUid: owner,
         nomineeUid,
         nomineeEmail,
         emailVerified,
       });
+      setLoadedOwnerUid(owner);
       setFiles(list);
       if (list.length === 0) {
         Alert.alert('No Files', 'No inheritable files found for this vault.');
@@ -70,11 +69,14 @@ export const NomineePortalScreen: React.FC<Props> = ({
       Alert.alert('Key Required', 'Enter the Nominee Offline Access Key.');
       return;
     }
+    if (!loadedOwnerUid || busy) return;
+    setDecryptedText(null);
     try {
-      const plain = await decryptVaultFileForNominee({
-        record: file,
-        nomineeOfflineKey: offlineKey.trim(),
-        storage: sharedSyntheticStorage,
+      const plain = await openNomineePortalFile({
+        ownerUid: loadedOwnerUid,
+        nomineeUid,
+        fileId: file.id,
+        offlineKey: offlineKey.trim(),
       });
       const text = new TextDecoder('utf-8', { fatal: false }).decode(
         plain.slice(0, 2000)
