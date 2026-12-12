@@ -61,6 +61,7 @@ jobs:
             test/totp_test.dart \
             test/owner_file_crypto_test.dart \
             test/personal_record_schema_test.dart \
+            test/secure_notes_lifecycle_test.dart \
             test/user_key_migration_test.dart \
             test/inactivity_timer_test.dart \
             test/widget_test.dart > flutter-test-results.json
@@ -261,8 +262,8 @@ jobs:
           echo "duration_ms=$((END_MS - START_MS))" >> "$GITHUB_OUTPUT"
           exit $EXIT_CODE
 
-      - name: Run Document Expiry Compatibility Test
-        run: node --test test/document_expiry_compat.test.js
+      - name: Run Emergency Audit and Document Expiry Tests
+        run: node --test test/audit-emergency-deadlines.test.js test/document_expiry_compat.test.js
 
       - name: Publish Backend Test Summary
         if: always()
@@ -374,3 +375,7 @@ jobs:
           CRYPTAF_FLUTTER_FILE_FIXTURE_OUT="$fixture_dir/flutter.json" flutter test --no-pub test/owner_file_crypto_test.dart
           CRYPTAF_FLUTTER_FILE_FIXTURE_IN="$fixture_dir/flutter.json" CRYPTAF_EXPO_FILE_FIXTURE_OUT="$fixture_dir/expo.json" node expo-app/test/phase3b.test.js
           CRYPTAF_EXPO_FILE_FIXTURE_IN="$fixture_dir/expo.json" flutter test --no-pub test/owner_file_crypto_test.dart
+
+      - name: Verify cross-client key enrollment, recovery and migration
+        shell: pwsh
+        run: ./scripts/test-vault-key-emulator.ps1 -Node node

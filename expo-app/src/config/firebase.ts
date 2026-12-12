@@ -19,15 +19,32 @@ import {
 export const USE_FIREBASE_EMULATOR =
   process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATOR === 'true';
 
-const EMULATOR_HOST =
-  process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST || '192.168.31.203';
+const EMULATOR_HOST = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST || '127.0.0.1';
+const EMULATOR_PROJECT = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_PROJECT || 'demo-cryptaf';
+const AUTH_PORT = Number(process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_PORT || 9099);
+const FIRESTORE_PORT = Number(process.env.EXPO_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080);
+
+function assertEmulatorTarget(): void {
+  const octets = EMULATOR_HOST.split('.').map(Number);
+  const [first, second] = octets;
+  const privateAddress = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(EMULATOR_HOST) &&
+    octets.every((part) => part >= 0 && part <= 255) &&
+    (first === 127 || first === 10 || (first === 172 && second >= 16 && second <= 31) ||
+      (first === 192 && second === 168));
+  if (!/^demo-cryptaf(?:-[a-z0-9]+)*$/.test(EMULATOR_PROJECT) ||
+      (EMULATOR_HOST !== 'localhost' && !privateAddress) ||
+      ![AUTH_PORT, FIRESTORE_PORT].every((port) => Number.isInteger(port) && port > 0 && port <= 65535) ||
+      AUTH_PORT === FIRESTORE_PORT) {
+    throw new Error('Use a Cryptaf demo project and distinct local emulator ports.');
+  }
+}
 
 const firebaseConfig = USE_FIREBASE_EMULATOR
   ? {
       apiKey: 'demo-api-key',
-      authDomain: 'demo-cryptaf.firebaseapp.com',
-      projectId: 'demo-cryptaf',
-      storageBucket: 'demo-cryptaf.appspot.com',
+      authDomain: EMULATOR_PROJECT + '.firebaseapp.com',
+      projectId: EMULATOR_PROJECT,
+      storageBucket: EMULATOR_PROJECT + '.appspot.com',
       messagingSenderId: '000000000000',
       appId: '1:000000000000:web:democryptaf',
     }
@@ -66,6 +83,8 @@ export function getFirebaseServices(): {
     };
   }
 
+  if (USE_FIREBASE_EMULATOR) assertEmulatorTarget();
+
   if (!app) {
     app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   }
@@ -85,13 +104,10 @@ export function getFirebaseServices(): {
   }
 
   if (USE_FIREBASE_EMULATOR && !emulatorsConnected && auth && db) {
-    if (firebaseConfig.projectId !== 'demo-cryptaf') {
-      throw new Error('Emulator mode must only target demo-cryptaf.');
-    }
-    connectAuthEmulator(auth, `http://${EMULATOR_HOST}:9099`, {
+    connectAuthEmulator(auth, `http://${EMULATOR_HOST}:${AUTH_PORT}`, {
       disableWarnings: true,
     });
-    connectFirestoreEmulator(db, EMULATOR_HOST, 8080);
+    connectFirestoreEmulator(db, EMULATOR_HOST, FIRESTORE_PORT);
     emulatorsConnected = true;
   }
 

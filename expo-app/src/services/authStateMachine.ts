@@ -68,3 +68,24 @@ export function isSecurityResultCurrent(
 ): boolean {
   return current.epoch === requestEpoch && current.uid === requestUid;
 }
+
+export interface PrivateViewScope {
+  active: boolean;
+  epoch: number;
+}
+
+export function changePrivateViewScope(
+  current: PrivateViewScope,
+  active: boolean
+): PrivateViewScope {
+  return current.active === active ? current : { active, epoch: current.epoch + 1 };
+}
+
+export function canShowPrivateView(
+  current: PrivateViewScope,
+  openEpoch: number,
+  uid: string,
+  authenticatedUid: string | undefined
+): boolean {
+  return current.active && current.epoch === openEpoch && uid === authenticatedUid;
+}

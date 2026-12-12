@@ -115,3 +115,17 @@ run().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
+// A foreground event cannot revive notes opened in a previous view/session.
+{
+  const { canShowPrivateView, changePrivateViewScope } =
+    require('../.test-dist/services/authStateMachine');
+  const opened = { active: true, epoch: 0 };
+  const suspended = changePrivateViewScope(opened, false);
+  const resumed = changePrivateViewScope(suspended, true);
+  assert.equal(canShowPrivateView(opened, 0, 'note-owner', 'note-owner'), true);
+  assert.equal(canShowPrivateView(suspended, 0, 'note-owner', 'note-owner'), false);
+  assert.equal(canShowPrivateView(resumed, 0, 'note-owner', 'note-owner'), false);
+  assert.equal(canShowPrivateView(resumed, resumed.epoch, 'note-owner', undefined), false);
+  assert.equal(canShowPrivateView(resumed, resumed.epoch, 'note-owner', 'next-user'), false);
+}

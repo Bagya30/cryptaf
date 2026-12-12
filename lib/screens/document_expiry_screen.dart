@@ -175,6 +175,7 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
 
   Future<void> _checkAndSendAlert(
       String docId, Map<String, dynamic> data, DateTime date, int daysRemaining) async {
+    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
     final alertSent = data['alertSent'] == true;
     if (daysRemaining <= 30 &&
         daysRemaining > 0 &&

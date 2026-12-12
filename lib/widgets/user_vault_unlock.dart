@@ -15,6 +15,10 @@ Future<({String uid, String key})?> unlockVaultForFileUpload(
 Future<String?> unlockUserVault(BuildContext context, String uid,
     {bool allowEnrollment = true}) async {
   if (FirebaseAuth.instance.currentUser?.uid != uid) return null;
+  final generation = UserRootKeySession.generation.value;
+  bool sessionIsCurrent() =>
+      FirebaseAuth.instance.currentUser?.uid == uid &&
+      UserRootKeySession.generation.value == generation;
   final unlocked = UserRootKeySession.getUnlockedKey(uid);
   if (unlocked != null) return unlocked;
 
@@ -22,7 +26,7 @@ Future<String?> unlockUserVault(BuildContext context, String uid,
   final ref = db.doc('users/$uid/privateInheritanceKeys/rootBundle');
   try {
     final snapshot = await ref.get(const GetOptions(source: Source.server));
-    if (!context.mounted || FirebaseAuth.instance.currentUser?.uid != uid) {
+    if (!context.mounted || !sessionIsCurrent()) {
       return null;
     }
 
@@ -47,10 +51,11 @@ Future<String?> unlockUserVault(BuildContext context, String uid,
         existing: existing,
         enrollmentRecovery: phrase,
         createOnly: (data) => db.runTransaction((transaction) async {
-          if (FirebaseAuth.instance.currentUser?.uid != uid) {
+          if (!sessionIsCurrent()) {
             throw StateError('Vault session changed.');
           }
           final current = await transaction.get(ref);
+          if (!sessionIsCurrent()) throw StateError('Vault session changed.');
           if (current.exists) {
             throw StateError('A vault key bundle already exists.');
           }
@@ -59,7 +64,7 @@ Future<String?> unlockUserVault(BuildContext context, String uid,
         }),
       ),
     );
-    if (result != null && FirebaseAuth.instance.currentUser?.uid == uid) {
+    if (result != null && context.mounted && sessionIsCurrent()) {
       UserRootKeySession.setUnlockedKey(uid, result);
       return result;
     }

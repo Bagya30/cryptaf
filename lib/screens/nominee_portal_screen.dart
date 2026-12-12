@@ -360,8 +360,10 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
           .orderBy('uploadedAt', descending: true)
           .get();
 
+      if (!mounted) return;
       setState(() {
-        _vaultFiles = filesSnap.docs;
+        _vaultFiles =
+            filesSnap.docs.where((file) => file.data()['deleted'] != true).toList();
       });
     } catch (e) {
       if (!mounted) return;
@@ -371,9 +373,7 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
             backgroundColor: Colors.redAccent),
       );
     } finally {
-      setState(() {
-        _isLoadingVault = false;
-      });
+      if (mounted) setState(() => _isLoadingVault = false);
     }
   }
 
