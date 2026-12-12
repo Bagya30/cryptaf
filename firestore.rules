@@ -224,8 +224,11 @@ service cloud.firestore {
                     isActiveNominee(userId)
                   );
       allow create: if trustedVaultSession(userId) &&
+        !request.resource.data.keys().hasAny(['brokerAssetId']) &&
         isValidFileMetadata(request.resource.data);
-      allow update: if trustedVaultSession(userId) && (
+      allow update: if trustedVaultSession(userId) &&
+        !resource.data.keys().hasAny(['brokerAssetId']) &&
+        !request.resource.data.keys().hasAny(['brokerAssetId']) && (
         (
           resource.data.get('isInheritable', false) == true &&
           preservedLegacyEncryption(request.resource.data, resource.data) &&
@@ -238,7 +241,8 @@ service cloud.firestore {
           )
         )
       );
-      allow delete: if trustedVaultSession(userId);
+      allow delete: if trustedVaultSession(userId) &&
+        !resource.data.keys().hasAny(['brokerAssetId']);
     }
 
     function canonicalPin(data) {
@@ -321,7 +325,11 @@ service cloud.firestore {
       allow update: if trustedVaultSession(userId) && personalUpdateAllowed(userId, 'encryptedPassword');
     }
     match /users/{userId}/trash/{document=**} {
-      allow read, write: if trustedVaultSession(userId);
+      allow read: if trustedVaultSession(userId);
+      allow create: if trustedVaultSession(userId) && !request.resource.data.keys().hasAny(['brokerAssetId']);
+      allow update: if trustedVaultSession(userId) && !resource.data.keys().hasAny(['brokerAssetId']) &&
+        !request.resource.data.keys().hasAny(['brokerAssetId']);
+      allow delete: if trustedVaultSession(userId) && !resource.data.keys().hasAny(['brokerAssetId']);
     }
     match /files/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;

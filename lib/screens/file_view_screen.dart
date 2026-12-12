@@ -1,3 +1,5 @@
+import 'package:cryptaf/services/provider_staging.dart';
+import 'package:cryptaf/services/vault_broker_client.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
@@ -122,13 +124,19 @@ class FileViewScreenState extends State<FileViewScreen> {
       if (url is! String || url.isEmpty) {
         throw StateError('File URL is unavailable.');
       }
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
-      if (response.statusCode != 200) {
-        throw StateError('File download failed (HTTP ${response.statusCode}).');
+      final Uint8List encrypted;
+      if (url.startsWith(VaultBrokerClient.locatorPrefix)) {
+        encrypted = await VaultBrokerClient().download(uid, url);
+      } else {
+        final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
+        if (response.statusCode != 200) {
+          throw StateError('File download failed (HTTP \${response.statusCode}).');
+        }
+        encrypted = response.bodyBytes;
       }
       final decryptedBytes = decryptOwnerFile(
         record: data,
-        ciphertext: response.bodyBytes,
+        ciphertext: encrypted,
         rootKey: rootKey,
         legacyPassword: legacyPassword,
         cryptoService: _crypto,
@@ -154,6 +162,12 @@ class FileViewScreenState extends State<FileViewScreen> {
   }
 
   Future<void> _copySecureLink() async {
+    if (isProviderStaging || widget.downloadUrl.startsWith(VaultBrokerClient.locatorPrefix)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('External sharing requires recipient key setup.'),
+      ));
+      return;
+    }
     final userId = FirebaseAuth.instance.currentUser?.uid;
     if (userId == null) return;
 

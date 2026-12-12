@@ -24,6 +24,7 @@ jobs:
           STAGING_PROJECT: ${{ vars.FIREBASE_PROJECT_ID }}
           STAGING_API_KEY: ${{ vars.FIREBASE_WEB_API_KEY }}
           STAGING_APP_ID: ${{ vars.FIREBASE_WEB_APP_ID }}
+          STAGING_CLOUDINARY: ${{ vars.CLOUDINARY_CLOUD_NAME }}
           STAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
         shell: bash
         run: |
@@ -40,7 +41,8 @@ jobs:
             --dart-define="CRYPTAF_STAGING_PROJECT=$STAGING_PROJECT" \
             --dart-define="CRYPTAF_STAGING_API_KEY=$STAGING_API_KEY" \
             --dart-define="CRYPTAF_STAGING_APP_ID=$STAGING_APP_ID" \
-            --dart-define="CRYPTAF_STAGING_SENDER_ID=$STAGING_SENDER_ID"
+            --dart-define="CRYPTAF_STAGING_SENDER_ID=$STAGING_SENDER_ID" \
+            --dart-define="CRYPTAF_STAGING_CLOUDINARY_CLOUD_NAME=$STAGING_CLOUDINARY"
           node scripts/check-web-artifact.js build/web
       - uses: actions/upload-artifact@v4
         with:

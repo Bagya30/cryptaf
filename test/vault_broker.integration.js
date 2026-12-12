@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
 const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const { createVaultBroker } = require('../functions/vaultBroker');
@@ -15,7 +15,17 @@ async function main() {
       cloudName: 'fixture', apiKey: '123', apiSecret: 'synthetic-test-only',
     });
     let clock = Date.now();
-    let size = 11;
+    const plaintext = Buffer.from('vault-test');
+    const key = randomBytes(32);
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+    let size = encrypted.length + 1;
+    const record = {
+      fileName: 'synthetic.txt', fileType: 'text/plain', category: 'Documents', sizeBytes: 10,
+      iv: iv.toString('base64'), ownerWrapIv: Buffer.alloc(12).toString('base64'),
+      ownerWrappedDEK: Buffer.alloc(48).toString('base64'), isInheritable: false,
+    };
     let attempts = 0;
     const provider = {
       async lookup(id) {
@@ -30,29 +40,51 @@ async function main() {
     const user = 'owner-' + randomUUID();
     const other = 'other-' + randomUUID();
     const id = randomUUID();
-    const begin = await execute(user, { action: 'begin', id, bytes: 10 });
-    assert.deepEqual(await execute(user, { action: 'begin', id, bytes: 10 }), begin);
-    await assert.rejects(execute(user, { action: 'begin', id, bytes: 11 }), { status: 409 });
-    await assert.rejects(execute(other, { action: 'finalize', id }), { status: 404 });
-    await assert.rejects(execute(user, { action: 'finalize', id }), { status: 409 });
-    size = 10;
-    await execute(user, { action: 'finalize', id });
-    assert.equal((await execute(user, { action: 'finalize', id })).state, 'active');
-    const share = await execute(user, { action: 'share', id });
+    const begin = await execute(user, { action: 'begin', id, bytes: 26 });
+    assert.deepEqual(await execute(user, { action: 'begin', id, bytes: 26 }), begin);
+    await assert.rejects(execute(user, { action: 'begin', id, bytes: 27 }), { status: 409 });
+    await assert.rejects(execute(other, { action: 'finalize', id, record }), { status: 404 });
+    await assert.rejects(execute(user, { action: 'finalize', id, record }), { status: 409 });
+    size = encrypted.length;
+    await execute(user, { action: 'finalize', id, record });
+    assert.equal((await execute(user, { action: 'finalize', id, record })).state, 'active');
+    await assert.rejects(execute(user, { action: 'finalize', id, record: { ...record, fileName: 'replacement' } }), { status: 409 });
+    const share = await execute(user, { action: 'share', id, recipientUid: other });
     assert.match((await execute(other, { action: 'redeem', token: share.token })).url, /\/asset\/download/);
     await assert.rejects(execute(other, { action: 'revoke', id: share.hash }), { status: 404 });
     await execute(user, { action: 'revoke', id: share.hash });
     await assert.rejects(execute(other, { action: 'redeem', token: share.token }), { status: 404 });
-    const beforeDelete = await execute(user, { action: 'share', id });
+    const beforeTrash = await execute(user, { action: 'share', id, recipientUid: other });
+    await assert.rejects(execute('wrong-recipient', { action: 'redeem', token: beforeTrash.token }), { status: 404 });
+    await execute(user, { action: 'trash', id });
+    await assert.rejects(execute(user, { action: 'download', id }), { status: 404 });
+    await assert.rejects(execute(other, { action: 'redeem', token: beforeTrash.token }), { status: 404 });
+    await execute(user, { action: 'restore', id });
+    assert.match((await execute(user, { action: 'download', id })).url, /asset\/download/);
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(encrypted.subarray(-16));
+    assert.deepEqual(Buffer.concat([decipher.update(encrypted.subarray(0, -16)), decipher.final()]), plaintext);
+    const wrongKey = createDecipheriv('aes-256-gcm', randomBytes(32), iv);
+    wrongKey.setAuthTag(encrypted.subarray(-16));
+    wrongKey.update(encrypted.subarray(0, -16));
+    assert.throws(() => wrongKey.final());
+    await assert.rejects(execute(other, { action: 'redeem', token: beforeTrash.token }), { status: 404 });
+    const beforeDelete = await execute(user, { action: 'share', id, recipientUid: other });
+    await assert.rejects(execute(user, { action: 'delete', id }), { status: 409 });
+    await execute(user, { action: 'trash', id });
     await assert.rejects(execute(user, { action: 'delete', id }), /lost provider response/);
+    await assert.rejects(execute(user, { action: 'restore', id }), { status: 409 });
     await assert.rejects(execute(other, { action: 'redeem', token: beforeDelete.token }), { status: 404 });
     assert.equal((await execute(user, { action: 'delete', id })).state, 'deleted');
     assert.equal((await execute(user, { action: 'delete', id })).state, 'deleted');
     assert.equal(attempts, 2);
     const expiring = randomUUID();
-    await execute(user, { action: 'begin', id: expiring, bytes: 10 });
+    await execute(user, { action: 'begin', id: expiring, bytes: 26 });
     clock += 3600000;
     await assert.rejects(execute(user, { action: 'finalize', id: expiring }), { status: 409 });
+    clock += 3600000;
+    assert.equal((await execute(user, { action: 'reconcile', id: expiring })).state, 'abandoned');
+    assert.equal((await execute(user, { action: 'reconcile', id: expiring })).state, 'abandoned');
     console.log('Firestore broker integration passed with an injected provider test transport.');
   } finally {
     await deleteApp(app);

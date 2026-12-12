@@ -1,7 +1,7 @@
 declare var process: { env: Record<string, string | undefined> };
 
-import { IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR } from '../config/firebase';
-import { bytesToBase64 } from './cryptoService';
+import { IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
+import { bytesToBase64, CryptoService } from './cryptoService';
 import {
   PersistentExpoFileStorageAdapter,
   StorageAdapter,
@@ -113,9 +113,13 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let length = 0;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Encrypted asset download timed out.')), 30_000);
+    });
     try {
       for (;;) {
-        const { done, value } = await reader.read();
+        const { done, value } = await Promise.race([reader.read(), deadline]);
         if (done) break;
         length += value.length;
         if (length > MAX_CLOUDINARY_UPLOAD_BYTES) {
@@ -137,11 +141,119 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
   }
 }
 
+export async function callVaultBroker(uid: string, body: Record<string, unknown>) {
+  if (!IS_PROVIDER_STAGING) throw new Error('Trusted storage requires the isolated provider staging build.');
+  const auth = getFirebaseServices().auth;
+  const user = auth?.currentUser;
+  if (!user || user.uid !== uid) throw new Error('Vault session changed.');
+  const token = await user.getIdToken();
+  if (auth?.currentUser !== user) throw new Error('Vault session changed.');
+  const endpoint = 'https://us-central1-' + stagingProjectId() + '.cloudfunctions.net/vaultAssets';
+  const response = await brokerFetch(endpoint, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (auth?.currentUser !== user) throw new Error('Vault session changed.');
+  if (!response.ok) throw new Error('Trusted vault operation failed (' + response.status + ').');
+  return response.json();
+}
+
+async function brokerFetch(url: string, init: RequestInit) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25_000);
+  try {
+    const response = await fetch(url, {
+      ...init, redirect: 'error', credentials: 'omit', signal: controller.signal,
+    });
+    if (response.redirected) throw new Error('Unexpected vault redirect.');
+    return response;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function brokerCloudinaryUrl(value: string, operation: 'raw/upload' | 'asset/download'): URL {
+  const parsed = new URL(value);
+  const cloud = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME;
+  if (!cloud || !/^[a-zA-Z0-9_-]+$/.test(cloud) ||
+      parsed.origin !== 'https://api.cloudinary.com' || parsed.username || parsed.password || parsed.hash ||
+      parsed.pathname !== '/v1_1/' + cloud + '/' + operation) {
+    throw new Error('Unexpected staging Cloudinary endpoint.');
+  }
+  return parsed;
+}
+
+class BrokerStorageAdapter implements StorageAdapter {
+  async uploadEncryptedBytes(_fileId: string, encrypted: Uint8Array): Promise<StorageUploadResult> {
+    const uid = getFirebaseServices().auth?.currentUser?.uid;
+    if (!uid) throw new Error('Sign in to upload encrypted files.');
+    const id = new CryptoService().generateDEK().replace(/[+/=]/g, '_');
+    const result = await callVaultBroker(uid, { action: 'begin', id, bytes: encrypted.length });
+    const endpoint = brokerCloudinaryUrl(result.upload.url, 'raw/upload');
+    const form = new FormData();
+    for (const [key, value] of Object.entries(result.upload.fields)) form.append(key, String(value));
+    form.append('file', 'data:application/octet-stream;base64,' + bytesToBase64(encrypted));
+    const response = await brokerFetch(endpoint.href, { method: 'POST', body: form });
+    if (!response.ok) throw new Error('Encrypted transfer failed (' + response.status + ').');
+    if (getFirebaseServices().auth?.currentUser?.uid !== uid) throw new Error('Vault session changed.');
+    return { publicId: id, downloadUrl: 'cryptaf-asset:' + id };
+  }
+
+  async commitEncryptedRecord(uid: string, id: string, record: Record<string, unknown>) {
+    const result = await callVaultBroker(uid, { action: 'finalize', id, record });
+    if (result.state !== 'active' || result.id !== id) throw new Error('Encrypted file was not confirmed.');
+    return id;
+  }
+
+  async downloadEncryptedBytes(locator: string): Promise<Uint8Array> {
+    if (!locator.startsWith('cryptaf-asset:')) {
+      return new CloudinaryStorageAdapter({
+        cloudName: process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME || '',
+        uploadPreset: process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET,
+      }).downloadEncryptedBytes(locator);
+    }
+    const uid = getFirebaseServices().auth?.currentUser?.uid;
+    if (!uid) throw new Error('Sign in to open encrypted files.');
+    const id = locator.slice('cryptaf-asset:'.length);
+    const { url } = await callVaultBroker(uid, { action: 'download', id });
+    const parsed = brokerCloudinaryUrl(url, 'asset/download');
+    const response = await brokerFetch(parsed.href, {});
+    const reader = response.body?.getReader();
+    if (!response.ok || !reader) throw new Error('Encrypted asset download failed.');
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Encrypted asset download timed out.')), 30_000);
+    });
+    try {
+      for (;;) {
+        const { done, value } = await Promise.race([reader.read(), deadline]);
+        if (getFirebaseServices().auth?.currentUser?.uid !== uid) throw new Error('Vault session changed.');
+        if (done) break;
+        length += value.length;
+        if (length > MAX_CLOUDINARY_UPLOAD_BYTES) throw new Error('Encrypted asset exceeds the download limit.');
+        chunks.push(value);
+      }
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      void reader.cancel().catch(() => {});
+    }
+    const encrypted = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      encrypted.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return encrypted;
+  }
+}
+
 const localTestFallback = new PersistentExpoFileStorageAdapter();
 
 export function getActiveStorageAdapter(): StorageAdapter {
   if (IS_PROVIDER_STAGING) {
-    throw new Error('Staging vault files require authorized Cloudinary storage.');
+    return new BrokerStorageAdapter();
   }
   if (USE_FIREBASE_EMULATOR && process.env.EXPO_PUBLIC_ALLOW_ISOLATED_CLOUDINARY_IN_EMULATOR !== 'true') {
     return localTestFallback;
