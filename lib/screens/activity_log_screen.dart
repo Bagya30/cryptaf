@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
@@ -46,16 +47,16 @@ class ActivityLogScreen extends StatelessWidget {
     }
   }
 
-  Widget _buildHeatmap(List<QueryDocumentSnapshot> docs) {
+  Widget _buildHeatmap(List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
     DateTime now = DateTime.now();
     DateTime threeMonthsAgo = now.subtract(const Duration(days: 91));
 
     Map<String, int> activityMap = {};
     for (var doc in docs) {
-      final data = doc.data() as Map<String, dynamic>;
-      final Timestamp? ts = data['timestamp'];
+      final data = doc.data();
+      final ts = activityTime(data);
       if (ts != null) {
-        DateTime dt = ts.toDate();
+        final dt = ts;
         if (dt.isAfter(threeMonthsAgo)) {
           String key =
               "${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}";
@@ -148,7 +149,7 @@ class ActivityLogScreen extends StatelessWidget {
         ),
       ),
       body: AnimatedBackground(
-        child: StreamBuilder<QuerySnapshot>(
+        child: StreamBuilder<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
           stream: _firestore.getActivityLogs(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
@@ -156,7 +157,7 @@ class ActivityLogScreen extends StatelessWidget {
                   child: CircularProgressIndicator(color: Color(0xFFC9A84C)));
             }
 
-            if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+            if (!snapshot.hasData || snapshot.data!.isEmpty) {
               return Center(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -173,18 +174,18 @@ class ActivityLogScreen extends StatelessWidget {
 
             return Column(
               children: [
-                _buildHeatmap(snapshot.data!.docs),
+                _buildHeatmap(snapshot.data!),
                 Expanded(
                   child: ListView.builder(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    itemCount: snapshot.data!.docs.length,
+                    itemCount: snapshot.data!.length,
                     itemBuilder: (context, index) {
-                      final doc = snapshot.data!.docs[index];
-                      final data = doc.data() as Map<String, dynamic>;
-                      final String type = data['type'] ?? 'unknown';
+                      final doc = snapshot.data![index];
+                      final data = doc.data();
+                      final type = activityType(data);
                       final String details = data['details'] ?? '';
-                      final Timestamp? timestamp = data['timestamp'];
+                      final timestamp = activityTime(data);
                       final String platform = data['platform'] ?? 'Web';
                       final String? ipAddress = data['ipAddress'] as String?;
                       final String? deviceInfo = data['deviceInfo'] as String?;
@@ -192,7 +193,7 @@ class ActivityLogScreen extends StatelessWidget {
                       String timeStr = 'Just now';
                       if (timestamp != null) {
                         timeStr = DateFormat('MMM dd, hh:mm a')
-                            .format(timestamp.toDate());
+                            .format(timestamp);
                       }
 
                       return Container(

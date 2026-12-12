@@ -1,4 +1,5 @@
 const assert = require('assert');
+const Module = require('node:module');
 const { initializeApp, deleteApp } = require('firebase/app');
 const {
   connectAuthEmulator,
@@ -77,6 +78,25 @@ async function ensureVerifiedAccount(email, password) {
   return d.localId;
 }
 
+// Bind application services to the real emulator SDK instances from this test.
+// No Firestore write, read or transaction is replaced.
+function servicesFor(db, auth) {
+  const original = Module._load;
+  Module._load = function (name, parent, main) {
+    if (name === '../config/firebase') return { getFirebaseServices: () => ({ db, auth }) };
+    return original.call(this, name, parent, main);
+  };
+  try {
+    const vaultId = require.resolve('../.test-dist/services/vaultService');
+    const personalId = require.resolve('../.test-dist/services/personalSecurityService');
+    delete require.cache[vaultId];
+    delete require.cache[personalId];
+    return { vault: require(vaultId), personal: require(personalId) };
+  } finally {
+    Module._load = original;
+  }
+}
+
 async function run() {
   const app = initializeApp(
     {
@@ -98,6 +118,7 @@ async function run() {
     projectId, firestore: { host: '127.0.0.1', port },
   });
 
+  const services = servicesFor(db, auth);
   const cs = new CryptoService();
   const storage = new PersistentExpoFileStorageAdapter();
 
@@ -152,11 +173,58 @@ async function run() {
     });
 
     await setDoc(doc(db, 'users', ownerUid, 'publicMeta', 'info'), {
+      emergencySchemaVersion: 2, emergencyAction: 'arm', emergencyActionAt: serverTimestamp(),
       emergencyEnabled: true,
       emergencyStatus: 'active',
       emergencyResetAt: serverTimestamp(),
       emergencyDurationHours: 72,
     });
+
+    const willRef = doc(db, 'users', ownerUid, 'digital_will', 'user_will');
+    const legacyWillRef = doc(db, 'users', ownerUid, 'digital_will', 'main');
+    await setDoc(legacyWillRef, {
+      cryptoVersion: 2,
+      encryptedContent: encryptFieldV2('Original legacy revision', rootDEKBase64),
+    });
+    const interrupted = await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64);
+    assert.equal((await getDocFromServer(willRef)).exists(), false);
+    const concurrentLegacyContent = encryptFieldV2('Latest legacy revision', rootDEKBase64);
+    await setDoc(legacyWillRef, {
+      cryptoVersion: 2, encryptedContent: concurrentLegacyContent,
+    });
+    await assert.rejects(
+      services.personal.saveDigitalWill(ownerUid, rootDEKBase64, 'Uncommitted draft', interrupted),
+      /stored will changed/
+    );
+    assert.equal((await getDocFromServer(willRef)).exists(), false);
+    const resumed = await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64);
+    const migrated = await services.personal.saveDigitalWill(
+      ownerUid, rootDEKBase64, 'Latest legacy revision', resumed
+    );
+    assert.deepStrictEqual(
+      (await getDocFromServer(legacyWillRef)).data().encryptedContent,
+      concurrentLegacyContent
+    );
+    assert.deepStrictEqual(
+      (await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64)).content.operations,
+      migrated.content.operations
+    );
+
+    const delta = [
+      { insert: 'Fixture bold', attributes: { bold: true } },
+      { insert: '\n' },
+    ];
+    await setDoc(willRef, {
+      schemaVersion: 2, cryptoVersion: 2, contentFormat: 'quill-delta-v1',
+      encryptedContent: encryptFieldV2(JSON.stringify(delta), rootDEKBase64),
+      legacyMainRevision: migrated.revision.legacy,
+    });
+    const rich = await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64);
+    assert.equal(rich.content.formatted, true);
+    assert.deepStrictEqual(rich.content.operations, delta);
+    await assert.rejects(services.personal.saveDigitalWill(ownerUid, rootDEKBase64, 'flatten', rich));
+    assert.equal(decryptFieldV2((await getDocFromServer(willRef)).data().encryptedContent,
+      rootDEKBase64), JSON.stringify(delta));
 
     // 4. Upload encrypted inheritable file & store metadata in Firestore Emulator
     const offlineKey = cs.generateOfflineNomineeKey();
@@ -191,6 +259,18 @@ async function run() {
       storage,
     });
     assert.strictEqual(Buffer.from(ownerDec).toString('utf8'), 'CROSS_PLATFORM_VAULT_PAYLOAD');
+
+    const trashRef = doc(db, 'users', ownerUid, 'trash', fileDocId);
+    await services.vault.softDeleteVaultFile(ownerUid, fileDocId, true);
+    assert.equal((await getDocFromServer(fileSnap.ref)).exists(), false);
+    const trashed = (await getDocFromServer(trashRef)).data();
+    assert.equal(trashed.ownerWrappedDEK, fileSnap.data().ownerWrappedDEK);
+    await services.vault.softDeleteVaultFile(ownerUid, fileDocId, false);
+    assert.equal((await getDocFromServer(trashRef)).exists(), false);
+    const restored = (await getDocFromServer(fileSnap.ref)).data();
+    assert.equal(restored.ownerWrappedDEK, fileSnap.data().ownerWrappedDEK);
+    assert.equal(restored.deleted, false);
+    console.log('Verified atomic trash moves, interrupted Will migration and non-destructive formatted Will reads.');
 
     // 5. Bidirectional Flutter GCMEnvelope JSON format compatibility check
     const fileDEK = cs.generateDEK();
@@ -237,7 +317,9 @@ async function run() {
     assert.strictEqual(Buffer.from(nomDec).toString('utf8'), 'CROSS_PLATFORM_VAULT_PAYLOAD');
 
     const nomineeRef = doc(db, 'users', ownerUid, 'nominees', 'nominee.demo@cryptaf.test');
-    await setDoc(nomineeRef, { uid: nomUid }, { merge: true });
+    await assert.rejects(setDoc(nomineeRef, { uid: nomUid }, { merge: true }), {
+      code: 'permission-denied',
+    });
     const legacySalt = cs.generateSalt();
     const legacyKey = cs.generateDEK();
     const legacyPayload = cs.encryptFileGCM(Buffer.from('FLUTTER_INHERITABLE'), legacyKey);
@@ -254,6 +336,7 @@ async function run() {
     });
 
     await signInWithEmailAndPassword(auth, 'nominee.demo@cryptaf.test', 'CryptafDemo123!');
+    await setDoc(nomineeRef, { uid: nomUid }, { merge: true });
     await assert.rejects(getDocFromServer(legacyRef), { code: 'permission-denied' });
     await rulesFixtures.withSecurityRulesDisabled((context) =>
       context.firestore().doc(infoSnap.ref.path).set({
@@ -270,6 +353,7 @@ async function run() {
     await signInWithEmailAndPassword(auth, 'verified.demo@cryptaf.test', 'CryptafDemo123!');
     // An owner check-in revokes timed access through the actual Firestore rules.
     await setDoc(infoSnap.ref, {
+      emergencySchemaVersion: 2, emergencyAction: 'checkIn', emergencyActionAt: serverTimestamp(),
       emergencyEnabled: true, emergencyStatus: 'active',
       emergencyResetAt: serverTimestamp(), emergencyDurationHours: 72,
     });

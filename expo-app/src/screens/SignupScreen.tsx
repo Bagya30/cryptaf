@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -17,8 +17,10 @@ import { User } from 'firebase/auth';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
+import { USE_FIREBASE_EMULATOR } from '../config/firebase';
 import { signUpWithEmail } from '../services/authService';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
+import { InfoLegalScreen, LegalTopic } from './InfoLegalScreen';
 
 interface Props {
   onSignupSuccess: (user: User) => void;
@@ -35,6 +37,17 @@ export const SignupScreen: React.FC<Props> = ({
   const [obscurePassword, setObscurePassword] = useState(true);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
+
+  const strengthScore =
+    (password.length >= 8 ? 0.25 : 0) +
+    (/[A-Z]/.test(password) ? 0.25 : 0) +
+    (/[0-9]/.test(password) ? 0.25 : 0) +
+    (/[^A-Za-z0-9]/.test(password) ? 0.25 : 0);
+  const strengthLabel =
+    strengthScore <= 0.25 ? 'Weak' : strengthScore <= 0.5 ? 'Fair' : strengthScore <= 0.75 ? 'Good' : 'Strong';
+  const strengthColor =
+    strengthScore <= 0.25 ? CryptafColors.danger : strengthScore <= 0.5 ? '#FB923C' : strengthScore <= 0.75 ? CryptafColors.gold : '#4ADE80';
 
   const handleSignup = async () => {
     const trimmed = email.trim();
@@ -164,18 +177,36 @@ export const SignupScreen: React.FC<Props> = ({
                   By creating an account you agree to the{' '}
                   <Text
                     style={styles.termsLink}
-                    onPress={() =>
-                      Alert.alert(
-                        'Terms & Privacy',
-                        'TermsScreen and PrivacyPolicyScreen will be migrated with legal copy from lib/screens/.'
-                      )
-                    }
+                    onPress={() => setLegalTopic('terms')}
                   >
-                    Terms &amp; Privacy Policy
+                    Terms of Service
+                  </Text>{' '}
+                  and{' '}
+                  <Text
+                    style={styles.termsLink}
+                    onPress={() => setLegalTopic('privacy')}
+                  >
+                    Privacy Policy
                   </Text>
                   .
                 </Text>
               </View>
+
+              {password.length > 0 ? (
+                <View style={styles.strengthWrap}>
+                  <View style={styles.strengthTrack}>
+                    <View
+                      style={[
+                        styles.strengthFill,
+                        { width: `${strengthScore * 100}%`, backgroundColor: strengthColor },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.strengthText, { color: strengthColor }]}>
+                    Strength: {strengthLabel}
+                  </Text>
+                </View>
+              ) : null}
 
               <GradientButton
                 text="Create Account"
@@ -185,11 +216,21 @@ export const SignupScreen: React.FC<Props> = ({
 
               <View style={styles.backendNotice}>
                 <Text style={styles.backendNoticeText}>
-                  Firebase Auth active (Emulator/Dev config). Email
-                  verification is sent automatically on registration.
+                  {USE_FIREBASE_EMULATOR
+                    ? 'Firebase Auth active (Local Emulator: demo-cryptaf). Email verification is sent on registration.'
+                    : 'Firebase Auth active (cryptaf-36296). Email verification is sent automatically on registration.'}
                 </Text>
               </View>
             </GlassContainer>
+
+            <Modal visible={legalTopic !== null} animationType="slide">
+              {legalTopic ? (
+                <InfoLegalScreen
+                  topic={legalTopic}
+                  onBack={() => setLegalTopic(null)}
+                />
+              ) : null}
+            </Modal>
 
             <View style={styles.footerLinks}>
               <TouchableOpacity onPress={onGoLogin}>
@@ -224,11 +265,12 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 26,
-    fontWeight: '700',
   },
   brandSubtitle: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.medium,
     fontSize: 13,
     marginTop: 4,
     textAlign: 'center',
@@ -246,8 +288,27 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: CryptafColors.danger,
+    fontFamily: CryptafFonts.medium,
     fontSize: 13,
     flex: 1,
+  },
+  strengthWrap: {
+    marginBottom: 14,
+  },
+  strengthTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    overflow: 'hidden',
+    marginBottom: 4,
+  },
+  strengthFill: {
+    height: 6,
+    borderRadius: 3,
+  },
+  strengthText: {
+    fontFamily: CryptafFonts.semiBold,
+    fontSize: 11,
   },
   inputLabel: {
     color: CryptafColors.textSecondary,

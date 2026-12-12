@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
 import { askCryptafAssistant } from '../services/assistantService';
@@ -18,15 +19,23 @@ interface Props {
   onBack: () => void;
 }
 
+const QUICK_PROMPTS = [
+  'How does encryption work?',
+  "Explain Dead Man's Switch",
+  'How to add a nominee?',
+  'Vault security tips',
+];
+
 export const AssistantScreen: React.FC<Props> = ({ onBack }) => {
   const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState<{ role: 'user' | 'ai'; text: string }[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const handleSend = async () => {
-    if (!prompt.trim() || busy) return;
-    const text = prompt.trim();
-    setPrompt('');
+  const handleSend = async (overrideText?: string) => {
+    const raw = overrideText ?? prompt;
+    if (!raw.trim() || busy) return;
+    const text = raw.trim();
+    if (!overrideText) setPrompt('');
     setMessages((prev) => [...prev, { role: 'user', text }]);
     setBusy(true);
     try {
@@ -43,7 +52,8 @@ export const AssistantScreen: React.FC<Props> = ({ onBack }) => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <AnimatedBackground>
+    <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]}>
       <View style={styles.header}>
         <TouchableOpacity onPress={onBack} style={{ padding: 4 }}>
           <Ionicons name="arrow-back" size={22} color={CryptafColors.gold} />
@@ -57,8 +67,28 @@ export const AssistantScreen: React.FC<Props> = ({ onBack }) => {
           <GlassContainer>
             <Text style={styles.empty}>
               Ask questions about digital legacy planning, document organization, or
-              vault security (authenticated askGemini backend).
+              vault security.
             </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+              {QUICK_PROMPTS.map((q) => (
+                <TouchableOpacity
+                  key={q}
+                  onPress={() => handleSend(q)}
+                  style={{
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    borderRadius: 16,
+                    backgroundColor: CryptafColors.goldSoft,
+                    borderWidth: 1,
+                    borderColor: CryptafColors.goldBorder,
+                  }}
+                >
+                  <Text style={{ color: CryptafColors.gold, fontFamily: CryptafFonts.semiBold, fontSize: 12 }}>
+                    {q}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
           </GlassContainer>
         ) : (
           messages.map((m, i) => (
@@ -73,6 +103,13 @@ export const AssistantScreen: React.FC<Props> = ({ onBack }) => {
             </View>
           ))
         )}
+        {busy ? (
+          <View style={[styles.bubble, styles.aiBubble]}>
+            <Text style={[styles.bubbleText, { color: CryptafColors.gold }]}>
+              Assistant is thinking...
+            </Text>
+          </View>
+        ) : null}
       </ScrollView>
 
       <View style={styles.inputBar}>
@@ -84,10 +121,11 @@ export const AssistantScreen: React.FC<Props> = ({ onBack }) => {
           onChangeText={setPrompt}
         />
         <View style={{ width: 110 }}>
-          <GradientButton text="Ask" isLoading={busy} onPressed={handleSend} />
+          <GradientButton text="Ask" isLoading={busy} onPressed={() => handleSend()} />
         </View>
       </View>
     </SafeAreaView>
+    </AnimatedBackground>
   );
 };
 

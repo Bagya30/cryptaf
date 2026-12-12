@@ -8,7 +8,7 @@ let testEnv;
 beforeAll(async () => {
   setLogLevel('error');
   testEnv = await initializeTestEnvironment({
-    projectId: 'demo-cryptaf',
+    projectId: process.env.CRYPTAF_TEST_PROJECT || 'demo-cryptaf',
     firestore: {
       rules: fs.readFileSync(path.resolve(__dirname, '../firestore.rules'), 'utf8'),
       host: '127.0.0.1',
@@ -76,10 +76,62 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     });
   }
 
+  it('P0 denies old lifecycle resets, unauthenticated check-ins and forged duration anchors', async () => {
+    const owner = testEnv.authenticatedContext(ownerId).firestore();
+    const guest = testEnv.unauthenticatedContext().firestore();
+    const ref = owner.doc('users/' + ownerId + '/publicMeta/info');
+    const armed = {
+      emergencySchemaVersion: 2, emergencyAction: 'arm', emergencyActionAt: serverTimestamp(),
+      emergencyEnabled: true, emergencyStatus: 'active', emergencyDurationHours: 168,
+      emergencyResetAt: serverTimestamp(),
+    };
+    await assertSucceeds(ref.set(armed));
+    await assertFails(ref.update({ emergencyResetAt: serverTimestamp() }));
+    const checkIn = { ...armed, emergencyAction: 'checkIn' };
+    await assertFails(guest.doc(ref.path).set(checkIn));
+    await assertFails(ref.update({ ...checkIn, emergencyAction: 'duration' }));
+    await assertSucceeds(ref.update({ emergencySchemaVersion: 2, emergencyAction: 'duration',
+      emergencyDurationHours: 72, emergencyActionAt: serverTimestamp() }));
+    await assertSucceeds(ref.set(checkIn));
+  });
+
+  it('P0 requires verified Firebase identity to bind a nominee and seals obsolete OTP collections', async () => {
+    const owner = testEnv.authenticatedContext(ownerId).firestore();
+    const nominee = testEnv.authenticatedContext(nomineeUid,
+      { email: nomineeEmail, email_verified: true }).firestore();
+    const unverified = testEnv.authenticatedContext(nomineeUid,
+      { email: nomineeEmail, email_verified: false }).firestore();
+    const path = 'users/' + ownerId + '/nominees/' + nomineeEmail;
+    await assertFails(owner.doc(path).set({ email: nomineeEmail, uid: nomineeUid }));
+    await assertSucceeds(owner.doc(path).set({ email: nomineeEmail, uid: null }));
+    await assertFails(owner.doc(path).update({ emailVerified: true }));
+    await assertFails(owner.doc(path).update({ uid: nomineeUid }));
+    await assertFails(unverified.doc(path).update({ uid: nomineeUid }));
+    await assertFails(owner.doc('users/' + ownerId + '/pendingOTPs/fixture').set({ otp: 'test' }));
+    await assertSucceeds(nominee.doc(path).update({ uid: nomineeUid }));
+    await assertSucceeds(owner.doc(path).update({ uid: null }));
+  });
+
+  it('P0 trusted provider MFA policy denies protected reads with a first-factor token', async () => {
+    const note = 'users/' + ownerId + '/notes/mfa-fixture';
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc('users/' + ownerId + '/privateInheritanceKeys/cutoverPolicy')
+        .set({ schemaVersion: 1, enforceProviderMfa: true });
+      await context.firestore().doc(note).set({ title: 'fixture' });
+    });
+    const first = testEnv.authenticatedContext(ownerId, { email_verified: true }).firestore();
+    const second = testEnv.authenticatedContext(ownerId, {
+      email_verified: true, firebase: { sign_in_provider: 'password', sign_in_second_factor: 'totp' },
+    }).firestore();
+    await assertFails(first.doc(note).get());
+    await assertSucceeds(second.doc(note).get());
+  });
+
   it('1. Valid server-anchored atomic write -> ALLOW owner write', async () => {
     const db = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
     
     await assertSucceeds(db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencySchemaVersion: 2, emergencyAction: 'arm', emergencyActionAt: serverTimestamp(),
       emergencyEnabled: true,
       emergencyStatus: 'active',
       emergencyResetAt: serverTimestamp(),
@@ -320,6 +372,7 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
 
     const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
     await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencySchemaVersion: 2, emergencyAction: 'checkIn', emergencyActionAt: serverTimestamp(),
       emergencyEnabled: true,
       emergencyStatus: 'active',
       emergencyResetAt: serverTimestamp(),
@@ -370,6 +423,7 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     // Disable switch atomically -> DENY
     const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com' }).firestore();
     await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+      emergencySchemaVersion: 2, emergencyAction: 'disarm', emergencyActionAt: serverTimestamp(),
       emergencyEnabled: false,
       emergencyStatus: 'disabled',
       emergencyDurationHours: 1,

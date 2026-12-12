@@ -3,8 +3,11 @@ import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/services/firestore_service.dart';
+import 'package:cryptaf/services/auth_service.dart';
+import 'package:cryptaf/screens/two_factor_verification_screen.dart';
 import 'package:cryptaf/services/totp_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/owner_file_crypto.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:cryptaf/services/vault_pin_store.dart';
@@ -372,7 +375,7 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Enter a secondary login password. If entered at the login screen, Cryptaf will load a completely empty fake vault and silently email a security alert to protect you.',
+                'Store a separate credential for a future duress response. Automatic vault switching and security alerts require a trusted service.',
                 style: TextStyle(color: Colors.white70, fontSize: 13),
                 textAlign: TextAlign.center,
               ),
@@ -503,37 +506,19 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
     );
   }
 
-  void _showChangePasswordDialog(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final isGoogleOrPasskey =
-        user?.providerData.any((p) => p.providerId != 'password') ?? false;
+  bool _hasPasswordProvider(User? user) =>
+      user?.providerData.any((p) => p.providerId == 'password') == true;
 
-    if (isGoogleOrPasskey) {
-      showDialog(
-        context: context,
-        builder: (context) => AlertDialog(
-          backgroundColor: const Color(0xFF0A0A0A),
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: const BorderSide(color: Colors.white12)),
-          title: const Text('Change Master Password',
-              style:
-                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          content: const Text(
-            'Password change not available for Google accounts. Please use Google account settings.',
-            style: TextStyle(color: Colors.white70),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child:
-                  const Text('Close', style: TextStyle(color: Colors.white54)),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+  bool _canLinkPassword(User? user) =>
+      user?.emailVerified == true &&
+      user?.email?.isNotEmpty == true &&
+      user?.providerData.any((p) => p.providerId == 'google.com') == true;
+
+  Future<void> _showChangePasswordDialog(BuildContext context) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.email == null) return;
+    final linkPassword = !_hasPasswordProvider(user);
+    if (linkPassword && !_canLinkPassword(user)) return;
 
     final TextEditingController currentPassController = TextEditingController();
     final TextEditingController newPassController = TextEditingController();
@@ -562,210 +547,281 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
       strengthColor = c;
     }
 
-    showDialog(
+    final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          backgroundColor: const Color(0xFF0A0A0A),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: Colors.white12),
-          ),
-          title: const Text('Change Master Password',
-              style:
-                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Current Password',
-                    style: TextStyle(color: Colors.white70, fontSize: 13)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: currentPassController,
-                  obscureText: obscureCurrent,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Enter current password',
-                    hintStyle: const TextStyle(color: Colors.white24),
-                    filled: true,
-                    fillColor: Colors.white.withOpacity(0.05),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                          obscureCurrent
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
-                          color: const Color(0xFFC9A84C),
-                          size: 20),
-                      onPressed: () => setDialogState(
-                          () => obscureCurrent = !obscureCurrent),
+        builder: (dialogContext, setDialogState) => PopScope(
+          canPop: !isUpdating,
+          child: AlertDialog(
+            backgroundColor: const Color(0xFF0A0A0A),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: const BorderSide(color: Colors.white12),
+            ),
+            title: Text(
+              linkPassword
+                  ? 'Set Cryptaf Login Password'
+                  : 'Change Account Password',
+              style: const TextStyle(
+                  color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (linkPassword) ...[
+                    Text(
+                      'Add a password sign-in for ${user.email} on Expo Go. Google verification is required.',
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 13),
                     ),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text('New Password',
-                    style: TextStyle(color: Colors.white70, fontSize: 13)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: newPassController,
-                  obscureText: obscureNew,
-                  style: const TextStyle(color: Colors.white),
-                  onChanged: (val) {
-                    setDialogState(() {
-                      calculateStrength(val);
-                    });
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Enter new password',
-                    hintStyle: const TextStyle(color: Colors.white24),
-                    filled: true,
-                    fillColor: Colors.white.withOpacity(0.05),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                          obscureNew
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
-                          color: const Color(0xFFC9A84C),
-                          size: 20),
-                      onPressed: () =>
-                          setDialogState(() => obscureNew = !obscureNew),
-                    ),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Text('Password Strength: ',
-                        style: TextStyle(color: Colors.white54, fontSize: 12)),
-                    Expanded(
-                      child: LinearProgressIndicator(
-                        value: strength,
-                        backgroundColor: Colors.white12,
-                        color: strengthColor,
-                        minHeight: 6,
-                        borderRadius: BorderRadius.circular(3),
+                  ] else ...[
+                    const Text('Current Password',
+                        style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: currentPassController,
+                      obscureText: obscureCurrent,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        hintText: 'Enter current password',
+                        hintStyle: const TextStyle(color: Colors.white24),
+                        filled: true,
+                        fillColor: Colors.white.withOpacity(0.05),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                              obscureCurrent
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              color: const Color(0xFFC9A84C),
+                              size: 20),
+                          onPressed: () => setDialogState(
+                              () => obscureCurrent = !obscureCurrent),
+                        ),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none),
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 16),
-                const Text('Confirm New Password',
-                    style: TextStyle(color: Colors.white70, fontSize: 13)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: confirmPassController,
-                  obscureText: obscureConfirm,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Re-enter new password',
-                    hintStyle: const TextStyle(color: Colors.white24),
-                    filled: true,
-                    fillColor: Colors.white.withOpacity(0.05),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                          obscureConfirm
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
-                          color: const Color(0xFFC9A84C),
-                          size: 20),
-                      onPressed: () => setDialogState(
-                          () => obscureConfirm = !obscureConfirm),
-                    ),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none),
-                  ),
-                ),
-                if (errorMsg.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text(errorMsg,
-                      style: const TextStyle(
-                          color: Colors.redAccent, fontSize: 13)),
-                ],
-                const SizedBox(height: 24),
-                GradientButton(
-                  text: 'Update Password',
-                  isLoading: isUpdating,
-                  onPressed: () async {
-                    if (currentPassController.text.isEmpty ||
-                        newPassController.text.isEmpty ||
-                        confirmPassController.text.isEmpty) {
-                      setDialogState(
-                          () => errorMsg = 'Please fill in all fields');
-                      return;
-                    }
-                    if (newPassController.text != confirmPassController.text) {
-                      setDialogState(
-                          () => errorMsg = 'New passwords do not match');
-                      return;
-                    }
-                    if (strength < 0.5) {
-                      setDialogState(
-                          () => errorMsg = 'Please choose a stronger password');
-                      return;
-                    }
-
-                    setDialogState(() {
-                      isUpdating = true;
-                      errorMsg = '';
-                    });
-
-                    try {
-                      final user = FirebaseAuth.instance.currentUser;
-                      if (user == null || user.email == null) {
-                        throw Exception('No authenticated user found');
-                      }
-
-                      // Reauthenticate
-                      final cred = EmailAuthProvider.credential(
-                          email: user.email!,
-                          password: currentPassController.text);
-                      await user.reauthenticateWithCredential(cred);
-
-                      // Update password
-                      await user.updatePassword(newPassController.text);
-
-                      if (mounted) {
-                        if (!mounted) return;
-                        // ignore: use_build_context_synchronously
-                        Navigator.pop(context);
-                        if (!mounted) return;
-                        // ignore: use_build_context_synchronously
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                              content:
-                                  Text('Master password updated successfully!'),
-                              backgroundColor: Colors.greenAccent),
-                        );
-                      }
-                    } catch (e) {
+                  const Text('New Password',
+                      style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: newPassController,
+                    obscureText: obscureNew,
+                    style: const TextStyle(color: Colors.white),
+                    onChanged: (val) {
                       setDialogState(() {
-                        isUpdating = false;
-                        errorMsg =
-                            'Failed to update password: ${e.toString().split(']').last.trim()}';
+                        calculateStrength(val);
                       });
-                    }
-                  },
-                ),
-              ],
+                    },
+                    decoration: InputDecoration(
+                      hintText: 'Enter new password',
+                      hintStyle: const TextStyle(color: Colors.white24),
+                      filled: true,
+                      fillColor: Colors.white.withOpacity(0.05),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                            obscureNew
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                            color: const Color(0xFFC9A84C),
+                            size: 20),
+                        onPressed: () =>
+                            setDialogState(() => obscureNew = !obscureNew),
+                      ),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Text('Password Strength: ',
+                          style:
+                              TextStyle(color: Colors.white54, fontSize: 12)),
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: strength,
+                          backgroundColor: Colors.white12,
+                          color: strengthColor,
+                          minHeight: 6,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('Confirm New Password',
+                      style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: confirmPassController,
+                    obscureText: obscureConfirm,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      hintText: 'Re-enter new password',
+                      hintStyle: const TextStyle(color: Colors.white24),
+                      filled: true,
+                      fillColor: Colors.white.withOpacity(0.05),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                            obscureConfirm
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                            color: const Color(0xFFC9A84C),
+                            size: 20),
+                        onPressed: () => setDialogState(
+                            () => obscureConfirm = !obscureConfirm),
+                      ),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none),
+                    ),
+                  ),
+                  if (errorMsg.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text(errorMsg,
+                        style: const TextStyle(
+                            color: Colors.redAccent, fontSize: 13)),
+                  ],
+                  const SizedBox(height: 24),
+                  GradientButton(
+                    text: linkPassword
+                        ? 'Verify Google and Link Password'
+                        : 'Update Password',
+                    isLoading: isUpdating,
+                    onPressed: () async {
+                      if ((!linkPassword &&
+                              currentPassController.text.isEmpty) ||
+                          newPassController.text.isEmpty ||
+                          confirmPassController.text.isEmpty) {
+                        setDialogState(
+                            () => errorMsg = 'Please fill in all fields');
+                        return;
+                      }
+                      if (newPassController.text !=
+                          confirmPassController.text) {
+                        setDialogState(
+                            () => errorMsg = 'New passwords do not match');
+                        return;
+                      }
+                      if (linkPassword
+                          ? newPassController.text.length < 8 || strength < 0.75
+                          : strength < 0.5) {
+                        setDialogState(() =>
+                            errorMsg = 'Please choose a stronger password');
+                        return;
+                      }
+
+                      setDialogState(() {
+                        isUpdating = true;
+                        errorMsg = '';
+                      });
+
+                      try {
+                        if (FirebaseAuth.instance.currentUser?.uid !=
+                            user.uid) {
+                          throw FirebaseAuthException(code: 'user-mismatch');
+                        }
+                        if (linkPassword) {
+                          await AuthService().linkGoogleAccountPassword(
+                            user,
+                            newPassController.text,
+                            resolveChallenge: (challenge) {
+                              if (!dialogContext.mounted) return Future.value();
+                              return TwoFactorVerificationScreen
+                                  .resolveProviderChallenge(
+                                      dialogContext, challenge);
+                            },
+                          );
+                        } else {
+                          final cred = EmailAuthProvider.credential(
+                            email: user.email!,
+                            password: currentPassController.text,
+                          );
+                          try {
+                            await user.reauthenticateWithCredential(cred);
+                          } on FirebaseAuthMultiFactorException catch (challenge) {
+                            if (!dialogContext.mounted) return;
+                            final verified = await TwoFactorVerificationScreen
+                                .resolveProviderChallenge(
+                                    dialogContext, challenge);
+                            if (verified == null) {
+                              throw FirebaseAuthException(
+                                  code: 'popup-closed-by-user');
+                            }
+                            if (verified.uid != user.uid) {
+                              throw FirebaseAuthException(
+                                  code: 'user-mismatch');
+                            }
+                          }
+                          if (FirebaseAuth.instance.currentUser?.uid !=
+                              user.uid) {
+                            throw FirebaseAuthException(code: 'user-mismatch');
+                          }
+                          await user.updatePassword(newPassController.text);
+                        }
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext, true);
+                        }
+                      } on FirebaseAuthException catch (e) {
+                        if (!dialogContext.mounted) return;
+                        setDialogState(() {
+                          isUpdating = false;
+                          errorMsg = switch (e.code) {
+                            'credential-already-in-use' ||
+                            'email-already-in-use' =>
+                              'This email already belongs to another Firebase account.',
+                            'user-mismatch' =>
+                              'Use the Google account linked to this profile.',
+                            'popup-closed-by-user' ||
+                            'cancelled-popup-request' =>
+                              'Verification was cancelled. Try again.',
+                            'requires-recent-login' =>
+                              'Sign in again and retry.',
+                            'weak-password' => 'Choose a stronger password.',
+                            _ =>
+                              'Could not save the password. Check your credentials and try again.',
+                          };
+                        });
+                      } catch (_) {
+                        if (!dialogContext.mounted) return;
+                        setDialogState(() {
+                          isUpdating = false;
+                          errorMsg = 'Could not save the password. Try again.';
+                        });
+                      }
+                    },
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed:
+                    isUpdating ? null : () => Navigator.pop(dialogContext),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Colors.white54)),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child:
-                  const Text('Cancel', style: TextStyle(color: Colors.white54)),
-            ),
-          ],
         ),
+      ),
+    );
+    if (saved != true || !mounted || !context.mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(linkPassword
+            ? 'Login password linked. You can now use it to sign in on Expo Go.'
+            : 'Account password updated.'),
+        backgroundColor: Colors.greenAccent,
       ),
     );
   }
@@ -926,14 +982,14 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
 
                       for (var doc in docs) {
                         final data = doc.data();
-                        final String name = data['name'] ?? 'file';
-                        final bool encrypted = data['encrypted'] ?? true;
+                        final name = vaultFileName(data, fallback: 'file');
+                        final legacyCbc = isLegacyPasswordCbcFile(data);
                         final String? downloadUrl =
                             data['downloadUrl'] as String?;
                         final String? salt = data['salt'] as String?;
                         final String? iv = data['iv'] as String?;
 
-                        if (encrypted && downloadUrl != null && salt != null) {
+                        if (legacyCbc && downloadUrl != null && salt != null) {
                           setDialogState(() {
                             statusMsg = 'Downloading $name...';
                           });
@@ -1231,14 +1287,14 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
 
                       for (var doc in docs) {
                         final data = doc.data();
-                        final String name = data['name'] ?? 'file';
-                        final bool encrypted = data['encrypted'] ?? true;
+                        final name = vaultFileName(data, fallback: 'file');
+                        final legacyCbc = isLegacyPasswordCbcFile(data);
                         final String? downloadUrl =
                             data['downloadUrl'] as String?;
                         final String? salt = data['salt'] as String?;
                         final String? iv = data['iv'] as String?;
 
-                        if (encrypted && downloadUrl != null && salt != null) {
+                        if (legacyCbc && downloadUrl != null && salt != null) {
                           setDialogState(() {
                             statusMsg = 'Processing $name...';
                           });
@@ -1481,16 +1537,23 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen>
                           padding: EdgeInsets.symmetric(vertical: 8.0),
                           child: Divider(color: Colors.white12),
                         ),
+                        if (_hasPasswordProvider(FirebaseAuth.instance.currentUser) ||
+                            _canLinkPassword(FirebaseAuth.instance.currentUser))
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Change Account Password',
-                              style: TextStyle(
+                          title: Text(
+                              _hasPasswordProvider(FirebaseAuth.instance.currentUser)
+                                  ? 'Change Account Password'
+                                  : 'Set Cryptaf Login Password',
+                              style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w600,
                                   fontSize: 16)),
-                          subtitle: const Text(
-                              'Update your master login password',
-                              style: TextStyle(
+                          subtitle: Text(
+                              _hasPasswordProvider(FirebaseAuth.instance.currentUser)
+                                  ? 'Update your account password'
+                                  : 'Add a password sign-in for Expo Go',
+                              style: const TextStyle(
                                   color: Colors.white54, fontSize: 13)),
                           trailing: const Icon(Icons.chevron_right,
                               color: Colors.white54),

@@ -3,6 +3,22 @@ import 'package:otp/otp.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 
 class TOTPService {
+  static bool requiresLegacyTotp(Map<String, dynamic>? profile) {
+    if (profile == null) {
+      throw StateError('Your account security settings are unavailable.');
+    }
+    final enabled = profile['twoFactorEnabled'];
+    if (enabled == false ||
+        (!profile.containsKey('twoFactorEnabled') &&
+            !profile.containsKey('totpSecret'))) {
+      return false;
+    }
+    if (enabled != true) {
+      throw const FormatException('Your authenticator setup is unavailable.');
+    }
+    return true;
+  }
+
   String openLegacySeed(String ciphertext, String legacyKey) {
     final seed = PersonalVaultCryptoHelper().decryptField(
       legacyCiphertext: ciphertext,

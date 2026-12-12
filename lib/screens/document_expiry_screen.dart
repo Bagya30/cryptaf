@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
@@ -162,6 +163,7 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
         'title': titleController.text.trim(),
         'type': typeController.text,
         'expiryDate': Timestamp.fromDate(selectedDate!),
+        'expiryDateIso': selectedDate!.toIso8601String().substring(0, 10),
         'alertSent': false,
       });
       if (mounted) {
@@ -172,8 +174,8 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
   }
 
   Future<void> _checkAndSendAlert(
-      String docId, Map<String, dynamic> data, int daysRemaining) async {
-    final alertSent = data['alertSent'] ?? false;
+      String docId, Map<String, dynamic> data, DateTime date, int daysRemaining) async {
+    final alertSent = data['alertSent'] == true;
     if (daysRemaining <= 30 &&
         daysRemaining > 0 &&
         !alertSent &&
@@ -182,7 +184,7 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
       final user = FirebaseAuth.instance.currentUser;
       if (user != null && user.email != null) {
         try {
-          await http.post(
+          final response = await http.post(
             Uri.parse('https://api.emailjs.com/api/v1.0/email/send'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({
@@ -195,10 +197,12 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
                 'to_email': user.email,
                 'subject': 'Action Required: Document Expiring Soon',
                 'message':
-                    'Your document "${data['title']}" is expiring in $daysRemaining days on ${DateFormat('MMM dd, yyyy').format((data['expiryDate'] as Timestamp).toDate())}. Please review your vault.',
+                    'Your document "${expiryTitle(data)}" is expiring in $daysRemaining days on ${DateFormat('MMM dd, yyyy').format(date)}. Please review your vault.',
               }
             }),
           );
+          if (response.statusCode < 200 || response.statusCode >= 300) return;
+
           // Mark as alert sent
           await FirebaseFirestore.instance
               .collection('users')
@@ -254,27 +258,28 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
               );
             }
 
-            final docs = snapshot.data!.docs;
+            final docs = [...snapshot.data!.docs]..sort((a, b) {
+              final first = expiryDay(a.data() as Map<String, dynamic>);
+              final second = expiryDay(b.data() as Map<String, dynamic>);
+              if (first == null) return second == null ? a.id.compareTo(b.id) : 1;
+              if (second == null) return -1;
+              final comparison = first.compareTo(second);
+              return comparison == 0 ? a.id.compareTo(b.id) : comparison;
+            });
             final now = DateTime.now();
-            final today = DateTime(now.year, now.month, now.day);
+            final today = DateTime.utc(now.year, now.month, now.day);
 
-            List<QueryDocumentSnapshot> activeDocs = [];
-            List<QueryDocumentSnapshot> expiredDocs = [];
-
-            for (var doc in docs) {
+            final activeDocs = <QueryDocumentSnapshot>[];
+            final expiredDocs = <QueryDocumentSnapshot>[];
+            for (final doc in docs) {
               final data = doc.data() as Map<String, dynamic>;
-              final ts = data['expiryDate'] as Timestamp?;
-              if (ts != null) {
-                final date = ts.toDate();
-                final expDate = DateTime(date.year, date.month, date.day);
-                if (expDate.isBefore(today)) {
-                  expiredDocs.add(doc);
-                } else {
-                  activeDocs.add(doc);
-
-                  // Check and trigger alert asynchronously
-                  final days = expDate.difference(today).inDays;
-                  _checkAndSendAlert(doc.id, data, days);
+              final date = expiryDay(data);
+              if (date != null && date.isBefore(today)) {
+                expiredDocs.add(doc);
+              } else {
+                activeDocs.add(doc);
+                if (date != null) {
+                  _checkAndSendAlert(doc.id, data, date, date.difference(today).inDays);
                 }
               }
             }
@@ -316,24 +321,19 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
 
   Widget _buildDocCard(QueryDocumentSnapshot doc, bool isExpired) {
     final data = doc.data() as Map<String, dynamic>;
-    final title = data['title'] ?? 'Document';
-    final type = data['type'] ?? 'Other';
-    final ts = data['expiryDate'] as Timestamp?;
-    DateTime? date;
-    int daysRemaining = 0;
-
-    if (ts != null) {
-      date = ts.toDate();
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-      final expDate = DateTime(date.year, date.month, date.day);
-      daysRemaining = expDate.difference(today).inDays;
-    }
+    final title = expiryTitle(data);
+    final type = expiryType(data);
+    final date = expiryDay(data);
+    final now = DateTime.now();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final daysRemaining = date?.difference(today).inDays ?? 0;
 
     Color statusColor = Colors.white54;
     String statusText = '';
 
-    if (isExpired) {
+    if (date == null) {
+      statusText = 'Expiry date unavailable';
+    } else if (isExpired) {
       statusColor = Colors.redAccent;
       statusText = 'Expired';
     } else {

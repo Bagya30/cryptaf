@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
@@ -214,6 +215,7 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                             .doc(uid)
                             .collection('passwords')
                             .add({
+                          'schemaVersion': 2,
                           'website': websiteCtrl.text.trim(),
                           'username': usernameCtrl.text.trim(),
                           'encryptedPassword': v2Env,
@@ -476,7 +478,7 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                   final doc = docs[index];
                   final data = doc.data() as Map<String, dynamic>;
                   final docId = doc.id;
-                  final website = data['website'] ?? 'Unknown';
+                  final website = passwordWebsite(data);
                   final username = data['username'] ?? '';
                   final isRevealed = _revealedPasswords.contains(docId);
                   final displayPass = isRevealed

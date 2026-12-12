@@ -20,6 +20,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/screens/email_verification_screen.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/totp_service.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -61,34 +62,29 @@ class LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
     User? user;
     try {
-      user = await _auth.signInWithGoogle();
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          error = 'Google Sign-In error: $e';
-        });
+      UserCredential? credential;
+      try {
+        credential = await _auth.signInWithGoogle();
+        user = credential?.user;
+      } on FirebaseAuthMultiFactorException catch (error) {
+        if (!mounted) return;
+        user = await TwoFactorVerificationScreen.resolveProviderChallenge(context, error);
       }
-      return;
-    }
-
-    if (user == null) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          error = 'Google Sign-In canceled or failed.';
-        });
+      if (user == null) {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            error = 'Google Sign-In was cancelled.';
+          });
+        }
+        return;
       }
-      return;
-    }
-
-    try {
-      // Check if user document already exists in Firestore
+      final uid = user.uid;
       final doc = await FirebaseFirestore.instance
           .collection('users')
-          .doc(user.uid)
-          .get();
-      if (!doc.exists) {
+          .doc(uid)
+          .get(const GetOptions(source: Source.server));
+      if (!doc.exists && credential?.additionalUserInfo?.isNewUser == true) {
         // First time Google Signup: generate recovery key
         final crypto = CryptoService();
         final recoveryKey = crypto.generate24WordRecoveryKey();
@@ -160,7 +156,7 @@ class LoginScreenState extends State<LoginScreen> {
                 TextButton(
                   onPressed: () async {
                     Navigator.pop(context); // close dialog
-                    await _navigateAfterGoogleSignIn(user!);
+                    await _finishSignIn(user!, recordLogin: false);
                   },
                   child: const Text('I Have Saved It Securely',
                       style: TextStyle(
@@ -173,60 +169,76 @@ class LoginScreenState extends State<LoginScreen> {
         }
       } else {
         if (mounted) {
-          setState(() => _isLoading = false);
-          await _navigateAfterGoogleSignIn(user);
+          await _finishSignIn(user, recordLogin: false);
         }
       }
-    } catch (e) {
+    } catch (_) {
+      if (user != null && FirebaseAuth.instance.currentUser?.uid == user.uid) {
+        await _auth.signOut();
+      }
       if (mounted) {
         setState(() {
           _isLoading = false;
-          error = 'Firestore Init error: $e';
+          error = 'Could not complete Google sign-in. Try again.';
         });
       }
     }
   }
 
-  bool _requiresLegacyTotp(Map<String, dynamic>? profile) =>
-      profile?.containsKey('twoFactorEnabled') == true &&
-      profile?['twoFactorEnabled'] != false;
-
-  Future<void> _navigateAfterGoogleSignIn(User user) async {
-    if (user.emailVerified) {
-      try {
-        final profile = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(user.uid)
-            .get(const GetOptions(source: Source.server));
-        if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) return;
-        final data = profile.data();
-        if (_requiresLegacyTotp(data)) {
-          final secret = data?['totpSecret'];
-          await _handlePostLogin(user.uid, user.email ?? '', true,
-              secret is String ? secret : null);
-          return;
-        }
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const DashboardScreen()),
-          (route) => false,
-        );
-      } catch (_) {
-        if (FirebaseAuth.instance.currentUser?.uid == user.uid) {
-          await FirebaseAuth.instance.signOut();
-        }
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-            error = 'Could not verify your sign-in settings. Try again when online.';
-          });
-        }
-      }
-    } else {
+  Future<void> _finishSignIn(User user, {required bool recordLogin}) async {
+    final uid = user.uid;
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+    if (!user.emailVerified) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
             builder: (_) => EmailVerificationScreen(email: user.email ?? '')),
         (route) => false,
       );
+      return;
+    }
+
+    try {
+      final seed = await _auth.readLegacyTotpSeed(user);
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+      if (seed != null) {
+        final verified = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (context) => TwoFactorVerificationScreen(
+              verify: (code) async =>
+                  FirebaseAuth.instance.currentUser?.uid == uid &&
+                  TOTPService().verifyTOTP(seed, code),
+              onVerified: () => Navigator.pop(context, true),
+              onCancel: () => Navigator.pop(context, false),
+            ),
+          ),
+        );
+        if (verified != true) {
+          if (FirebaseAuth.instance.currentUser?.uid == uid) {
+            await _auth.signOut();
+          }
+          if (mounted) setState(() => _isLoading = false);
+          return;
+        }
+      }
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+      if (recordLogin) {
+        final email = user.email ?? '';
+        _sendLoginAlertEmail(email);
+        await _handlePostLogin(uid, email, usedLegacyTotp: seed != null);
+      } else {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const DashboardScreen()),
+          (route) => false,
+        );
+      }
+    } catch (_) {
+      if (FirebaseAuth.instance.currentUser?.uid == uid) await _auth.signOut();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          error = 'Could not verify your account security settings. Try again when online or contact support.';
+        });
+      }
     }
   }
 
@@ -338,18 +350,7 @@ class LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handlePostLogin(String uid, String userEmail,
-      bool twoFactorEnabled, String? encryptedSecret) async {
-    if (twoFactorEnabled && (encryptedSecret == null || encryptedSecret.isEmpty)) {
-      await FirebaseAuth.instance.signOut();
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          error = 'Your authenticator setup is unavailable. Contact support to recover access.';
-        });
-      }
-      return;
-    }
-
+      {required bool usedLegacyTotp}) async {
     String ipAddress = 'Unknown IP';
     try {
       final res = await http
@@ -365,6 +366,7 @@ class LoginScreenState extends State<LoginScreen> {
     const String deviceInfo =
         kIsWeb ? 'Web Browser (Flutter Web)' : 'Mobile Client';
 
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
     final userDocRef = FirebaseFirestore.instance.collection('users').doc(uid);
     final userDoc = await userDocRef.get();
     final data = userDoc.data() ?? {};
@@ -388,6 +390,7 @@ class LoginScreenState extends State<LoginScreen> {
       'loginTime': Timestamp.now(),
     };
 
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
     await userDocRef.set({
       'lastIp': ipAddress,
       'forceLogoutAll': false,
@@ -395,46 +398,29 @@ class LoginScreenState extends State<LoginScreen> {
     }, SetOptions(merge: true));
 
     final FirestoreService firestore = FirestoreService();
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
     await firestore.logActivity(
-        type: 'login',
+        type: usedLegacyTotp ? 'login_2fa' : 'login',
         details: 'User logged in',
         ipAddress: ipAddress,
         deviceInfo: deviceInfo);
 
-    if (twoFactorEnabled && encryptedSecret != null) {
-      if (mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) =>
-                TwoFactorVerificationScreen(encryptedSecret: encryptedSecret),
-          ),
-        );
-      }
-    } else {
-      if (!mounted) return;
-      NotificationService().sendNotification(
-        title: 'Security Alert',
-        body: 'ðŸ” New login to your Cryptaf account detected.',
-        context: context,
-      );
-      final setupProgress = await firestore.getOrVerifySetupProgress();
-      final completed = setupProgress.values.where((v) => v).length == 4;
-      if (mounted) {
-        if (completed) {
-          if (!mounted) return;
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const DashboardScreen()),
-          );
-        } else {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const SetupWizardScreen()),
-          );
-        }
-      }
-    }
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+    NotificationService().sendNotification(
+      title: 'Security Alert',
+      body: 'New login to your Cryptaf account detected.',
+      context: context,
+    );
+    final setupProgress = await firestore.getOrVerifySetupProgress();
+    final completed =
+        setupProgress.values.where((v) => v).length == (usedLegacyTotp ? 5 : 4);
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => completed ? const DashboardScreen() : const SetupWizardScreen(),
+      ),
+    );
   }
 
   @override
@@ -625,19 +611,19 @@ class LoginScreenState extends State<LoginScreen> {
 
                                   // Duress password pre-auth check removed - conflicts with Firestore's all-or-nothing document read rules under our auth-required security model. Requires a separate Firebase Auth decoy identity design to implement safely. See 2026-08-21 investigation.
 
-                                  dynamic result;
+                                  User? result;
                                   try {
-                                    result =
-                                        await _auth.signInWithEmailAndPassword(
-                                            email, password);
-                                  } catch (e) {
-                                    if (mounted) {
-                                      setState(() {
-                                        error = 'Authentication failed: $e';
-                                        _isLoading = false;
-                                      });
+                                    result = await _auth.signInWithEmailAndPassword(
+                                      email, password,
+                                    );
+                                  } on FirebaseAuthMultiFactorException catch (challenge) {
+                                    if (!context.mounted) return;
+                                    result = await TwoFactorVerificationScreen
+                                        .resolveProviderChallenge(context, challenge);
+                                    if (result == null) {
+                                      if (mounted) setState(() => _isLoading = false);
+                                      return;
                                     }
-                                    return;
                                   }
 
                                   if (mounted) {
@@ -697,22 +683,7 @@ class LoginScreenState extends State<LoginScreen> {
                                             'Error clearing login attempts: $e');
                                       }
 
-                                      setState(() => _isLoading = false);
-                                      _sendLoginAlertEmail(email);
-
-                                      final doc = await FirebaseFirestore
-                                          .instance
-                                          .collection('users')
-                                          .doc(result.uid)
-                                          .get();
-                                      final data = doc.data();
-                                      final twoFactorEnabled = _requiresLegacyTotp(data);
-                                      final secret = data?['totpSecret'];
-                                      final String? encryptedSecret =
-                                          secret is String ? secret : null;
-
-                                      await _handlePostLogin(result.uid, email,
-                                          twoFactorEnabled, encryptedSecret);
+                                      await _finishSignIn(result, recordLogin: true);
                                     }
                                   }
                                 } catch (e) {
@@ -850,9 +821,10 @@ class LoginScreenState extends State<LoginScreen> {
           ),
           TextButton(
             onPressed: () async {
-              if (resetEmailController.text.isNotEmpty) {
+              final resetEmail = resetEmailController.text.trim();
+              if (resetEmail.isNotEmpty) {
                 try {
-                  await _auth.sendPasswordResetEmail(resetEmailController.text);
+                  await _auth.sendPasswordResetEmail(resetEmail);
                   if (!mounted) return;
                   // ignore: use_build_context_synchronously
                   Navigator.pop(context);
@@ -861,7 +833,7 @@ class LoginScreenState extends State<LoginScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                          'Password reset email sent to ${resetEmailController.text}'),
+                          'If an email/password account exists for $resetEmail, a password reset link has been sent. Google-only accounts can set a login password in Security Settings.'),
                       backgroundColor: const Color(0xFFC9A84C),
                     ),
                   );

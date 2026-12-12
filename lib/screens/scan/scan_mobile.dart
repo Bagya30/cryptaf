@@ -1,10 +1,9 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
-import '../../services/cloudinary_service.dart';
-import '../../services/firestore_service.dart';
-import '../../services/crypto_service.dart';
+import '../../services/vault_upload_service.dart';
 import '../../widgets/solid_button.dart';
+import '../../widgets/user_vault_unlock.dart';
 
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
@@ -68,8 +67,6 @@ class ScanScreenState extends State<ScanScreen> {
   }
 
   void _showCategorySelection() {
-    final TextEditingController passwordController = TextEditingController();
-    bool obscureScanPass = true;
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF141414),
@@ -117,127 +114,41 @@ class ScanScreenState extends State<ScanScreen> {
                       }
                     },
                   ),
-                  const SizedBox(height: 16),
-                  const Text('Vault Password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: passwordController,
-                    obscureText: obscureScanPass,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      hintText: 'Enter vault password',
-                      hintStyle: const TextStyle(color: Colors.white38),
-                      filled: true,
-                      fillColor: Colors.white.withOpacity(0.05),
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          obscureScanPass ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                          color: const Color(0xFFC9A84C),
-                          size: 20,
-                        ),
-                        onPressed: () => setModalState(() => obscureScanPass = !obscureScanPass),
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: const Color(0xFFC9A84C).withOpacity(0.4)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: const Color(0xFFC9A84C).withOpacity(0.4)),
-                      ),
-                    ),
-                  ),
                   const SizedBox(height: 24),
                   SolidButton(
                     text: _isProcessing ? 'Saving...' : 'Save to Vault',
                     isLoading: _isProcessing,
                     onPressed: () async {
-                      if (passwordController.text.isEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Please enter your vault password'), backgroundColor: Colors.redAccent),
-                        );
-                        return;
-                      }
                       if (_isProcessing) return;
-                      setModalState(() {
-                        _isProcessing = true;
-                      });
-                      setState(() {
-                        _isProcessing = true;
-                      });
-
+                      setModalState(() => _isProcessing = true);
+                      setState(() => _isProcessing = true);
                       try {
-                        final CryptoService crypto = CryptoService();
-                        final isValid = await crypto.verifyVaultPassword(passwordController.text);
-                        if (!isValid) {
-                          if (mounted) {
-                            setModalState(() => _isProcessing = false);
-                            setState(() => _isProcessing = false);
-                            // ignore: use_build_context_synchronously
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Incorrect vault password'), backgroundColor: Colors.redAccent),
-                            );
-                          }
-                          return;
-                        }
-
-                        final salt = crypto.generateSalt();
-                        final key = crypto.deriveKey(passwordController.text, salt);
-                        final encResult = crypto.encryptFile(_capturedBytes!, key, ivBase64: null);
-
-                        final String fileName = 'Scan_${DateTime.now().millisecondsSinceEpoch}.jpg.enc';
-                        final url = await CloudinaryService().uploadFile(fileName, encResult.encryptedBytes, resourceType: 'raw');
-
-                        if (url != null) {
-                          await FirestoreService().uploadFileRecord(
-                            fileName,
-                            'image/jpeg',
-                            true,
-                            downloadUrl: url,
-                            sizeBytes: encResult.encryptedBytes.length,
-                            category: _selectedCategory,
-                            salt: salt,
-                            iv: encResult.iv,
-                          );
-
-                          if (mounted) {
-                            // ignore: use_build_context_synchronously
-                            Navigator.pop(ctx); // pop modal
-                            if (!mounted) return;
-                            // ignore: use_build_context_synchronously
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Document scanned and saved to vault!'),
-                                backgroundColor: Colors.green,
-                              ),
-                            );
-                            if (!mounted) return;
-                            // ignore: use_build_context_synchronously
-                            Navigator.pop(context); // pop scan screen
-                          }
-                        } else {
-                          if (mounted) {
-                            if (!mounted) return;
-                            // ignore: use_build_context_synchronously
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Upload failed. Please try again.'),
-                                backgroundColor: Colors.red,
-                              ),
-                            );
-                          }
-                        }
+                        final credentials = await unlockVaultForFileUpload(context);
+                        if (!mounted || !ctx.mounted || credentials == null) return;
+                        final fileName = 'Scan_${DateTime.now().millisecondsSinceEpoch}.jpg';
+                        await VaultUploadService().processAndUploadFile(
+                          fileBytes: _capturedBytes!,
+                          originalFileName: fileName,
+                          isEncrypted: true,
+                          category: _selectedCategory,
+                          ownerUid: credentials.uid,
+                          ownerRootDEKBase64: credentials.key,
+                          fileTypeOverride: 'image/jpeg',
+                        );
+                        if (!mounted || !ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          const SnackBar(content: Text('Document scanned and saved to vault!')),
+                        );
+                        Navigator.pop(this.context);
                       } catch (e) {
-                        debugPrint('Save error: $e');
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          SnackBar(content: Text('Upload failed: $e')),
+                        );
                       } finally {
-                        if (mounted) {
-                          setModalState(() {
-                            _isProcessing = false;
-                          });
-                          setState(() {
-                            _isProcessing = false;
-                          });
-                        }
+                        if (mounted) setState(() => _isProcessing = false);
+                        if (ctx.mounted) setModalState(() {});
                       }
                     },
                   ),

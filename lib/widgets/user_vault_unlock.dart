@@ -4,7 +4,16 @@ import 'package:cryptaf/services/user_root_key_access.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-Future<String?> unlockUserVault(BuildContext context, String uid) async {
+Future<({String uid, String key})?> unlockVaultForFileUpload(
+    BuildContext context) async {
+  final uid = FirebaseAuth.instance.currentUser?.uid;
+  if (uid == null) return null;
+  final key = await unlockUserVault(context, uid);
+  return key == null ? null : (uid: uid, key: key);
+}
+
+Future<String?> unlockUserVault(BuildContext context, String uid,
+    {bool allowEnrollment = true}) async {
   if (FirebaseAuth.instance.currentUser?.uid != uid) return null;
   final unlocked = UserRootKeySession.getUnlockedKey(uid);
   if (unlocked != null) return unlocked;
@@ -23,6 +32,12 @@ Future<String?> unlockUserVault(BuildContext context, String uid) async {
     final existing = snapshot.data();
     if (snapshot.exists && existing == null) {
       throw StateError('Missing data in the existing vault key bundle.');
+    }
+    if (!snapshot.exists && !allowEnrollment) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('The key for this file is unavailable.')),
+      );
+      return null;
     }
     final phrase =
         snapshot.exists ? null : UserKeyService().generateRecoveryPhrase();

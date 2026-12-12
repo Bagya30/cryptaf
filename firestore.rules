@@ -13,25 +13,45 @@ service cloud.firestore {
       allow list, write: if request.auth != null && request.auth.uid == userId;
     }
     
-    match /users/{userId}/nominees/{nomineeEmail} {
-      allow read: if request.auth != null && (
-        request.auth.uid == userId ||
-        (request.auth.token.email == nomineeEmail && request.auth.token.email_verified == true)
-      );
-      allow create, delete: if request.auth != null && request.auth.uid == userId;
-      // Nominees can only set their own UID and nothing else
-      allow update: if request.auth != null && (
-        request.auth.uid == userId || 
-        (request.auth.token.email == nomineeEmail && 
-         request.auth.token.email_verified == true &&
-         resource.data.uid == null && 
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid']) &&
-         request.resource.data.uid == request.auth.uid)
-      );
+    function nomineeEmailProof(email) {
+      return request.auth != null && request.auth.token.email_verified == true &&
+        request.auth.token.email == email && trustedVaultSession(request.auth.uid);
     }
-    
+
+    match /users/{userId}/nominees/{nomineeEmail} {
+      allow read: if trustedVaultSession(userId) || nomineeEmailProof(nomineeEmail);
+      allow create: if trustedVaultSession(userId) &&
+        request.resource.data.get('email', '') == nomineeEmail &&
+        request.resource.data.get('uid', null) == null &&
+        request.resource.data.get('verified', false) == false &&
+        request.resource.data.get('emailVerified', false) == false &&
+        request.resource.data.get('migratedToCanonical', false) == false;
+      allow delete: if trustedVaultSession(userId);
+      allow update: if
+        (trustedVaultSession(userId) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'email', 'verified', 'emailVerified', 'migratedToCanonical', 'addedAt'
+          ]) &&
+          (request.resource.data.get('uid', null) == resource.data.get('uid', null) ||
+            request.resource.data.get('uid', null) == null)) ||
+        (nomineeEmailProof(nomineeEmail) &&
+          resource.data.get('migratedToCanonical', false) == false &&
+          resource.data.get('uid', null) == null &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid']) &&
+          request.resource.data.get('uid', null) == request.auth.uid);
+    }
+
     function owner(uid) {
       return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Authority comes from Firebase Authentication and a server-written policy.
+    // Existing legacy accounts require a verified enrollment before activation.
+    function trustedVaultSession(uid) {
+      let policy = /databases/$(database)/documents/users/$(uid)/privateInheritanceKeys/cutoverPolicy;
+      return request.auth != null && request.auth.uid == uid &&
+        (!exists(policy) || get(policy).data.get('enforceProviderMfa', false) != true ||
+          request.auth.token.get('firebase', {}).get('sign_in_second_factor', '') == 'totp');
     }
 
     function cutoverAllows(uid, capability) {
@@ -66,12 +86,12 @@ service cloud.firestore {
     }
 
     match /users/{ownerUid}/privateInheritanceKeys/{docId} {
-      allow read: if owner(ownerUid);
-      allow create: if owner(ownerUid) && docId != 'cutoverPolicy' &&
+      allow read: if owner(ownerUid) && (docId == 'cutoverPolicy' || trustedVaultSession(ownerUid));
+      allow create: if trustedVaultSession(ownerUid) && docId != 'cutoverPolicy' &&
         (docId != 'rootBundle' || validRootBundle(request.resource.data));
-      allow update: if owner(ownerUid) && docId != 'cutoverPolicy' &&
+      allow update: if trustedVaultSession(ownerUid) && docId != 'cutoverPolicy' &&
         (docId != 'rootBundle' || validRootCredentialUpdate(ownerUid));
-      allow delete: if owner(ownerUid) && !(docId in ['cutoverPolicy', 'rootBundle']);
+      allow delete: if trustedVaultSession(ownerUid) && !(docId in ['cutoverPolicy', 'rootBundle']);
     }
 
     match /users/{userId}/notificationOutbox/{outboxId} {
@@ -98,37 +118,55 @@ service cloud.firestore {
 
     function isActiveNominee(userId) {
       let nom = get(/databases/$(database)/documents/users/$(userId)/nominees/$(request.auth.token.email)).data;
-      return nom.uid == request.auth.uid && nom.get('migratedToCanonical', false) != true;
+      return trustedVaultSession(request.auth.uid) && nom.uid == request.auth.uid && nom.get('migratedToCanonical', false) != true;
+    }
+
+    function explicitEmergencyAction(previous) {
+      let next = request.resource.data;
+      let action = next.get('emergencyAction', '');
+      let wasEnabled = previous.get('emergencyEnabled', false);
+      return next.get('emergencySchemaVersion', 0) == 2 &&
+        next.get('emergencyActionAt', null) == request.time &&
+        next.diff(previous).affectedKeys().hasOnly([
+          'emergencySchemaVersion', 'emergencyAction', 'emergencyActionAt',
+          'emergencyEnabled', 'emergencyStatus', 'emergencyDurationHours',
+          'emergencyResetAt', 'emergencyDeadline'
+        ]) && (
+          ((action == 'arm' && wasEnabled != true ||
+            action == 'checkIn' && wasEnabled == true) &&
+            next.get('emergencyEnabled', false) == true &&
+            next.get('emergencyStatus', '') == 'active' &&
+            next.get('emergencyResetAt', null) == request.time &&
+            !next.keys().hasAny(['emergencyDeadline']) &&
+            isValidEmergencyDuration(next.get('emergencyDurationHours', null))) ||
+          (action == 'disarm' &&
+            next.get('emergencyEnabled', true) == false &&
+            next.get('emergencyStatus', '') == 'disabled' &&
+            !next.keys().hasAny(['emergencyResetAt', 'emergencyDeadline']) &&
+            (!next.keys().hasAny(['emergencyDurationHours']) ||
+              isValidEmergencyDuration(next.get('emergencyDurationHours', null)) ||
+              next.get('emergencyDurationHours', null) ==
+                previous.get('emergencyDurationHours', null))) ||
+          (action == 'duration' &&
+            isValidEmergencyDuration(next.get('emergencyDurationHours', null)) &&
+            next.get('emergencyEnabled', false) == wasEnabled &&
+            next.get('emergencyStatus', 'disabled') == previous.get('emergencyStatus', 'disabled') &&
+            next.get('emergencyResetAt', null) == previous.get('emergencyResetAt', null) &&
+            next.get('emergencyDeadline', null) == previous.get('emergencyDeadline', null))
+        );
     }
 
     match /users/{userId}/publicMeta/{document=**} {
-      allow read: if request.auth != null && (
-        request.auth.uid == userId || 
-        (
-          request.auth.token.email_verified == true &&
-          isActiveNominee(userId)
-        )
-      );
-      allow write: if request.auth != null && request.auth.uid == userId
-          && !('emergencyDeadline' in request.resource.data)
-          && (
-            (
-              request.resource.data.get('emergencyEnabled', false) == true &&
-              request.resource.data.get('emergencyStatus', null) == 'active' &&
-              request.resource.data.get('emergencyResetAt', null) == request.time &&
-              isValidEmergencyDuration(request.resource.data.get('emergencyDurationHours', null))
-            ) || (
-              request.resource.data.get('emergencyEnabled', false) == false &&
-              request.resource.data.get('emergencyStatus', 'disabled') == 'disabled' &&
-              !('emergencyResetAt' in request.resource.data) &&
-              (
-                !('emergencyDurationHours' in request.resource.data) ||
-                isValidEmergencyDuration(request.resource.data.emergencyDurationHours)
-              )
-            )
-          );
+      allow read: if owner(userId) ||
+        (request.auth != null && request.auth.token.email_verified == true &&
+          isActiveNominee(userId));
     }
-    
+
+    match /users/{userId}/publicMeta/info {
+      allow create: if trustedVaultSession(userId) && explicitEmergencyAction({});
+      allow update: if trustedVaultSession(userId) && explicitEmergencyAction(resource.data);
+    }
+
     function nonEmptyString(value, maximum) {
       return value is string && value.size() > 0 && value.size() <= maximum;
     }
@@ -176,7 +214,7 @@ service cloud.firestore {
     match /users/{userId}/files/{fileId} {
       // Existing nominee queries filter by the inheritance flag. File envelope
       // validation therefore lives on writes, including updates.
-      allow read: if (request.auth != null && request.auth.uid == userId) ||
+      allow read: if trustedVaultSession(userId) ||
                   (
                     request.auth != null &&
                     request.auth.token.email_verified == true &&
@@ -185,9 +223,9 @@ service cloud.firestore {
                     effectiveDeadlinePassed(get(/databases/$(database)/documents/users/$(userId)/publicMeta/info).data) &&
                     isActiveNominee(userId)
                   );
-      allow create: if request.auth != null && request.auth.uid == userId &&
+      allow create: if trustedVaultSession(userId) &&
         isValidFileMetadata(request.resource.data);
-      allow update: if request.auth != null && request.auth.uid == userId && (
+      allow update: if trustedVaultSession(userId) && (
         (
           resource.data.get('isInheritable', false) == true &&
           preservedLegacyEncryption(request.resource.data, resource.data) &&
@@ -200,7 +238,7 @@ service cloud.firestore {
           )
         )
       );
-      allow delete: if request.auth != null && request.auth.uid == userId;
+      allow delete: if trustedVaultSession(userId);
     }
 
     function canonicalPin(data) {
@@ -247,43 +285,43 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
     match /users/{userId}/notes/{document=**} {
-      allow read, delete: if owner(userId);
-      allow create: if owner(userId) &&
+      allow read, delete: if trustedVaultSession(userId);
+      allow create: if trustedVaultSession(userId) &&
         ((request.resource.data.get('cryptoVersion', 1) == 1 &&
           !cutoverAllows(userId, 'migratePersonalRecords')) ||
           validPersonalV2(request.resource.data, 'encryptedTitle'));
-      allow update: if owner(userId) && personalUpdateAllowed(userId, 'encryptedTitle');
+      allow update: if trustedVaultSession(userId) && personalUpdateAllowed(userId, 'encryptedTitle');
     }
     match /users/{userId}/digital_will/{document=**} {
-      allow read, delete: if owner(userId);
-      allow create: if owner(userId) &&
+      allow read, delete: if trustedVaultSession(userId);
+      allow create: if trustedVaultSession(userId) &&
         ((request.resource.data.get('cryptoVersion', 1) == 1 &&
           !cutoverAllows(userId, 'migratePersonalRecords')) ||
           validPersonalV2(request.resource.data, 'encryptedContent'));
-      allow update: if owner(userId) && personalUpdateAllowed(userId, 'encryptedContent');
+      allow update: if trustedVaultSession(userId) && personalUpdateAllowed(userId, 'encryptedContent');
     }
     match /users/{userId}/expiry_docs/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
     match /users/{userId}/nominee_otps/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if false;
     }
     match /users/{userId}/notifications/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
     match /users/{userId}/pendingOTPs/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if false;
     }
     match /users/{userId}/passwords/{document=**} {
-      allow read, delete: if owner(userId);
-      allow create: if owner(userId) &&
+      allow read, delete: if trustedVaultSession(userId);
+      allow create: if trustedVaultSession(userId) &&
         ((request.resource.data.get('cryptoVersion', 1) == 1 &&
           !cutoverAllows(userId, 'migratePersonalRecords')) ||
           validPersonalV2(request.resource.data, 'encryptedPassword'));
-      allow update: if owner(userId) && personalUpdateAllowed(userId, 'encryptedPassword');
+      allow update: if trustedVaultSession(userId) && personalUpdateAllowed(userId, 'encryptedPassword');
     }
     match /users/{userId}/trash/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if trustedVaultSession(userId);
     }
     match /files/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;

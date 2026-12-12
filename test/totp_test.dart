@@ -4,6 +4,24 @@ import 'package:cryptaf/services/totp_service.dart';
 import 'package:otp/otp.dart';
 
 void main() {
+  test('legacy factor settings fail closed for missing and malformed profiles',
+      () {
+    expect(() => TOTPService.requiresLegacyTotp(null), throwsStateError);
+    for (final profile in [
+      {'twoFactorEnabled': 'false'},
+      {'twoFactorEnabled': null},
+      {'totpSecret': 'legacy fixture'},
+    ]) {
+      expect(() => TOTPService.requiresLegacyTotp(profile), throwsFormatException);
+    }
+    expect(TOTPService.requiresLegacyTotp({'twoFactorEnabled': true}), isTrue);
+    expect(
+        TOTPService.requiresLegacyTotp(
+            {'twoFactorEnabled': false, 'totpSecret': 'retained seed'}),
+        isFalse);
+    expect(TOTPService.requiresLegacyTotp({}), isFalse);
+  });
+
   test(
       'legacy seed reader rejects malformed stored data and preserves valid seeds',
       () {

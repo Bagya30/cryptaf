@@ -10,7 +10,8 @@ import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/screens/email_verification_screen.dart';
-import 'package:cryptaf/screens/dashboard_screen.dart';
+import 'package:cryptaf/main.dart' show AuthenticationWrapper;
+import 'package:cryptaf/screens/two_factor_verification_screen.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -29,8 +30,17 @@ class _SignupScreenState extends State<SignupScreen> {
 
   Future<void> _handleGoogleSignIn() async {
     setState(() => _isLoading = true);
+    User? user;
     try {
-      final user = await _auth.signInWithGoogle();
+      UserCredential? credential;
+      try {
+        credential = await _auth.signInWithGoogle();
+        user = credential?.user;
+      } on FirebaseAuthMultiFactorException catch (challenge) {
+        if (!mounted) return;
+        user = await TwoFactorVerificationScreen
+            .resolveProviderChallenge(context, challenge);
+      }
       if (user == null) {
         if (mounted) {
           setState(() {
@@ -45,8 +55,8 @@ class _SignupScreenState extends State<SignupScreen> {
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
-          .get();
-      if (!doc.exists) {
+          .get(const GetOptions(source: Source.server));
+      if (!doc.exists && credential?.additionalUserInfo?.isNewUser == true) {
         // First time Google Signup: generate recovery key
         final crypto = CryptoService();
         final recoveryKey = crypto.generate24WordRecoveryKey();
@@ -118,7 +128,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 TextButton(
                   onPressed: () {
                     Navigator.pop(context); // close dialog
-                    _navigateAfterGoogleSignIn(user);
+                    _navigateAfterGoogleSignIn();
                   },
                   child: const Text('I Have Saved It Securely',
                       style: TextStyle(
@@ -132,32 +142,27 @@ class _SignupScreenState extends State<SignupScreen> {
       } else {
         if (mounted) {
           setState(() => _isLoading = false);
-          _navigateAfterGoogleSignIn(user);
+          _navigateAfterGoogleSignIn();
         }
       }
-    } catch (e) {
+    } catch (_) {
+      if (user != null && FirebaseAuth.instance.currentUser?.uid == user.uid) {
+        await _auth.signOut();
+      }
       if (mounted) {
         setState(() {
           _isLoading = false;
-          error = 'Google Sign-In error: $e';
+          error = 'Could not complete Google sign-in. Try again.';
         });
       }
     }
   }
 
-  void _navigateAfterGoogleSignIn(User user) {
-    if (user.emailVerified) {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
-        (route) => false,
-      );
-    } else {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(
-            builder: (_) => EmailVerificationScreen(email: user.email ?? '')),
-        (route) => false,
-      );
-    }
+  void _navigateAfterGoogleSignIn() {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const AuthenticationWrapper(checkInactivity: false)),
+      (route) => false,
+    );
   }
 
   int _passwordStrength() {

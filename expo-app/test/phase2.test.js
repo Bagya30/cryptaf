@@ -18,6 +18,7 @@ const {
   createInitialAuthSnapshot,
   isSecurityResultCurrent,
   resolveAuthGateStatus,
+  requiresLegacyTotp,
 } = require('../.test-dist/services/authStateMachine');
 
 async function run() {
@@ -80,6 +81,14 @@ async function run() {
     resolveAuthGateStatus({ ...ready, twoFactorPassed: true, pinUnlocked: true }),
     'authenticated'
   );
+
+  assert.throws(() => requiresLegacyTotp(undefined), /security settings are unavailable/);
+  assert.throws(() => requiresLegacyTotp({ twoFactorEnabled: 'false' }), /authenticator setup/);
+  assert.throws(() => requiresLegacyTotp({ twoFactorEnabled: null }), /authenticator setup/);
+  assert.throws(() => requiresLegacyTotp({ totpSecret: 'legacy fixture' }), /authenticator setup/);
+  assert.strictEqual(requiresLegacyTotp({ twoFactorEnabled: true }), true);
+  assert.strictEqual(requiresLegacyTotp({ twoFactorEnabled: false, totpSecret: 'retained' }), false);
+  assert.strictEqual(requiresLegacyTotp({}), false);
 
   // 4. Elapsed-time InactivityMonitor across background/resume
   let clockMs = 10_000;

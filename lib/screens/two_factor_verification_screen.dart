@@ -1,20 +1,71 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cryptaf/screens/login_screen.dart';
-import 'package:cryptaf/screens/dashboard_screen.dart';
-import 'package:cryptaf/screens/setup_wizard_screen.dart';
-import 'package:cryptaf/services/totp_service.dart';
-import 'package:cryptaf/services/crypto_service.dart';
-import 'package:cryptaf/services/firestore_service.dart';
-import 'package:cryptaf/services/notification_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
 
 class TwoFactorVerificationScreen extends StatefulWidget {
-  final String encryptedSecret;
+  final Future<bool> Function(String code) verify;
+  final VoidCallback onVerified;
+  final VoidCallback onCancel;
 
-  const TwoFactorVerificationScreen({super.key, required this.encryptedSecret});
+  const TwoFactorVerificationScreen({
+    super.key,
+    required this.verify,
+    required this.onVerified,
+    required this.onCancel,
+  });
+
+  static Future<User?> resolveProviderChallenge(
+    BuildContext context,
+    FirebaseAuthMultiFactorException error,
+  ) async {
+    final hints =
+        error.resolver.hints.whereType<TotpMultiFactorInfo>().toList();
+    if (hints.isEmpty) {
+      throw FirebaseAuthException(code: 'unsupported-second-factor');
+    }
+    final factor = hints.length == 1
+        ? hints.single
+        : await showDialog<TotpMultiFactorInfo>(
+            context: context,
+            builder: (context) => SimpleDialog(
+              title: const Text('Choose an authenticator'),
+              children: [
+                for (final (index, hint) in hints.indexed)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, hint),
+                    child:
+                        Text(hint.displayName ?? 'Authenticator ${index + 1}'),
+                  ),
+              ],
+            ),
+          );
+    if (factor == null || !context.mounted) return null;
+
+    User? verifiedUser;
+    return Navigator.of(context).push<User>(
+      MaterialPageRoute(
+        builder: (context) => TwoFactorVerificationScreen(
+          verify: (code) async {
+            final assertion =
+                await TotpMultiFactorGenerator.getAssertionForSignIn(
+                    factor.uid, code);
+            try {
+              final result = await error.resolver.resolveSignIn(assertion);
+              verifiedUser = result.user;
+              return verifiedUser != null;
+            } on FirebaseAuthException catch (error) {
+              if (error.code == 'invalid-verification-code') return false;
+              rethrow;
+            }
+          },
+          onVerified: () => Navigator.pop(context, verifiedUser),
+          onCancel: () => Navigator.pop(context),
+        ),
+      ),
+    );
+  }
 
   @override
   TwoFactorVerificationScreenState createState() =>
@@ -23,69 +74,42 @@ class TwoFactorVerificationScreen extends StatefulWidget {
 
 class TwoFactorVerificationScreenState
     extends State<TwoFactorVerificationScreen> {
-  final TOTPService _totp = TOTPService();
-  final CryptoService _crypto = CryptoService();
   final TextEditingController _codeController = TextEditingController();
   bool _isLoading = false;
   String _error = '';
 
-  void _verifyCode() async {
-    if (_codeController.text.length != 6) {
-      setState(() => _error = 'Enter a 6-digit code');
+  @override
+  void dispose() {
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verifyCode() async {
+    if (_isLoading) return;
+    final code = _codeController.text.trim();
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(code)) {
+      setState(() => _error = 'Enter a 6-digit code.');
       return;
     }
-
     setState(() {
       _isLoading = true;
       _error = '';
     });
-
-    await Future.delayed(const Duration(milliseconds: 500));
-
-    final bool isValid;
     try {
-      final secret = _totp.openLegacySeed(widget.encryptedSecret, _crypto.masterAppKey);
-      isValid = _totp.verifyTOTP(secret, _codeController.text);
+      final valid = await widget.verify(code);
+      if (!mounted) return;
+      if (valid) {
+        widget.onVerified();
+        return;
+      }
+      setState(() => _error = 'Invalid authenticator code. Please try again.');
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _isLoading = false;
-        _error = 'Your authenticator setup is unavailable. Return to sign-in to use account recovery.';
+        _error = 'Could not verify the code. Return to sign-in to try again.';
       });
-      return;
-    }
-
-    if (!mounted) return;
-
-    setState(() => _isLoading = false);
-
-    if (isValid) {
-      final FirestoreService firestore = FirestoreService();
-      await firestore.logActivity(
-          type: 'login_2fa', details: 'User logged in with 2FA');
-      if (!mounted) return;
-      NotificationService().sendNotification(
-        title: 'Security Alert',
-        body: '🔐 New login to your Cryptaf account detected.',
-        context: context,
-      );
-      final setupProgress = await firestore.getOrVerifySetupProgress();
-      final completed = setupProgress.values.where((v) => v).length == 5;
-      if (mounted) {
-        if (completed) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const DashboardScreen()),
-          );
-        } else {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const SetupWizardScreen()),
-          );
-        }
-      }
-    } else {
-      setState(() => _error = 'Invalid authenticator code. Please try again.');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -100,13 +124,7 @@ class TwoFactorVerificationScreenState
           elevation: 0,
           leading: IconButton(
             icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () {
-              FirebaseAuth.instance.signOut();
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
-                (route) => false,
-              );
-            },
+            onPressed: _isLoading ? null : widget.onCancel,
           ),
         ),
         body: AnimatedBackground(

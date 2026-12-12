@@ -39,13 +39,30 @@ export const TrashScreen: React.FC<Props> = ({ uid, onBack }) => {
   }, [loadTrash]);
 
   const handleRestore = async (id: string) => {
-    await softDeleteVaultFile(uid, id, false);
-    setItems((prev) => prev.filter((i) => i.id !== id));
+    try {
+      await softDeleteVaultFile(uid, id, false);
+      setItems((prev) => prev.filter((i) => i.id !== id));
+    } catch (err: unknown) {
+      Alert.alert('Restore Failed', err instanceof Error ? err.message : 'Could not restore this file.');
+    }
   };
 
-  const handlePermanentDelete = async (id: string) => {
-    await permanentlyDeleteVaultFile(uid, id);
-    setItems((prev) => prev.filter((i) => i.id !== id));
+  const handlePermanentDelete = (id: string) => {
+    Alert.alert('Delete Permanently', 'Remove this record permanently from your vault?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete Forever',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await permanentlyDeleteVaultFile(uid, id);
+            setItems((prev) => prev.filter((i) => i.id !== id));
+          } catch (err: unknown) {
+            Alert.alert('Delete Failed', err instanceof Error ? err.message : 'Could not delete this file.');
+          }
+        },
+      },
+    ]);
   };
 
   return (

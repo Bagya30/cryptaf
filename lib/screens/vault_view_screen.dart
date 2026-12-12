@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/owner_file_crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
@@ -127,7 +128,16 @@ class VaultViewScreenState extends State<VaultViewScreen> {
     );
 
     if (confirm == true) {
-      await _firestore.moveToTrash(docId, name);
+      try {
+        await _firestore.moveToTrash(docId, name);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not move the file to Trash.')),
+          );
+        }
+        return;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('"$name" moved to trash')),
@@ -318,7 +328,7 @@ class VaultViewScreenState extends State<VaultViewScreen> {
 
                   final docs = nonDeletedDocs.where((doc) {
                     final data = doc.data() as Map<String, dynamic>;
-                    final name = data['name'].toString().toLowerCase();
+                    final name = vaultFileName(data).toLowerCase();
                     final category = data.containsKey('category')
                         ? data['category'].toString().toLowerCase()
                         : 'documents';
@@ -358,10 +368,11 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                     itemBuilder: (context, index) {
                       final doc = docs[index];
                       final data = doc.data() as Map<String, dynamic>;
-                      final String name = data['name'];
-                      final String type = data['type'];
+                      final name = vaultFileName(data);
+                      final type = vaultFileType(data);
                       final String category = data['category'] ?? 'Documents';
-                      final bool encrypted = data['encrypted'] ?? true;
+                      final encryption = supportedOwnerFileEncryption(data);
+                      final encrypted = encryption != OwnerFileEncryption.plaintext;
                       final String? downloadUrl = data['downloadUrl'] ??
                           data['fileUrl'] ??
                           data['url'] ??
@@ -370,8 +381,6 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                           data['cloudinaryUrl'];
                       final Timestamp? uploadedAt = data['uploadedAt'];
                       final int? sizeBytes = data['sizeBytes'] as int?;
-                      final String? salt = data['salt'] as String?;
-                      final String? iv = data['iv'] as String?;
                       final bool isFavorite = data['favorite'] == true;
 
                       String formattedDate = 'Recent';
@@ -397,7 +406,6 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                         ),
                         child: ListTile(
                           onTap: () {
-                            debugPrint('DOCUMENT TAP DATA [${doc.id}]: $data');
                             final url = downloadUrl ?? '';
                             if (url.isEmpty) {
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -419,10 +427,8 @@ class VaultViewScreenState extends State<VaultViewScreen> {
                                   downloadUrl: url,
                                   uploadedAt: uploadedAt,
                                   sizeBytes: sizeBytes,
-                                  salt: salt,
-                                  iv: iv,
                                   isFavorite: isFavorite,
-                                  isEncrypted: encrypted,
+                                  encryption: encryption,
                                 ),
                               ),
                             );

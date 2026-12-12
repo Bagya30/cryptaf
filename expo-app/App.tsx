@@ -25,11 +25,11 @@ import { OnboardingScreen } from './src/screens/OnboardingScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { SignupScreen } from './src/screens/SignupScreen';
 import { EmailVerificationScreen } from './src/screens/EmailVerificationScreen';
-import { TwoFactorVerificationScreen } from './src/screens/TwoFactorVerificationScreen';
 import { PinLockScreen } from './src/screens/PinLockScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import {
   fetchUserSecurityState,
+  hasProviderTotp,
   isInvalidSessionError,
   signOutUser,
   subscribeAuthChanges,
@@ -41,9 +41,9 @@ import {
   isSecurityResultCurrent,
   resolveAuthGateStatus,
 } from './src/services/authStateMachine';
+import { clearPreviousExportCache } from './src/services/decryptedFileExport';
 import { InactivityMonitor } from './src/services/inactivityService';
 import {
-  getLocalTotpSecret,
   isPinConfigured,
 } from './src/services/pinBiometricService';
 import { CryptafColors } from './src/theme/cryptafTheme';
@@ -62,11 +62,14 @@ export default function App() {
   const [session, setSession] = useState<AuthSessionSnapshot>(
     createInitialAuthSnapshot
   );
-  const [localTotpSecret, setLocalTotpSecret] = useState<string | null>(null);
 
   const sessionRef = useRef<AuthSessionSnapshot>(session);
   sessionRef.current = session;
   const monitorRef = useRef<InactivityMonitor | null>(null);
+
+  useEffect(() => {
+    clearPreviousExportCache();
+  }, []);
 
   const loadSecurityForUser = useCallback(async (u: User) => {
     const nextEpoch = sessionRef.current.epoch + 1;
@@ -83,44 +86,43 @@ export default function App() {
     };
     sessionRef.current = loadingSnap;
     setSession(loadingSnap);
-    setLocalTotpSecret(null);
-
-    if (!(await validateCurrentSession(u))) {
-      if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) {
-        return;
-      }
-      const clearedSnap: AuthSessionSnapshot = {
-        ...createInitialAuthSnapshot(),
-        epoch: sessionRef.current.epoch + 1,
-      };
-      sessionRef.current = clearedSnap;
-      setSession(clearedSnap);
-      setUser(null);
-      setLocalTotpSecret(null);
-      setUnauthRoute('login');
-      return;
-    }
-
-    if (!u.emailVerified) {
-      return;
-    }
 
     try {
-      const [secState, hasPin, totpSecret] = await Promise.all([
+      if (!(await validateCurrentSession(u))) {
+        if (isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) {
+          const clearedSnap: AuthSessionSnapshot = {
+            ...createInitialAuthSnapshot(),
+            epoch: nextEpoch + 1,
+          };
+          sessionRef.current = clearedSnap;
+          setSession(clearedSnap);
+          setUser(null);
+          setUnauthRoute('login');
+        }
+        return;
+      }
+      if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) return;
+      if (u.emailVerified !== sessionRef.current.emailVerified) {
+        const refreshedSnap = { ...sessionRef.current, emailVerified: u.emailVerified };
+        sessionRef.current = refreshedSnap;
+        setSession(refreshedSnap);
+      }
+      if (!u.emailVerified) return;
+
+      const [secState, hasPin, providerTotp] = await Promise.all([
         fetchUserSecurityState(u.uid),
         isPinConfigured(u.uid),
-        getLocalTotpSecret(u.uid),
+        hasProviderTotp(u),
       ]);
 
       if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) {
         return; // Discard stale async result from previous account/epoch
       }
 
-      setLocalTotpSecret(totpSecret);
       const loadedSnap: AuthSessionSnapshot = {
         ...sessionRef.current,
         twoFactorEnabled: secState.twoFactorEnabled,
-        twoFactorPassed: !secState.twoFactorEnabled,
+        twoFactorPassed: providerTotp,
         pinConfigured: hasPin,
         pinUnlocked: !hasPin,
         securityStatus: 'loaded',
@@ -134,6 +136,7 @@ export default function App() {
       }
       if (isInvalidSessionError(err)) {
         await signOutUser().catch(() => {});
+        if (!isSecurityResultCurrent(sessionRef.current, nextEpoch, u.uid)) return;
         const clearedSnap: AuthSessionSnapshot = {
           ...createInitialAuthSnapshot(),
           epoch: sessionRef.current.epoch + 1,
@@ -141,7 +144,6 @@ export default function App() {
         sessionRef.current = clearedSnap;
         setSession(clearedSnap);
         setUser(null);
-        setLocalTotpSecret(null);
         setUnauthRoute('login');
         return;
       }
@@ -166,7 +168,6 @@ export default function App() {
         };
         sessionRef.current = empty;
         setSession(empty);
-        setLocalTotpSecret(null);
         monitorRef.current?.stop();
         return;
       }
@@ -291,19 +292,27 @@ export default function App() {
     );
   } else if (gateStatus === 'totp_required') {
     activeScreen = (
-      <TwoFactorVerificationScreen
-        totpSecret={localTotpSecret}
-        onSuccess={() =>
-          setSession((prev) => ({ ...prev, twoFactorPassed: true }))
-        }
-        onCancel={handleSignOut}
-      />
+      <AnimatedBackground>
+        <View style={styles.gateCenter}>
+          <GlassContainer>
+            <Text style={styles.errorTitle}>Authenticator Setup Required</Text>
+            <Text style={styles.errorDesc}>
+              This account uses a legacy authenticator. Sign in with Flutter or contact support to move to a supported authenticator.
+            </Text>
+            <GradientButton text="Sign Out" onPressed={handleSignOut} />
+          </GlassContainer>
+        </View>
+      </AnimatedBackground>
     );
   } else if (gateStatus === 'pin_locked') {
     activeScreen = (
       <PinLockScreen
         uid={user.uid}
-        onUnlock={() => setSession((prev) => ({ ...prev, pinUnlocked: true }))}
+        onUnlock={() => setSession((prev) =>
+          isSecurityResultCurrent(prev, session.epoch, user.uid)
+            ? { ...prev, pinUnlocked: true }
+            : prev
+        )}
         onSignOut={handleSignOut}
       />
     );
