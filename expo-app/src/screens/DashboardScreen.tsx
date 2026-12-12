@@ -76,7 +76,7 @@ type KeyBundleStatus = VaultKeyBundleLookup | { state: 'loading' } | { state: 'f
 type TabKey = 'vault' | 'upload' | 'nominees' | 'passwords' | 'profile';
 
 const TAB_TITLES: Record<TabKey, string> = {
-  vault: 'Cryptaf Vault',
+  vault: 'Cryptaf',
   upload: 'Upload Document',
   nominees: 'Nominees',
   passwords: 'Passwords',
@@ -563,6 +563,7 @@ export const DashboardScreen: React.FC<Props> = ({
       <SafeAreaView style={styles.container}>
         {/* Original Flutter AppBar */}
         <View style={styles.appBar}>
+          <View style={styles.appBarLeftSpacer} />
           <Text
             style={[
               styles.appBarTitle,
@@ -587,7 +588,13 @@ export const DashboardScreen: React.FC<Props> = ({
                 size={22}
                 color={CryptafColors.textSecondary}
               />
-              {unreadNotifications > 0 ? <View style={styles.unreadDot} /> : null}
+              {unreadNotifications > 0 ? (
+                <View style={styles.unreadBadge}>
+                  <Text style={styles.unreadBadgeText}>
+                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                  </Text>
+                </View>
+              ) : null}
             </TouchableOpacity>
             <TouchableOpacity style={styles.iconAction} onPress={confirmSignOut}>
               <MaterialIcons
@@ -625,7 +632,7 @@ export const DashboardScreen: React.FC<Props> = ({
                 </GlassContainer>
               ) : null}
 
-              {/* 2. VAULT SECURED Card + Live Security Score Ring */}
+              {/* 2. VAULT STATUS Card + Derived Security Score Ring */}
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => setSubScreen('health')}
@@ -633,30 +640,73 @@ export const DashboardScreen: React.FC<Props> = ({
               >
                 <View style={styles.lockCircle}>
                   <Ionicons
-                    name={ownerRootDEK ? 'lock-closed' : 'lock-open-outline'}
+                    name={
+                      !keyBundle
+                        ? 'shield-outline'
+                        : ownerRootDEK
+                          ? 'lock-closed'
+                          : 'lock-open-outline'
+                    }
                     size={22}
-                    color={CryptafColors.gold}
+                    color={!keyBundle ? CryptafColors.warning : CryptafColors.gold}
                   />
                 </View>
                 <View style={styles.vaultCardCenter}>
                   <Text style={styles.vaultSecuredTitle}>
-                    {ownerRootDEK ? 'VAULT SECURED' : 'VAULT READY'}
+                    {!keyBundle
+                      ? 'VAULT UNENROLLED'
+                      : ownerRootDEK
+                        ? 'VAULT SECURED'
+                        : 'VAULT LOCKED'}
                   </Text>
                   <Text style={styles.vaultSyncText}>
-                    {ownerRootDEK
-                      ? 'Per-user AES-256-GCM key unlocked'
-                      : 'Tap Files or Upload to unlock Root Key'}
+                    {!keyBundle
+                      ? 'Enroll your Root Key in Setup Wizard to encrypt files'
+                      : ownerRootDEK
+                        ? 'Per-user AES-256-GCM key unlocked'
+                        : 'Tap Vault Files or Upload to unlock Root Key'}
                   </Text>
-                  <View style={styles.securedPill}>
-                    <View style={styles.securedDot} />
-                    <Text style={styles.securedPillText}>
-                      {ownerRootDEK ? 'SECURED' : 'KEY LOCKED'}
+                  <View
+                    style={[
+                      styles.securedPill,
+                      !keyBundle && {
+                        backgroundColor: 'rgba(255, 171, 64, 0.14)',
+                        borderColor: 'rgba(255, 171, 64, 0.45)',
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.securedDot,
+                        !keyBundle && { backgroundColor: CryptafColors.warning },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.securedPillText,
+                        !keyBundle && { color: CryptafColors.warning },
+                      ]}
+                    >
+                      {!keyBundle
+                        ? 'UNENROLLED'
+                        : ownerRootDEK
+                          ? 'KEY UNLOCKED'
+                          : 'KEY LOCKED'}
                     </Text>
                   </View>
                 </View>
-                <View style={styles.scoreRing}>
-                  <Text style={styles.scoreNumber}>{securityScore}</Text>
-                  <Text style={styles.scoreLabel}>SCORE</Text>
+                <View
+                  style={[
+                    styles.scoreRing,
+                    !keyBundle && { borderColor: CryptafColors.warning },
+                  ]}
+                >
+                  <Text style={styles.scoreNumber}>
+                    {keyBundle ? securityScore : '—'}
+                  </Text>
+                  <Text style={styles.scoreLabel}>
+                    {keyBundle ? 'SCORE' : 'SETUP'}
+                  </Text>
                 </View>
               </TouchableOpacity>
 
@@ -684,7 +734,7 @@ export const DashboardScreen: React.FC<Props> = ({
                 <View style={styles.setupHeader}>
                   <Text style={styles.cardSubHeading}>Storage Status</Text>
                   <Text style={styles.storageQuota}>
-                    {usedMb.toFixed(2)} MB used · 25 MB/file max
+                    {usedMb.toFixed(2)} MB stored · 25 MB/file cap
                   </Text>
                 </View>
                 <View style={styles.progressTrack}>
@@ -856,17 +906,25 @@ export const DashboardScreen: React.FC<Props> = ({
                 {activityLogs.length === 0 ? (
                   <Text style={styles.emptyText}>No recent vault activity recorded.</Text>
                 ) : (
-                  activityLogs.slice(0, 5).map((log) => (
-                    <View key={log.id} style={styles.activityRow}>
-                      <Ionicons name="pulse-outline" size={16} color={CryptafColors.gold} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.activityTitle}>{log.action}</Text>
-                        <Text style={styles.activitySub} numberOfLines={1}>
-                          {log.details}
-                        </Text>
+                  activityLogs.slice(0, 5).map((log) => {
+                    const eventTitle =
+                      log.action || (log as { type?: string }).type || 'Vault Event';
+                    const timeStr = log.timestampIso
+                      ? new Date(log.timestampIso).toLocaleString()
+                      : '';
+                    return (
+                      <View key={log.id} style={styles.activityRow}>
+                        <Ionicons name="pulse-outline" size={16} color={CryptafColors.gold} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.activityTitle}>{eventTitle}</Text>
+                          <Text style={styles.activitySub} numberOfLines={1}>
+                            {log.details}
+                            {timeStr ? ` · ${timeStr}` : ''}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                  ))
+                    );
+                  })
                 )}
               </GlassContainer>
 
@@ -957,18 +1015,18 @@ export const DashboardScreen: React.FC<Props> = ({
           return (
             <TouchableOpacity
               key={tab.key}
-              style={styles.navItem}
+              style={[styles.navItem, isActive && styles.navItemActive]}
               onPress={() => setActiveTab(tab.key)}
             >
               <Ionicons
                 name={isActive ? tab.activeIcon : tab.icon}
-                size={22}
-                color={isActive ? CryptafColors.gold : CryptafColors.textMuted}
+                size={21}
+                color={isActive ? CryptafColors.white : CryptafColors.textMuted}
               />
               <Text
                 style={[
                   styles.navLabel,
-                  isActive && { color: CryptafColors.gold, fontWeight: '700' },
+                  isActive && { color: CryptafColors.white, fontFamily: CryptafFonts.bold },
                 ]}
               >
                 {tab.label}
@@ -994,16 +1052,22 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     backgroundColor: 'rgba(10, 10, 10, 0.72)',
   },
+  appBarLeftSpacer: {
+    width: 84,
+  },
   appBarTitle: {
     color: CryptafColors.white,
-    fontSize: 18,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    fontFamily: CryptafFonts.bold,
+    fontSize: 20,
+    letterSpacing: 0.4,
+    textAlign: 'center',
   },
   appBarActions: {
+    width: 84,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    justifyContent: 'flex-end',
+    gap: 10,
   },
   iconAction: {
     padding: 4,
@@ -1018,8 +1082,8 @@ const styles = StyleSheet.create({
   },
   statusStripText: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 11,
-    fontWeight: '600',
     textAlign: 'center',
   },
   scrollContent: {
@@ -1034,13 +1098,13 @@ const styles = StyleSheet.create({
   },
   setupTitle: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 16,
-    fontWeight: '700',
   },
   setupPercent: {
     color: CryptafColors.cyan,
+    fontFamily: CryptafFonts.bold,
     fontSize: 13,
-    fontWeight: '700',
   },
   progressTrack: {
     height: 6,
@@ -1056,6 +1120,7 @@ const styles = StyleSheet.create({
   },
   setupDesc: {
     color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.regular,
     fontSize: 13,
     marginBottom: 12,
   },
@@ -1066,8 +1131,8 @@ const styles = StyleSheet.create({
   },
   wizardBtnText: {
     color: CryptafColors.cyan,
+    fontFamily: CryptafFonts.bold,
     fontSize: 13,
-    fontWeight: '700',
   },
   vaultCard: {
     flexDirection: 'row',
@@ -1090,12 +1155,13 @@ const styles = StyleSheet.create({
   },
   vaultSecuredTitle: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 14,
-    fontWeight: '700',
     letterSpacing: 1,
   },
   vaultSyncText: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
     fontSize: 11,
     marginTop: 2,
     marginBottom: 8,
@@ -1120,8 +1186,8 @@ const styles = StyleSheet.create({
   },
   securedPillText: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.bold,
     fontSize: 10,
-    fontWeight: '700',
     letterSpacing: 0.8,
   },
   scoreRing: {
@@ -1136,18 +1202,18 @@ const styles = StyleSheet.create({
   },
   scoreNumber: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 16,
-    fontWeight: '700',
   },
   scoreLabel: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 9,
-    fontWeight: '600',
   },
   sectionHeading: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
     fontSize: 16,
-    fontWeight: '700',
     marginBottom: 14,
   },
   grid: {
@@ -1172,8 +1238,8 @@ const styles = StyleSheet.create({
   },
   gridLabel: {
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 14,
-    fontWeight: '600',
   },
   pendingTabWrap: {
     paddingTop: 12,
@@ -1221,10 +1287,18 @@ const styles = StyleSheet.create({
   },
   navItem: {
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    gap: 3,
+  },
+  navItemActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
   },
   navLabel: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
     fontSize: 11,
   },
   profileEmail: {
@@ -1289,14 +1363,22 @@ const styles = StyleSheet.create({
     fontFamily: CryptafFonts.semiBold,
     fontSize: 13,
   },
-  unreadDot: {
+  unreadBadge: {
     position: 'absolute',
-    top: 3,
-    right: 3,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    top: -1,
+    right: -2,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
     backgroundColor: CryptafColors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  unreadBadgeText: {
+    color: CryptafColors.white,
+    fontFamily: CryptafFonts.bold,
+    fontSize: 9,
   },
   statsRow: {
     flexDirection: 'row',

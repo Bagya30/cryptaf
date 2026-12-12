@@ -312,8 +312,8 @@ const styles = StyleSheet.create({
   },
   inputLabel: {
     color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 13,
-    fontWeight: '600',
     marginBottom: 6,
   },
   inputWrap: {
@@ -333,6 +333,7 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     color: CryptafColors.white,
+    fontFamily: CryptafFonts.regular,
     fontSize: 15,
   },
   eyeBtn: { padding: 4 },
@@ -341,11 +342,13 @@ const styles = StyleSheet.create({
   },
   termsText: {
     color: CryptafColors.textMuted,
+    fontFamily: CryptafFonts.regular,
     fontSize: 12,
     lineHeight: 18,
   },
   termsLink: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
     textDecorationLine: 'underline',
   },
   backendNotice: {
@@ -356,6 +359,7 @@ const styles = StyleSheet.create({
   },
   backendNoticeText: {
     color: CryptafColors.textSubtle,
+    fontFamily: CryptafFonts.regular,
     fontSize: 11,
     textAlign: 'center',
   },
@@ -365,10 +369,11 @@ const styles = StyleSheet.create({
   },
   footerText: {
     color: CryptafColors.textSecondary,
+    fontFamily: CryptafFonts.regular,
     fontSize: 14,
   },
   footerGold: {
     color: CryptafColors.gold,
-    fontWeight: '700',
+    fontFamily: CryptafFonts.bold,
   },
 });

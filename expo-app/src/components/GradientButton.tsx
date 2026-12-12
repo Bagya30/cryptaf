@@ -5,7 +5,7 @@ import {
   Text,
   TouchableOpacity,
 } from 'react-native';
-import { CryptafColors } from '../theme/cryptafTheme';
+import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   text: string;
@@ -61,8 +61,8 @@ const styles = StyleSheet.create({
   },
   text: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.bold,
     fontSize: 18,
-    fontWeight: '700',
     letterSpacing: 1.2,
   },
   textDisabled: {
