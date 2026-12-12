@@ -108,6 +108,32 @@ async function run() {
     })
   );
 
+  // Use the actual Flutter Firestore map and its legacy KDF/DEK encoding.
+  const legacySalt = cs.generateSalt();
+  const legacyDEK = cs.generateDEK();
+  const legacyBlob = cs.encryptFileGCM(Buffer.from('FLUTTER_INHERITABLE'), legacyDEK);
+  const legacyWrap = cs.encryptFileGCM(
+    Buffer.from(legacyDEK, 'utf8'), cs.deriveKey(batchKey, legacySalt), undefined, legacySalt
+  );
+  const legacyAsset = await storage.uploadEncryptedBytes('flutter-f1', legacyBlob.ciphertext, 'fixture.enc');
+  const flutterRecord = {
+    name: 'flutter-fixture', encrypted: true, isInheritable: true,
+    iv: legacyBlob.ivBase64, salt: legacySalt, downloadUrl: legacyAsset.downloadUrl,
+    nomineeWrappedDEK: { ...legacyWrap.toMap(), v: 1 },
+  };
+  assert.equal(Buffer.from(await decryptVaultFileForNominee({
+    record: flutterRecord, nomineeOfflineKey: batchKey, storage,
+  })).toString(), 'FLUTTER_INHERITABLE');
+  await assert.rejects(() => decryptVaultFileForNominee({
+    record: { ...flutterRecord, deleted: true }, nomineeOfflineKey: batchKey, storage,
+  }));
+  await assert.rejects(() => decryptVaultFileForNominee({
+    record: { ...flutterRecord, encryptionVersion: 9 }, nomineeOfflineKey: batchKey, storage,
+  }));
+  await assert.rejects(() => decryptVaultFileForNominee({
+    record: flutterRecord, nomineeOfflineKey: 'WrongKey99!', storage,
+  }));
+
   // 4. Inheritable upload without nominee key must fail closed before storage upload
   const failOutcome = await executeBatchEncryptedUpload({
     uid: 'user_3b',

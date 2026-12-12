@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   serverTimestamp,
@@ -11,7 +12,8 @@ import {
   where,
 } from 'firebase/firestore';
 import { getFirebaseServices } from '../config/firebase';
-import { VaultFileRecord } from './vaultService';
+import { decryptVaultFileForNominee, VaultFileRecord } from './vaultService';
+import { getActiveStorageAdapter } from './cloudinaryService';
 
 export interface NomineeRecord {
   id: string;
@@ -249,9 +251,38 @@ export async function loadNomineePortalFiles(params: {
     )
   );
   return filesSnap.docs
-    .map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<VaultFileRecord, 'id'>),
-    }))
+    .map((d) => {
+      const data = d.data();
+      return {
+        ...(data as Omit<VaultFileRecord, 'id'>),
+        id: d.id,
+        fileName: typeof data.fileName === 'string' ? data.fileName :
+          typeof data.name === 'string' ? data.name : 'File',
+      };
+    })
     .filter((f) => f.deleted !== true);
+}
+
+
+export async function openNomineePortalFile(params: {
+  ownerUid: string;
+  nomineeUid: string;
+  fileId: string;
+  offlineKey: string;
+}): Promise<Uint8Array> {
+  const { auth, db } = getFirebaseServices();
+  if (!db || auth?.currentUser?.uid !== params.nomineeUid) {
+    throw new Error('Sign in as the authorized nominee.');
+  }
+  const snapshot = await getDocFromServer(
+    doc(db, 'users', params.ownerUid, 'files', params.fileId)
+  );
+  if (!snapshot.exists() || auth.currentUser?.uid !== params.nomineeUid) {
+    throw new Error('Nominee file is unavailable.');
+  }
+  return decryptVaultFileForNominee({
+    record: snapshot.data() as VaultFileRecord,
+    nomineeOfflineKey: params.offlineKey,
+    storage: getActiveStorageAdapter(),
+  });
 }
