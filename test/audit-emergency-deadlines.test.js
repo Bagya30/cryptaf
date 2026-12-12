@@ -86,6 +86,8 @@ async function runAuditTests() {
   const inactiveUsers = [
     new MockDoc('no_meta', {}, { notificationOutbox: new MockCol([
       new MockDoc('claimed', { status: 'claimed' }),
+      new MockDoc('pending', { status: 'pending_dispatch' }),
+      new MockDoc('dispatching', { status: 'dispatching' }),
       new MockDoc('sent_inconsistent', { status: 'sent', cycleMs: 1, sentAt: new Date().toISOString() }),
     ]) }),
     new MockDoc('disabled', {}, {
@@ -102,8 +104,8 @@ async function runAuditTests() {
     }),
   ];
   const inactiveReport = await auditEmergencyDeadlines(new MockDb(inactiveUsers));
-  assert.deepStrictEqual(inactiveReport.outbox, { claimed: 1, uncertain: 1, rejected: 1, inconsistentSent: 1 });
-  assert.strictEqual(inactiveReport.reconciliationRequired, 4);
+  assert.deepStrictEqual(inactiveReport.outbox, { pendingDispatch: 1, claimed: 1, dispatching: 1, uncertain: 1, rejected: 1, inconsistentSent: 1 });
+  assert.strictEqual(inactiveReport.reconciliationRequired, 5);
   console.log('✅ Read-only emergency deadline audit tests passed!');
 }
 

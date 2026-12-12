@@ -117,7 +117,9 @@ async function attemptNotification({ db, doc, infoRef, outbox, refs, email, cycl
     const recipient = await readRecipient(tx, refs, email, cycle);
     if (!recipient) return null;
     const [entry, legacy] = await Promise.all([tx.get(outboxRef), tx.get(legacyRef)]);
-    if (entry.exists) return { blocked: entry.data()?.status };
+    const status = entry.data()?.status;
+    // Older 'claimed' records may already have reached the provider.
+    if (entry.exists && status !== 'pending_dispatch') return { blocked: status };
     // A millisecond-only record is ambiguous. Only ignore a legacy entry that
     // identifies a different valid nanosecond cycle in the same millisecond.
     if (legacy.exists) {
@@ -128,8 +130,9 @@ async function attemptNotification({ db, doc, infoRef, outbox, refs, email, cycl
         return { blocked: legacy.data()?.status };
       }
     }
+    // A new claim ID invalidates any earlier worker that has yet to dispatch.
     await tx.set(outboxRef, {
-      status: 'claimed',
+      status: 'pending_dispatch',
       cycleId: cycle.id,
       claimId,
       nomineeKey: hashIdentifier(recipient.ref.id),
@@ -140,7 +143,7 @@ async function attemptNotification({ db, doc, infoRef, outbox, refs, email, cycl
   });
   if (!claimed) return;
   if (!claimed.recipient) {
-    if (['claimed', 'rejected', 'uncertain'].includes(claimed.blocked)) {
+    if (['claimed', 'dispatching', 'rejected', 'uncertain'].includes(claimed.blocked)) {
       console.warn('User [' + userTag + '] - Notification requires reconciliation (' + claimed.blocked + ').');
     }
     return;
@@ -148,13 +151,16 @@ async function attemptNotification({ db, doc, infoRef, outbox, refs, email, cycl
 
   const preSend = await db.runTransaction(async tx => {
     const [owner, info, entry] = await Promise.all([tx.get(doc.ref), tx.get(infoRef), tx.get(outboxRef)]);
-    if (entry.data()?.status !== 'claimed' || entry.data()?.claimId !== claimId) return null;
+    const current = entry.data();
+    if (current?.status !== 'pending_dispatch' || current.claimId !== claimId) return null;
     const recipient = await readRecipient(tx, refs, email, cycle);
     if (!owner.exists || !isSameDueState(info, cycle, allowMock) ||
         !matchesRecipient(recipient, claimed.recipient)) {
       await tx.update(outboxRef, { status: 'aborted_state_changed' });
       return null;
     }
+    // Once this transaction commits, delivery may occur and automatic recovery stops.
+    await tx.update(outboxRef, { status: 'dispatching', dispatchStartedAt: new Date().toISOString() });
     return { userName: owner.data()?.name || 'Vault Owner' };
   });
   if (!preSend) return;
@@ -175,7 +181,8 @@ async function attemptNotification({ db, doc, infoRef, outbox, refs, email, cycl
 
   await db.runTransaction(async tx => {
     const entry = await tx.get(outboxRef);
-    if (entry.data()?.status !== 'claimed' || entry.data()?.claimId !== claimId) {
+    const current = entry.data();
+    if (current?.status !== 'dispatching' || current.claimId !== claimId) {
       throw new Error('Notification claim changed during dispatch.');
     }
     const ref = claimed.recipient.ref;

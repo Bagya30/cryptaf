@@ -1,4 +1,5 @@
 const assert = require('assert');
+const { createHash } = require('node:crypto');
 const { checkEmergencyStatus, resolveEffectiveDeadline, parseTimestampStrict } = require('../scripts/check-emergency-status');
 
 class MockTimestamp {
@@ -308,6 +309,63 @@ async function runTests() {
   ]);
   assert.strictEqual(concFetchCalls, 1, 'Concurrent workers must only claim and send once');
 
+  // A failed transaction before the dispatch barrier leaves a recoverable claim.
+  // A committed barrier with a lost response leaves possible delivery and blocks retry.
+  for (const commitBarrier of [false, true]) {
+    const recoveryOutbox = new MockCollection([]);
+    const recoveryNominee = new MockDocRef('nominee', { email: 'recovery@example.test' });
+    const recoveryDb = new MockFirestore([new MockDocRef('recovery-owner', {}, {
+      publicMeta: new MockCollection([new MockDocRef('info', {
+        emergencyEnabled: true, emergencyDeadline: new MockTimestamp(nowSec - 3600),
+      })]),
+      nominees: new MockCollection([recoveryNominee]),
+      notificationOutbox: recoveryOutbox,
+    })]);
+    const runTransaction = recoveryDb.runTransaction.bind(recoveryDb);
+    let transactions = 0;
+    recoveryDb.runTransaction = async fn => {
+      if (++transactions !== 2) return runTransaction(fn);
+      if (commitBarrier) await runTransaction(fn);
+      throw new Error('Lost dispatch transaction response');
+    };
+    let calls = 0;
+    const fetchRecovery = async () => { calls++; return { ok: true, status: 200 }; };
+    await assert.rejects(checkEmergencyStatus(recoveryDb, fetchRecovery));
+    assert.strictEqual(calls, 0, 'The first worker must wait for the dispatch transaction to succeed');
+    await Promise.all([
+      checkEmergencyStatus(recoveryDb, fetchRecovery),
+      checkEmergencyStatus(recoveryDb, fetchRecovery),
+    ]);
+    assert.strictEqual(calls, commitBarrier ? 0 : 1,
+      'Concurrent workers can recover only claims that never passed the dispatch barrier');
+    const entry = recoveryOutbox._docs.find(row => row.data());
+    assert.strictEqual(entry.data().status, commitBarrier ? 'dispatching' : 'sent');
+    assert.strictEqual(recoveryNominee.data().notifiedDeadlines?.[entry.data().cycleId],
+      commitBarrier ? undefined : true);
+  }
+
+  // An old worker could have sent straight from either format of 'claimed'.
+  const oldDeadline = nowSec - 3600;
+  const oldEmail = 'old-claim@example.test';
+  const oldEmailHash = createHash('sha256').update(oldEmail).digest('hex');
+  for (const oldEntryId of [
+    `v2_${oldDeadline}_000000000_${oldEmailHash}`,
+    `${oldDeadline * 1000}_${oldEmailHash.slice(0, 24)}`,
+  ]) {
+    const oldOutbox = new MockCollection([new MockDocRef(oldEntryId, { status: 'claimed' })]);
+    const oldClaimDb = new MockFirestore([new MockDocRef('old-owner', {}, {
+      publicMeta: new MockCollection([new MockDocRef('info', {
+        emergencyEnabled: true, emergencyDeadline: new MockTimestamp(oldDeadline),
+      })]),
+      nominees: new MockCollection([new MockDocRef(oldEmail, { email: oldEmail })]),
+      notificationOutbox: oldOutbox,
+    })]);
+    await checkEmergencyStatus(oldClaimDb, async () => {
+      assert.fail('An older claim with possible delivery must never be replayed');
+    });
+    assert.strictEqual(oldOutbox.doc(oldEntryId).data().status, 'claimed');
+  }
+
   // 3. Owner check-in / disable / duration change during processing -> aborted before send
   const raceInfo = new MockDocRef('info', {
     emergencyEnabled: true,
@@ -450,7 +508,7 @@ async function runTests() {
   });
   assert.strictEqual(uncCalls, 1, 'Uncertain delivery must NOT be automatically resent on subsequent run');
 
-  // 8. Email success followed by Firestore failure -> stays claimed, not resent
+  // 8. Email success followed by Firestore failure leaves possible delivery.
   const fsFailOutbox = new MockCollection([]);
   const fsFailUser = new MockDocRef('userFsFail', { name: 'FsFail' }, {
     publicMeta: new MockCollection([new MockDocRef('info', {
@@ -482,6 +540,7 @@ async function runTests() {
     });
   } catch (_) { fsFailThrew = true; }
   assert.strictEqual(fsFailThrew, true, 'Post-email Firestore failure must throw');
+  assert.strictEqual(fsFailOutbox._docs.find(row => row.data()).data().status, 'dispatching');
 
   // 9. Plain timestamp-like map without toDate() is rejected
   assert.strictEqual(parseTimestampStrict({ seconds: Math.floor(nowMs / 1000), nanoseconds: 0 }), null, 'Plain map must be rejected');
@@ -538,7 +597,7 @@ async function runTests() {
       return { ok: true, status: 200, text: async () => 'OK' };
     });
   } catch (_) { fsFailThrew2 = true; }
-  assert.strictEqual(fsFailThrew2, false, 'Second run must skip claimed outbox without throwing');
+  assert.strictEqual(fsFailThrew2, false, 'Second run must skip the possible delivery without throwing');
   assert.strictEqual(fsFailCalls, 1, 'Email success followed by Firestore failure must not resend');
 
 
@@ -585,7 +644,7 @@ async function runTests() {
   })]);
   const bindingGet = binding.get.bind(binding);
   binding.get = async () => {
-    if (bindingOutbox._docs.some(doc => doc._data?.status === 'claimed')) binding._data.uid = 'uid-two';
+    if (bindingOutbox._docs.some(doc => doc._data?.status === 'pending_dispatch')) binding._data.uid = 'uid-two';
     return bindingGet();
   };
   await checkEmergencyStatus(bindingDb, tickFetch);
