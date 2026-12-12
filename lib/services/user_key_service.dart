@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 
@@ -66,6 +67,8 @@ class LegacyMigrationOutcome {
 
 class UserRootKeySession {
   static final Map<String, String> _unlockedByUid = {};
+  static final _generation = ValueNotifier<int>(0);
+  static ValueListenable<int> get generation => _generation;
 
   static void setUnlockedKey(String uid, String rootDEKBase64) {
     _unlockedByUid[uid] = rootDEKBase64;
@@ -79,6 +82,7 @@ class UserRootKeySession {
     } else {
       _unlockedByUid.clear();
     }
+    _generation.value++;
   }
 }
 

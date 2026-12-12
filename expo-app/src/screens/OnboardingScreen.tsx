@@ -273,8 +273,8 @@ const styles = StyleSheet.create({
   },
   outlinedLoginText: {
     color: CryptafColors.gold,
+    fontFamily: CryptafFonts.semiBold,
     fontSize: 16,
-    fontWeight: '600',
     letterSpacing: 0.5,
   },
 });

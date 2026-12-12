@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
 import 'package:cryptaf/services/personal_vault_record_store.dart';
+import 'package:cryptaf/services/user_key_service.dart';
 import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
@@ -13,27 +13,85 @@ import 'package:cryptaf/widgets/gradient_button.dart';
 
 class SecureNotesScreen extends StatefulWidget {
   final bool isTab;
-  const SecureNotesScreen({super.key, this.isTab = false});
+  final FirestoreService? firestore;
+  const SecureNotesScreen({super.key, this.isTab = false, this.firestore});
 
   @override
   State<SecureNotesScreen> createState() => _SecureNotesScreenState();
 }
 
-class _SecureNotesScreenState extends State<SecureNotesScreen> {
-  final FirestoreService _firestore = FirestoreService();
+class _SecureNotesScreenState extends State<SecureNotesScreen>
+    with WidgetsBindingObserver {
+  late final FirestoreService _firestore =
+      widget.firestore ?? FirestoreService();
   final CryptoService _crypto = CryptoService();
 
   final Map<String, Map<String, String>> _revealedNotes = {};
 
+  DialogRoute<void>? _plaintextDialog;
+  TextEditingController? _titleDraft;
+  TextEditingController? _contentDraft;
+  int _plaintextGeneration = 0;
+  bool _active = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    UserRootKeySession.generation.addListener(_clearPlaintext);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _active = state == null || state == AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (!_active) _clearPlaintext();
+  }
+
+  bool _isCurrent(String uid, int generation) =>
+      mounted &&
+      _active &&
+      generation == _plaintextGeneration &&
+      _firestore.currentUserId == uid;
+
+  void _clearPlaintext() {
+    _plaintextGeneration++;
+    _titleDraft?.clear();
+    _contentDraft?.clear();
+    final dialog = _plaintextDialog;
+    _plaintextDialog = null;
+    if (dialog?.isActive == true) dialog!.navigator?.removeRoute(dialog);
+    if (mounted) setState(_revealedNotes.clear);
+  }
+
+  @override
+  void dispose() {
+    UserRootKeySession.generation.removeListener(_clearPlaintext);
+    WidgetsBinding.instance.removeObserver(this);
+    _plaintextGeneration++;
+    _revealedNotes.clear();
+    super.dispose();
+  }
+
   static const _gold = Color(0xFFC9A84C);
   static const _bg = Color(0xFF0A0A0A);
 
-  void _showAddNoteDialog(BuildContext context) {
-    final TextEditingController titleCtrl = TextEditingController();
-    final TextEditingController contentCtrl = TextEditingController();
+  Future<void> _showAddNoteDialog(BuildContext context) async {
+    final uid = _firestore.currentUserId;
+    final generation = _plaintextGeneration;
+    if (uid == null ||
+        !_isCurrent(uid, generation) ||
+        _plaintextDialog != null) {
+      return;
+    }
+    final titleCtrl = TextEditingController();
+    final contentCtrl = TextEditingController();
+    _titleDraft = titleCtrl;
+    _contentDraft = contentCtrl;
     bool isSaving = false;
 
-    showDialog(
+    final route = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
       builder: (context) => StatefulBuilder(
@@ -58,6 +116,8 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: titleCtrl,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(color: Colors.white),
                   decoration: InputDecoration(
                     hintText: 'e.g. Secret Seed Phrase, Personal Log',
@@ -75,6 +135,8 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: contentCtrl,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(color: Colors.white),
                   maxLines: 6,
                   decoration: InputDecoration(
@@ -104,47 +166,48 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                     setDialogState(() => isSaving = true);
 
                     try {
-                      final uid = FirebaseAuth.instance.currentUser?.uid;
-                      final rootDEK = uid == null
-                          ? null
-                          : await unlockUserVault(context, uid);
-                      if (rootDEK != null && rootDEK.isNotEmpty) {
-                        final helper = PersonalVaultCryptoHelper(_crypto);
-                        await FirebaseFirestore.instance
-                            .collection('users')
-                            .doc(uid)
-                            .collection('notes')
-                            .add({
-                          'encryptedTitle':
-                              helper.encryptFieldV2(titleCtrl.text.trim(), rootDEK),
-                          'encryptedContent': helper.encryptFieldV2(
-                              contentCtrl.text.trim(), rootDEK),
-                          'cryptoVersion': 2,
-                          'createdAt': FieldValue.serverTimestamp(),
-                        });
-                      } else {
-                        throw Exception(
-                            'Per-user Root DEK must be unlocked before saving notes.');
+                      if (!_isCurrent(uid, generation)) return;
+                      final rootDEK = await unlockUserVault(context, uid);
+                      if (!_isCurrent(uid, generation) || !context.mounted) {
+                        return;
                       }
-                      if (!mounted) return;
-                      // ignore: use_build_context_synchronously
+                      if (rootDEK == null || rootDEK.isEmpty) {
+                        throw StateError('Unlock the vault key before saving.');
+                      }
+                      final helper = PersonalVaultCryptoHelper(_crypto);
+                      final encrypted = {
+                        'encryptedTitle': helper.encryptFieldV2(
+                            titleCtrl.text.trim(), rootDEK),
+                        'encryptedContent': helper.encryptFieldV2(
+                            contentCtrl.text.trim(), rootDEK),
+                        'cryptoVersion': 2,
+                        'createdAt': FieldValue.serverTimestamp(),
+                      };
+                      await FirebaseFirestore.instance
+                          .collection('users')
+                          .doc(uid)
+                          .collection('notes')
+                          .add(encrypted);
+                      if (!_isCurrent(uid, generation) || !context.mounted) {
+                        return;
+                      }
+                      titleCtrl.clear();
+                      contentCtrl.clear();
+                      final messenger = ScaffoldMessenger.of(context);
                       Navigator.pop(context);
-                      // ignore: use_build_context_synchronously
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content:
-                                Text('Note encrypted and saved successfully!'),
-                            backgroundColor: Colors.greenAccent),
-                      );
-                    } catch (e) {
+                      messenger.showSnackBar(const SnackBar(
+                        content: Text('Note encrypted and saved successfully!'),
+                        backgroundColor: Colors.greenAccent,
+                      ));
+                    } catch (_) {
+                      if (!_isCurrent(uid, generation) || !context.mounted) {
+                        return;
+                      }
                       setDialogState(() => isSaving = false);
-                      if (!mounted) return;
-                      // ignore: use_build_context_synchronously
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                            content: Text('Error saving note: $e'),
-                            backgroundColor: Colors.redAccent),
-                      );
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Could not save the encrypted note.'),
+                        backgroundColor: Colors.redAccent,
+                      ));
                     }
                   },
                 ),
@@ -161,11 +224,30 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
         ),
       ),
     );
+    try {
+      await _showPlaintextDialog(context, route);
+    } finally {
+      if (identical(_titleDraft, titleCtrl)) {
+        _titleDraft = null;
+        _contentDraft = null;
+      }
+      titleCtrl.dispose();
+      contentCtrl.dispose();
+    }
+  }
+
+  Future<void> _showPlaintextDialog(
+      BuildContext context, DialogRoute<void> route) async {
+    _plaintextDialog = route;
+    Navigator.of(context, rootNavigator: true).push(route);
+    await route.completed;
+    if (identical(_plaintextDialog, route)) _plaintextDialog = null;
   }
 
   void _showNoteDetails(
       BuildContext context, String title, String decryptedContent) {
-    showDialog(
+    if (_plaintextDialog != null) return;
+    final route = DialogRoute<void>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: _bg,
@@ -198,6 +280,7 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
         ],
       ),
     );
+    _showPlaintextDialog(context, route);
   }
 
   @override
@@ -302,22 +385,33 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                   final decContent = revealed?['encryptedContent'] ?? '';
 
                   Future<Map<String, String>?> readNote() async {
-                    final uid = FirebaseAuth.instance.currentUser?.uid;
-                    if (uid == null) return null;
+                    final uid = _firestore.currentUserId;
+                    final generation = _plaintextGeneration;
+                    if (uid == null || !_isCurrent(uid, generation)) {
+                      return null;
+                    }
                     try {
                       final root = await unlockUserVault(context, uid);
-                      if (root == null) return null;
+                      if (root == null || !_isCurrent(uid, generation)) {
+                        return null;
+                      }
                       final values = await readAndMigratePersonalRecord(
-                        doc.reference as DocumentReference<Map<String, dynamic>>,
+                        doc.reference
+                            as DocumentReference<Map<String, dynamic>>,
                         uid: uid,
                         rootDEK: root,
-                        fields: const {'title': 'encryptedTitle', 'content': 'encryptedContent'},
+                        fields: const {
+                          'title': 'encryptedTitle',
+                          'content': 'encryptedContent'
+                        },
                       );
-                      return FirebaseAuth.instance.currentUser?.uid == uid ? values : null;
+                      return _isCurrent(uid, generation) ? values : null;
                     } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                          content: Text('Could not read this note. Its stored copy was preserved.'),
+                      if (_isCurrent(uid, generation) && context.mounted) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(const SnackBar(
+                          content: Text(
+                              'Could not read this note. Its stored copy was preserved.'),
                         ));
                       }
                       return null;
@@ -427,7 +521,8 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                       onTap: () async {
                         final note = await readNote();
                         if (note != null && context.mounted) {
-                          _showNoteDetails(context, note['encryptedTitle']!, note['encryptedContent']!);
+                          _showNoteDetails(context, note['encryptedTitle']!,
+                              note['encryptedContent']!);
                         }
                       },
                     ),

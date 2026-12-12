@@ -8,6 +8,9 @@ class CloudinaryService {
 
   Future<String?> uploadFile(String fileName, Uint8List fileBytes,
       {String resourceType = 'auto'}) async {
+    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) {
+      throw StateError('Cloudinary uploads require an authorized storage environment.');
+    }
     try {
       if (_cloudName.isEmpty) {
         throw Exception(

@@ -101,8 +101,8 @@ export const SetupWizardScreen: React.FC<Props> = ({
             </View>
             <Text style={styles.heroTitle}>Secure Your Digital Legacy</Text>
             <Text style={styles.heroSubtitle}>
-              Complete these steps to activate end-to-end encryption and
-              emergency inheritance protection.
+              Complete these steps to activate client-side AES-256-GCM file
+              encryption and emergency inheritance protection.
             </Text>
           </GlassContainer>
 

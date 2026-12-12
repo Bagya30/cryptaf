@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Dimensions, StyleSheet, View } from 'react-native';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { CryptafColors } from '../theme/cryptafTheme';
 
 interface Props {
@@ -7,6 +8,24 @@ interface Props {
 }
 
 const { width, height } = Dimensions.get('window');
+
+const AuroraOrb: React.FC<{
+  id: string;
+  size: number;
+  color: string;
+  opacity: number;
+}> = ({ id, size, color, opacity }) => (
+  <Svg width={size} height={size}>
+    <Defs>
+      <RadialGradient id={id} cx="50%" cy="50%" r="50%">
+        <Stop offset="0%" stopColor={color} stopOpacity={opacity} />
+        <Stop offset="55%" stopColor={color} stopOpacity={opacity * 0.35} />
+        <Stop offset="100%" stopColor={color} stopOpacity={0} />
+      </RadialGradient>
+    </Defs>
+    <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={`url(#${id})`} />
+  </Svg>
+);
 
 export const AnimatedBackground: React.FC<Props> = ({ children }) => {
   const orb1 = useRef(new Animated.Value(0)).current;
@@ -46,90 +65,86 @@ export const AnimatedBackground: React.FC<Props> = ({ children }) => {
   return (
     <View style={styles.container}>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        {/* Orb 1: Gold - top left */}
+        {/* Orb 1: Subtle Gold Aurora - top left */}
         <Animated.View
           style={[
             styles.orb,
             {
-              width: 380,
-              height: 380,
-              borderRadius: 190,
-              backgroundColor: CryptafColors.auroraGold,
-              top: height * 0.08,
-              left: width * 0.05,
+              top: -60,
+              left: -80,
               transform: [
                 {
                   translateX: orb1.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [-30, 40],
+                    outputRange: [-20, 30],
                   }),
                 },
                 {
                   translateY: orb1.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [-20, 35],
+                    outputRange: [-15, 25],
                   }),
                 },
               ],
             },
           ]}
-        />
-        {/* Orb 2: Cyan - bottom right */}
+        >
+          <AuroraOrb id="auroraGold" size={440} color="#D4A853" opacity={0.14} />
+        </Animated.View>
+
+        {/* Orb 2: Subtle Cyan Aurora - bottom right */}
         <Animated.View
           style={[
             styles.orb,
             {
-              width: 320,
-              height: 320,
-              borderRadius: 160,
-              backgroundColor: CryptafColors.auroraCyan,
-              bottom: height * 0.08,
-              right: width * 0.02,
+              bottom: -60,
+              right: -70,
               transform: [
                 {
                   translateX: orb2.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [25, -35],
+                    outputRange: [20, -30],
                   }),
                 },
                 {
                   translateY: orb2.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [30, -25],
+                    outputRange: [25, -20],
                   }),
                 },
               ],
             },
           ]}
-        />
-        {/* Orb 3: Purple - middle right */}
+        >
+          <AuroraOrb id="auroraCyan" size={400} color="#06B6D4" opacity={0.12} />
+        </Animated.View>
+
+        {/* Orb 3: Subtle Purple Aurora - middle */}
         <Animated.View
           style={[
             styles.orb,
             {
-              width: 280,
-              height: 280,
-              borderRadius: 140,
-              backgroundColor: CryptafColors.auroraPurple,
-              top: height * 0.4,
-              right: width * 0.1,
+              top: height * 0.32,
+              right: width * 0.05 - 60,
               transform: [
                 {
                   translateX: orb3.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [-25, 25],
+                    outputRange: [-20, 20],
                   }),
                 },
                 {
                   translateY: orb3.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [20, -25],
+                    outputRange: [15, -20],
                   }),
                 },
               ],
             },
           ]}
-        />
+        >
+          <AuroraOrb id="auroraPurple" size={340} color="#A855F7" opacity={0.10} />
+        </Animated.View>
       </View>
       {children}
     </View>

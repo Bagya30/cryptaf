@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   StyleSheet,
   Text,
@@ -177,7 +178,23 @@ export default function App() {
     return unsubscribe;
   }, [loadSecurityForUser]);
 
-  const gateStatus = resolveAuthGateStatus(session);
+  const gateStatus = session.uid === user?.uid
+    ? resolveAuthGateStatus(session)
+    : user ? 'loading_security' : 'unauthenticated';
+
+  const handleSignOut = useCallback(async () => {
+    const previous = sessionRef.current;
+    const pending = { ...createInitialAuthSnapshot(), epoch: previous.epoch + 1 };
+    sessionRef.current = pending;
+    setSession(pending);
+    setUser(null);
+    setUnauthRoute('login');
+    try {
+      await signOutUser();
+    } catch {
+      Alert.alert('Sign-out incomplete', 'The vault is closed. Sign in again to proceed.');
+    }
+  }, []);
 
   useEffect(() => {
     if (gateStatus !== 'authenticated' || !user) {
@@ -187,14 +204,15 @@ export default function App() {
 
     const activeUid = user.uid;
     const monitor = new InactivityMonitor(async () => {
-      const hasPin = await isPinConfigured(activeUid);
+      const lockEpoch = sessionRef.current.epoch;
+      const hasPin = await isPinConfigured(activeUid).catch(() => false);
+      if (sessionRef.current.uid !== activeUid || sessionRef.current.epoch !== lockEpoch) return;
       if (hasPin) {
         setSession((prev) =>
           prev.uid === activeUid ? { ...prev, pinUnlocked: false } : prev
         );
       } else {
-        await signOutUser();
-        setUnauthRoute('login');
+        await handleSignOut();
       }
     }, 5 * 60 * 1000);
 
@@ -211,13 +229,7 @@ export default function App() {
       monitor.stop();
       appStateSub.remove();
     };
-  }, [gateStatus, user]);
-
-  const handleSignOut = async () => {
-    await signOutUser();
-    setUser(null);
-    setUnauthRoute('login');
-  };
+  }, [gateStatus, user, handleSignOut]);
 
   let activeScreen: React.ReactNode;
 
@@ -326,9 +338,13 @@ export default function App() {
           key={user.uid}
           uid={user.uid}
           userEmail={user.email || user.uid}
-          onLockNow={() =>
-            setSession((prev) => ({ ...prev, pinUnlocked: false }))
-          }
+          onLockNow={() => {
+            if (!session.pinConfigured) {
+              void handleSignOut();
+              return;
+            }
+            setSession((prev) => ({ ...prev, pinUnlocked: false }));
+          }}
           onSignOut={handleSignOut}
         />
       </View>

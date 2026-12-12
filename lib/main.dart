@@ -28,6 +28,19 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:cryptaf/web_url_stub.dart' if (dart.library.html) 'dart:html'
     as html;
 
+bool _isLocalFirebaseEmulatorHost(String host) {
+  if (host == 'localhost') return true;
+  if (!RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(host)) return false;
+  final parts = host.split('.').map(int.parse).toList();
+  final first = parts[0];
+  final second = parts[1];
+  return parts.every((part) => part <= 255) &&
+      (first == 127 ||
+          first == 10 ||
+          (first == 172 && second >= 16 && second <= 31) ||
+          (first == 192 && second == 168));
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SemanticsBinding.instance.ensureSemantics();
@@ -72,19 +85,31 @@ void main() async {
 
   try {
     if (useFirebaseEmulator) {
+      const project =
+          String.fromEnvironment('FIREBASE_EMULATOR_PROJECT', defaultValue: 'demo-cryptaf');
+      const host =
+          String.fromEnvironment('FIREBASE_EMULATOR_HOST', defaultValue: 'localhost');
+      const authPort = int.fromEnvironment('FIREBASE_AUTH_EMULATOR_PORT', defaultValue: 9099);
+      const firestorePort = int.fromEnvironment('FIRESTORE_EMULATOR_PORT', defaultValue: 8080);
+      if (!RegExp(r'^demo-cryptaf(?:-[a-z0-9]+)*$').hasMatch(project) ||
+          !_isLocalFirebaseEmulatorHost(host) ||
+          authPort < 1 || authPort > 65535 ||
+          firestorePort < 1 || firestorePort > 65535 || authPort == firestorePort) {
+        throw StateError('Use a Cryptaf demo project and distinct local emulator ports.');
+      }
       await Firebase.initializeApp(
         options: const FirebaseOptions(
           apiKey: 'demo-api-key',
-          authDomain: 'demo-cryptaf.firebaseapp.com',
-          projectId: 'demo-cryptaf',
-          storageBucket: 'demo-cryptaf.appspot.com',
+          authDomain: '$project.firebaseapp.com',
+          projectId: project,
+          storageBucket: '$project.appspot.com',
           messagingSenderId: '000000000000',
           appId: '1:000000000000:web:democryptaf',
         ),
       );
-      await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
-      FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
-      debugPrint('[FIREBASE] Connected to local emulators (demo-cryptaf)');
+      await FirebaseAuth.instance.useAuthEmulator(host, authPort);
+      FirebaseFirestore.instance.useFirestoreEmulator(host, firestorePort);
+      debugPrint('[FIREBASE] Connected to local emulators ($project)');
       await AuthService().validateCurrentSession();
     } else if (kIsWeb) {
       await Firebase.initializeApp(
@@ -110,11 +135,12 @@ void main() async {
       );
     }
   } catch (e) {
+    if (useFirebaseEmulator) rethrow;
     debugPrint("Firebase initialization error: $e");
   }
 
   // Initialize Firebase Performance
-  if (!kIsWeb) {
+  if (!kIsWeb && !useFirebaseEmulator) {
     try {
       FirebasePerformance.instance.setPerformanceCollectionEnabled(true);
     } catch (e) {
@@ -123,7 +149,7 @@ void main() async {
   }
 
   // Initialize Firebase Crashlytics for non-web platforms
-  if (!kIsWeb) {
+  if (!kIsWeb && !useFirebaseEmulator) {
     FlutterError.onError = (errorDetails) {
       FirebaseCrashlytics.instance.recordFlutterFatalError(errorDetails);
     };
