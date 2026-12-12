@@ -358,42 +358,58 @@ export async function decryptVaultFileForOwner(params: {
   return crypto.decryptFile(encryptedBytes, ownerRootDEKBase64, record.iv);
 }
 
+type NomineeEncryptedRecord = Pick<VaultFileRecord,
+  'downloadUrl' | 'isInheritable' | 'encryptionVersion' | 'iv' |
+  'salt' | 'nomineeSalt' | 'nomineeWrapIv' | 'deleted'> & {
+  encrypted?: boolean;
+  isEncrypted?: boolean;
+  nomineeWrappedDEK?: string | { ciphertext: string; iv: string; salt?: string; v?: number };
+};
+
 export async function decryptVaultFileForNominee(params: {
-  record: VaultFileRecord;
+  record: NomineeEncryptedRecord;
   nomineeOfflineKey: string;
   storage: StorageAdapter;
 }): Promise<Uint8Array> {
   const { record, nomineeOfflineKey, storage } = params;
-  if (!record.isInheritable) {
-    throw new Error('File is not marked inheritable.');
+  const wrapper = record.nomineeWrappedDEK;
+  if (!record.isInheritable || record.deleted === true || !record.iv || !wrapper) {
+    throw new Error('File is unavailable for nominee decryption.');
   }
-  if (!record.nomineeWrappedDEK || !record.iv) {
+
+  let wrappedCipher: string;
+  let wrapIv: string;
+  let nomineeKEK: string;
+  let legacy = false;
+  if (record.encryptionVersion === 2 && record.isEncrypted === true &&
+      typeof wrapper === 'string' && record.nomineeSalt && record.nomineeWrapIv) {
+    wrappedCipher = wrapper;
+    wrapIv = record.nomineeWrapIv;
+    nomineeKEK = await crypto.deriveKeyV2(nomineeOfflineKey, record.nomineeSalt);
+  } else if ((record.encryptionVersion === undefined || record.encryptionVersion === 1) &&
+      record.encrypted === true && typeof wrapper === 'object' &&
+      (wrapper.v === undefined || wrapper.v === 1) && record.salt &&
+      (wrapper.salt === undefined || wrapper.salt === record.salt) &&
+      typeof wrapper.ciphertext === 'string' && typeof wrapper.iv === 'string') {
+    legacy = true;
+    wrappedCipher = wrapper.ciphertext;
+    wrapIv = wrapper.iv;
+    nomineeKEK = crypto.deriveKey(nomineeOfflineKey, record.salt);
+  } else {
+    throw new Error('Unsupported nominee encryption metadata.');
+  }
+
+  const envelope = base64ToBytes(wrappedCipher);
+  if (envelope.length < 16 || base64ToBytes(wrapIv).length !== 12 ||
+      base64ToBytes(record.iv).length !== 12) {
     throw new Error('Malformed nominee encryption metadata.');
   }
-  let wrappedCipher = record.nomineeWrappedDEK;
-  let wrapIv = record.nomineeWrapIv || '';
-  let wrapSalt = record.nomineeSalt || '';
-  if (wrappedCipher.startsWith('{')) {
-    const parsed = JSON.parse(wrappedCipher);
-    wrappedCipher = parsed.ciphertext;
-    wrapIv = parsed.iv;
-    wrapSalt = parsed.salt || wrapSalt;
-  }
-  if (!wrapIv || !wrapSalt) {
-    throw new Error('Malformed nominee encryption metadata.');
-  }
-  const encryptedBytes = await storage.downloadEncryptedBytes(record.downloadUrl);
-  const nomineeKEK = await crypto.deriveKeyV2(nomineeOfflineKey, wrapSalt);
-  const dekBytes = crypto.decryptFileGCM(
-    base64ToBytes(wrappedCipher),
-    nomineeKEK,
-    wrapIv
-  );
-  return crypto.decryptFileGCM(
-    encryptedBytes,
-    bytesToBase64(dekBytes),
-    record.iv
-  );
+  const opened = crypto.decryptFileGCM(envelope, nomineeKEK, wrapIv);
+  // Flutter v1 wrapped the UTF-8 base64 string. Expo v2 wraps the raw 32 bytes.
+  const dek = legacy ? base64ToBytes(new TextDecoder('utf-8', { fatal: true }).decode(opened)) : opened;
+  if (dek.length !== 32) throw new Error('Invalid file key.');
+  const ciphertext = await storage.downloadEncryptedBytes(record.downloadUrl);
+  return crypto.decryptFileGCM(ciphertext, bytesToBase64(dek), record.iv);
 }
 
 export async function fetchUserVaultFiles(

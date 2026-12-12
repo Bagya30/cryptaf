@@ -32,7 +32,7 @@ async function auditEmergencyDeadlines(db, { allowMock = true } = {}) {
     conflictingDeadlines: 0,
     malformedStates: 0,
     reconciliationRequired: 0,
-    outbox: { claimed: 0, uncertain: 0, rejected: 0, inconsistentSent: 0 },
+    outbox: { pendingDispatch: 0, claimed: 0, dispatching: 0, uncertain: 0, rejected: 0, inconsistentSent: 0 },
   };
 
   const now = Date.now();
@@ -57,7 +57,11 @@ async function auditEmergencyDeadlines(db, { allowMock = true } = {}) {
     for (const row of outbox.docs) {
       const entry = row.data();
       switch (entry?.status) {
+        case 'pending_dispatch':
+          report.outbox.pendingDispatch++;
+          break;
         case 'claimed':
+        case 'dispatching':
         case 'uncertain':
         case 'rejected':
           report.outbox[entry.status]++;
@@ -73,7 +77,8 @@ async function auditEmergencyDeadlines(db, { allowMock = true } = {}) {
       report.outbox.inconsistentSent += sent.filter(({ id, entry }) => !hasSentMarker(entry, id, nominees)).length;
     }
   }
-  report.reconciliationRequired = Object.values(report.outbox).reduce((total, count) => total + count, 0);
+  const { claimed, dispatching, uncertain, rejected, inconsistentSent } = report.outbox;
+  report.reconciliationRequired = claimed + dispatching + uncertain + rejected + inconsistentSent;
   return report;
 }
 
