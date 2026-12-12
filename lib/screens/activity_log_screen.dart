@@ -1,5 +1,4 @@
 import 'package:cryptaf/services/personal_record_schema.dart';
-import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
@@ -54,7 +53,7 @@ class ActivityLogScreen extends StatelessWidget {
 
     Map<String, int> activityMap = {};
     for (var doc in docs) {
-      final data = doc.data() as Map<String, dynamic>;
+      final data = doc.data();
       final ts = activityTime(data);
       if (ts != null) {
         final dt = ts;
@@ -183,7 +182,7 @@ class ActivityLogScreen extends StatelessWidget {
                     itemCount: snapshot.data!.length,
                     itemBuilder: (context, index) {
                       final doc = snapshot.data![index];
-                      final data = doc.data() as Map<String, dynamic>;
+                      final data = doc.data();
                       final type = activityType(data);
                       final String details = data['details'] ?? '';
                       final timestamp = activityTime(data);

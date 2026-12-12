@@ -181,6 +181,35 @@ async function run() {
     });
 
     const willRef = doc(db, 'users', ownerUid, 'digital_will', 'user_will');
+    const legacyWillRef = doc(db, 'users', ownerUid, 'digital_will', 'main');
+    await setDoc(legacyWillRef, {
+      cryptoVersion: 2,
+      encryptedContent: encryptFieldV2('Original legacy revision', rootDEKBase64),
+    });
+    const interrupted = await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64);
+    assert.equal((await getDocFromServer(willRef)).exists(), false);
+    const concurrentLegacyContent = encryptFieldV2('Latest legacy revision', rootDEKBase64);
+    await setDoc(legacyWillRef, {
+      cryptoVersion: 2, encryptedContent: concurrentLegacyContent,
+    });
+    await assert.rejects(
+      services.personal.saveDigitalWill(ownerUid, rootDEKBase64, 'Uncommitted draft', interrupted),
+      /stored will changed/
+    );
+    assert.equal((await getDocFromServer(willRef)).exists(), false);
+    const resumed = await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64);
+    const migrated = await services.personal.saveDigitalWill(
+      ownerUid, rootDEKBase64, 'Latest legacy revision', resumed
+    );
+    assert.deepStrictEqual(
+      (await getDocFromServer(legacyWillRef)).data().encryptedContent,
+      concurrentLegacyContent
+    );
+    assert.deepStrictEqual(
+      (await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64)).content.operations,
+      migrated.content.operations
+    );
+
     const delta = [
       { insert: 'Fixture bold', attributes: { bold: true } },
       { insert: '\n' },
@@ -188,6 +217,7 @@ async function run() {
     await setDoc(willRef, {
       schemaVersion: 2, cryptoVersion: 2, contentFormat: 'quill-delta-v1',
       encryptedContent: encryptFieldV2(JSON.stringify(delta), rootDEKBase64),
+      legacyMainRevision: migrated.revision.legacy,
     });
     const rich = await services.personal.fetchDigitalWill(ownerUid, rootDEKBase64);
     assert.equal(rich.content.formatted, true);
@@ -240,7 +270,7 @@ async function run() {
     const restored = (await getDocFromServer(fileSnap.ref)).data();
     assert.equal(restored.ownerWrappedDEK, fileSnap.data().ownerWrappedDEK);
     assert.equal(restored.deleted, false);
-    console.log('Verified atomic active/trash transition and non-destructive formatted will reads.');
+    console.log('Verified atomic trash moves, interrupted Will migration and non-destructive formatted Will reads.');
 
     // 5. Bidirectional Flutter GCMEnvelope JSON format compatibility check
     const fileDEK = cs.generateDEK();

@@ -174,9 +174,10 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
         );
       }
     } on DigitalWillConflict {
-      if (mounted)
+      if (mounted) {
         setState(() =>
             _errorMsg = 'The stored will changed. Reload it before saving.');
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _errorMsg = e is FirebaseException &&
