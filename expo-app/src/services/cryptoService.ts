@@ -101,6 +101,8 @@ const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 export class CryptoService {
+  constructor(private readonly secureRandomBytes = getRandomBytes) {}
+
   /**
    * Matches Flutter CryptoService.deriveKey: PBKDF2-HMAC-SHA256, 10,000 iterations,
    * UTF-8 password & UTF-8 salt, 32-byte key returned as base64.
@@ -144,7 +146,7 @@ export class CryptoService {
     if (key.length !== 32) {
       throw new Error('AES-256 key must be 32 bytes.');
     }
-    const iv = ivBase64 ? base64ToBytes(ivBase64) : getRandomBytes(16);
+    const iv = ivBase64 ? base64ToBytes(ivBase64) : this.secureRandomBytes(16);
     if (iv.length !== 16) {
       throw new Error('AES-CBC IV must be 16 bytes.');
     }
@@ -185,7 +187,7 @@ export class CryptoService {
     if (key.length !== 32) {
       throw new Error('AES-256-GCM key must be 32 bytes.');
     }
-    const iv = ivBase64 ? base64ToBytes(ivBase64) : getRandomBytes(12);
+    const iv = ivBase64 ? base64ToBytes(ivBase64) : this.secureRandomBytes(12);
     if (iv.length !== 12) {
       throw new Error('AES-GCM nonce must be 12 bytes.');
     }
@@ -224,17 +226,17 @@ export class CryptoService {
   }
 
   generateDEK(): string {
-    return bytesToBase64(getRandomBytes(32));
+    return bytesToBase64(this.secureRandomBytes(32));
   }
 
   generateSalt(): string {
-    return bytesToBase64(getRandomBytes(16));
+    return bytesToBase64(this.secureRandomBytes(16));
   }
 
   generateOfflineNomineeKey(): string {
     const chars =
       'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#%^&*';
-    const bytes = getRandomBytes(12);
+    const bytes = this.secureRandomBytes(12);
     let out = '';
     for (let i = 0; i < 12; i++) {
       out += chars[bytes[i] % chars.length];

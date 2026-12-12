@@ -5,7 +5,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
-import 'package:cryptaf/services/user_key_service.dart';
+import 'package:cryptaf/services/personal_vault_record_store.dart';
+import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -22,7 +23,7 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
   final FirestoreService _firestore = FirestoreService();
   final CryptoService _crypto = CryptoService();
 
-  final Set<String> _revealedNotes = {};
+  final Map<String, Map<String, String>> _revealedNotes = {};
 
   static const _gold = Color(0xFFC9A84C);
   static const _bg = Color(0xFF0A0A0A);
@@ -104,9 +105,9 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
 
                     try {
                       final uid = FirebaseAuth.instance.currentUser?.uid;
-                      final rootDEK = uid != null
-                          ? UserRootKeySession.getUnlockedKey(uid)
-                          : null;
+                      final rootDEK = uid == null
+                          ? null
+                          : await unlockUserVault(context, uid);
                       if (rootDEK != null && rootDEK.isNotEmpty) {
                         final helper = PersonalVaultCryptoHelper(_crypto);
                         await FirebaseFirestore.instance
@@ -197,105 +198,6 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
         ],
       ),
     );
-  }
-
-  Future<bool> _promptVaultPassword() async {
-    final TextEditingController passCtrl = TextEditingController();
-    bool isChecking = false;
-    String errorMsg = '';
-    bool obscurePass = true;
-
-    return await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => StatefulBuilder(
-            builder: (context, setDialogState) => AlertDialog(
-              backgroundColor: _bg,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: const BorderSide(color: Colors.white12)),
-              title: Text('Enter Vault Password',
-                  style: GoogleFonts.oxanium(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: passCtrl,
-                    obscureText: obscurePass,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      hintText: 'Password',
-                      hintStyle: const TextStyle(color: Colors.white24),
-                      filled: true,
-                      fillColor: Colors.white.withOpacity(0.05),
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          obscurePass
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
-                          color: const Color(0xFFC9A84C),
-                          size: 20,
-                        ),
-                        onPressed: () =>
-                            setDialogState(() => obscurePass = !obscurePass),
-                      ),
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none),
-                    ),
-                  ),
-                  if (errorMsg.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    Text(errorMsg,
-                        style: const TextStyle(
-                            color: Colors.redAccent, fontSize: 13)),
-                  ],
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('Cancel',
-                      style: TextStyle(color: Colors.white54)),
-                ),
-                TextButton(
-                  onPressed: isChecking
-                      ? null
-                      : () async {
-                          setDialogState(() {
-                            isChecking = true;
-                            errorMsg = '';
-                          });
-
-                          final isValid =
-                              await _crypto.verifyVaultPassword(passCtrl.text);
-                          if (isValid) {
-                            if (!mounted) return;
-                            // ignore: use_build_context_synchronously
-                            if (mounted) Navigator.pop(context, true);
-                          } else {
-                            setDialogState(() {
-                              errorMsg = 'Incorrect password';
-                              isChecking = false;
-                            });
-                          }
-                        },
-                  child: isChecking
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                              color: _gold, strokeWidth: 2))
-                      : const Text('Unlock',
-                          style: TextStyle(
-                              color: _gold, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            ),
-          ),
-        ) ??
-        false;
   }
 
   @override
@@ -394,29 +296,33 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                     const SizedBox(height: 16),
                 itemBuilder: (context, index) {
                   final doc = docs[index];
-                  final data = doc.data() as Map<String, dynamic>;
-                  final uid = FirebaseAuth.instance.currentUser?.uid;
-                  final rootDEK = uid != null
-                      ? UserRootKeySession.getUnlockedKey(uid)
-                      : null;
-                  final helper = PersonalVaultCryptoHelper(_crypto);
-                  final v2Title = data['encryptedTitle'] as Map<String, dynamic>?;
-                  final v2Content =
-                      data['encryptedContent'] as Map<String, dynamic>?;
-                  final decTitle = v2Title != null
-                      ? helper.decryptField(
-                          v2Envelope: v2Title, rootDEKBase64: rootDEK)
-                      : helper.decryptField(
-                          legacyCiphertext: data['title']?.toString(),
-                          legacyMasterKeyBase64: _crypto.masterAppKey);
-                  final decContent = v2Content != null
-                      ? helper.decryptField(
-                          v2Envelope: v2Content, rootDEKBase64: rootDEK)
-                      : helper.decryptField(
-                          legacyCiphertext: data['content']?.toString(),
-                          legacyMasterKeyBase64: _crypto.masterAppKey);
+                  final revealed = _revealedNotes[doc.id];
+                  final isRevealed = revealed != null;
+                  final decTitle = revealed?['encryptedTitle'] ?? '';
+                  final decContent = revealed?['encryptedContent'] ?? '';
 
-                  final isRevealed = _revealedNotes.contains(doc.id);
+                  Future<Map<String, String>?> readNote() async {
+                    final uid = FirebaseAuth.instance.currentUser?.uid;
+                    if (uid == null) return null;
+                    try {
+                      final root = await unlockUserVault(context, uid);
+                      if (root == null) return null;
+                      final values = await readAndMigratePersonalRecord(
+                        doc.reference as DocumentReference<Map<String, dynamic>>,
+                        uid: uid,
+                        rootDEK: root,
+                        fields: const {'title': 'encryptedTitle', 'content': 'encryptedContent'},
+                      );
+                      return FirebaseAuth.instance.currentUser?.uid == uid ? values : null;
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Could not read this note. Its stored copy was preserved.'),
+                        ));
+                      }
+                      return null;
+                    }
+                  }
 
                   return GlassContainer(
                     padding: const EdgeInsets.symmetric(
@@ -462,11 +368,9 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                                   _revealedNotes.remove(doc.id);
                                 });
                               } else {
-                                final isValid = await _promptVaultPassword();
-                                if (isValid) {
-                                  setState(() {
-                                    _revealedNotes.add(doc.id);
-                                  });
+                                final note = await readNote();
+                                if (note != null && mounted) {
+                                  setState(() => _revealedNotes[doc.id] = note);
                                 }
                               }
                             },
@@ -521,11 +425,9 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                         ],
                       ),
                       onTap: () async {
-                        final isValid = await _promptVaultPassword();
-                        if (isValid) {
-                          if (!mounted) return;
-                          // ignore: use_build_context_synchronously
-                          _showNoteDetails(context, decTitle, decContent);
+                        final note = await readNote();
+                        if (note != null && context.mounted) {
+                          _showNoteDetails(context, note['encryptedTitle']!, note['encryptedContent']!);
                         }
                       },
                     ),

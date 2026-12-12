@@ -158,9 +158,9 @@ class LoginScreenState extends State<LoginScreen> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () {
+                  onPressed: () async {
                     Navigator.pop(context); // close dialog
-                    _navigateAfterGoogleSignIn(user!);
+                    await _navigateAfterGoogleSignIn(user!);
                   },
                   child: const Text('I Have Saved It Securely',
                       style: TextStyle(
@@ -174,7 +174,7 @@ class LoginScreenState extends State<LoginScreen> {
       } else {
         if (mounted) {
           setState(() => _isLoading = false);
-          _navigateAfterGoogleSignIn(user);
+          await _navigateAfterGoogleSignIn(user);
         }
       }
     } catch (e) {
@@ -187,12 +187,40 @@ class LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _navigateAfterGoogleSignIn(User user) {
+  bool _requiresLegacyTotp(Map<String, dynamic>? profile) =>
+      profile?.containsKey('twoFactorEnabled') == true &&
+      profile?['twoFactorEnabled'] != false;
+
+  Future<void> _navigateAfterGoogleSignIn(User user) async {
     if (user.emailVerified) {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
-        (route) => false,
-      );
+      try {
+        final profile = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(user.uid)
+            .get(const GetOptions(source: Source.server));
+        if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) return;
+        final data = profile.data();
+        if (_requiresLegacyTotp(data)) {
+          final secret = data?['totpSecret'];
+          await _handlePostLogin(user.uid, user.email ?? '', true,
+              secret is String ? secret : null);
+          return;
+        }
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const DashboardScreen()),
+          (route) => false,
+        );
+      } catch (_) {
+        if (FirebaseAuth.instance.currentUser?.uid == user.uid) {
+          await FirebaseAuth.instance.signOut();
+        }
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            error = 'Could not verify your sign-in settings. Try again when online.';
+          });
+        }
+      }
     } else {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
@@ -311,6 +339,17 @@ class LoginScreenState extends State<LoginScreen> {
 
   Future<void> _handlePostLogin(String uid, String userEmail,
       bool twoFactorEnabled, String? encryptedSecret) async {
+    if (twoFactorEnabled && (encryptedSecret == null || encryptedSecret.isEmpty)) {
+      await FirebaseAuth.instance.signOut();
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          error = 'Your authenticator setup is unavailable. Contact support to recover access.';
+        });
+      }
+      return;
+    }
+
     String ipAddress = 'Unknown IP';
     try {
       final res = await http
@@ -667,10 +706,10 @@ class LoginScreenState extends State<LoginScreen> {
                                           .doc(result.uid)
                                           .get();
                                       final data = doc.data();
-                                      final bool twoFactorEnabled =
-                                          data?['twoFactorEnabled'] ?? false;
+                                      final twoFactorEnabled = _requiresLegacyTotp(data);
+                                      final secret = data?['totpSecret'];
                                       final String? encryptedSecret =
-                                          data?['totpSecret'] as String?;
+                                          secret is String ? secret : null;
 
                                       await _handlePostLogin(result.uid, email,
                                           twoFactorEnabled, encryptedSecret);

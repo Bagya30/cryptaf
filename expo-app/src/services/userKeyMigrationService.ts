@@ -35,23 +35,24 @@ const utf8Dec = new TextDecoder('utf-8', { fatal: true });
 
 export async function createUserKeyBundle(
   masterPassword: string,
-  recoveryPhrase: string
+  recoveryPhrase: string,
+  bundleCrypto = crypto
 ): Promise<{ bundle: UserKeyBundle; rootDEKBase64: string }> {
-  const rootDEKBase64 = crypto.generateDEK();
+  const rootDEKBase64 = bundleCrypto.generateDEK();
   const rootDEKBytes = base64ToBytes(rootDEKBase64);
-  const passwordSalt = crypto.generateSalt();
-  const recoverySalt = crypto.generateSalt();
+  const passwordSalt = bundleCrypto.generateSalt();
+  const recoverySalt = bundleCrypto.generateSalt();
 
-  const passwordKEK = await crypto.deriveKeyV2(masterPassword, passwordSalt);
-  const recoveryKEK = await crypto.deriveKeyV2(recoveryPhrase, recoverySalt);
+  const passwordKEK = await bundleCrypto.deriveKeyV2(masterPassword, passwordSalt);
+  const recoveryKEK = await bundleCrypto.deriveKeyV2(recoveryPhrase, recoverySalt);
 
-  const passwordEnv = crypto.encryptFileGCM(
+  const passwordEnv = bundleCrypto.encryptFileGCM(
     rootDEKBytes,
     passwordKEK,
     undefined,
     passwordSalt
   );
-  const recoveryEnv = crypto.encryptFileGCM(
+  const recoveryEnv = bundleCrypto.encryptFileGCM(
     rootDEKBytes,
     recoveryKEK,
     undefined,
@@ -93,22 +94,27 @@ export async function unwrapRootDEKWithRecovery(
 export async function rewrapRootDEKForPasswordChange(
   bundle: UserKeyBundle,
   oldPassword: string,
-  newPassword: string
+  newPassword: string,
+  bundleCrypto = crypto
 ): Promise<UserKeyBundle> {
   const rootDEK = await unwrapRootDEKWithPassword(bundle, oldPassword);
-  const newSalt = crypto.generateSalt();
-  const newKEK = await crypto.deriveKeyV2(newPassword, newSalt);
-  const newEnv = crypto.encryptFileGCM(
+  const newSalt = bundleCrypto.generateSalt();
+  const newKEK = await bundleCrypto.deriveKeyV2(newPassword, newSalt);
+  const newEnv = bundleCrypto.encryptFileGCM(
     base64ToBytes(rootDEK),
     newKEK,
     undefined,
     newSalt
   );
-  return {
+  const updated = {
     ...bundle,
     passwordSalt: newSalt,
     passwordWrappedRootDEK: { ...newEnv.toMap(), v: 2 },
   };
+  if (await unwrapRootDEKWithPassword(updated, newPassword) !== rootDEK) {
+    throw new Error('Could not verify the new vault passphrase.');
+  }
+  return updated;
 }
 
 /**

@@ -8,11 +8,11 @@
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.0",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "expo": "~58.1.2",
-    "expo-camera": "~58.0.14",
+    "expo": "~58.1.3",
+    "expo-camera": "~58.0.15",
     "expo-crypto": "~58.0.9",
     "expo-document-picker": "~58.0.5",
-    "expo-file-system": "~58.0.17",
+    "expo-file-system": "~58.0.18",
     "expo-font": "~58.0.12",
     "expo-image-manipulator": "~58.0.16",
     "expo-local-authentication": "~58.0.3",
@@ -36,7 +36,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsc --ignoreConfig --rootDir src --outDir .test-dist --module commonjs --target es2022 --moduleResolution bundler --esModuleInterop --skipLibCheck src/services/totpService.ts src/services/inactivityService.ts src/services/pinKdf.ts src/services/authStateMachine.ts src/services/cryptoService.ts src/services/userKeyMigrationService.ts src/services/vaultService.ts src/services/emergencyNomineeService.ts src/services/personalSecurityService.ts src/services/cloudinaryService.ts src/services/assistantService.ts src/config/firebase.ts && node test/phase2.test.js && node test/phase3a.test.js && node test/phase3b.test.js && node test/phase4.test.js && node test/phase5.test.js && node test/phase6.test.js"
+    "test": "tsc --ignoreConfig --rootDir src --outDir .test-dist --module commonjs --target es2022 --moduleResolution bundler --esModuleInterop --skipLibCheck src/services/totpService.ts src/services/inactivityService.ts src/services/pinKdf.ts src/services/authStateMachine.ts src/services/cryptoService.ts src/services/userKeyMigrationService.ts src/services/vaultKeySessionService.ts src/services/vaultService.ts src/services/emergencyNomineeService.ts src/services/personalSecurityService.ts src/services/cloudinaryService.ts src/services/assistantService.ts src/config/firebase.ts && node test/phase2.test.js && node test/phase3a.test.js && node test/phase3b.test.js && node test/phase4.test.js && node test/phase5.test.js && node test/phase6.test.js && node --test test/vaultKeyEnrollment.test.js"
   },
   "private": true
 }

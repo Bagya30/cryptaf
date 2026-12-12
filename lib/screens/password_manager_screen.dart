@@ -7,7 +7,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/personal_vault_crypto_helper.dart';
-import 'package:cryptaf/services/user_key_service.dart';
+import 'package:cryptaf/services/personal_vault_record_store.dart';
+import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -202,9 +203,9 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
 
                     try {
                       final uid = FirebaseAuth.instance.currentUser?.uid;
-                      final rootDEK = uid != null
-                          ? UserRootKeySession.getUnlockedKey(uid)
-                          : null;
+                      final rootDEK = uid == null
+                          ? null
+                          : await unlockUserVault(context, uid);
                       if (rootDEK != null && rootDEK.isNotEmpty) {
                         final v2Env = PersonalVaultCryptoHelper(_crypto)
                             .encryptFieldV2(passwordCtrl.text, rootDEK);
@@ -340,8 +341,19 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                         });
                       }
                     },
-                  ),
-                ],
+                   ),
+                   TextButton(
+                     onPressed: _isUnlocking ? null : () async {
+                       final uid = FirebaseAuth.instance.currentUser?.uid;
+                       if (uid == null) return;
+                       final root = await unlockUserVault(context, uid);
+                       if (root != null && mounted) {
+                         setState(() => _isVaultUnlocked = true);
+                       }
+                     },
+                     child: const Text('Use personal vault key'),
+                   ),
+                 ],
               ),
             ),
           ),
@@ -466,31 +478,33 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                   final docId = doc.id;
                   final website = data['website'] ?? 'Unknown';
                   final username = data['username'] ?? '';
-                  final encryptedPassRaw = data['encryptedPassword'];
                   final isRevealed = _revealedPasswords.contains(docId);
+                  final displayPass = isRevealed
+                      ? _decryptedPasswordsCache[docId] ?? '••••••••••••'
+                      : '••••••••••••';
 
-                  String displayPass = '••••••••••••';
-                  if (isRevealed) {
-                    if (!_decryptedPasswordsCache.containsKey(docId)) {
-                      final uid = FirebaseAuth.instance.currentUser?.uid;
-                      final rootDEK = uid != null
-                          ? UserRootKeySession.getUnlockedKey(uid)
-                          : null;
-                      if (encryptedPassRaw is Map<String, dynamic>) {
-                        _decryptedPasswordsCache[docId] =
-                            PersonalVaultCryptoHelper(_crypto).decryptField(
-                          v2Envelope: encryptedPassRaw,
-                          rootDEKBase64: rootDEK,
-                        );
-                      } else {
-                        _decryptedPasswordsCache[docId] =
-                            PersonalVaultCryptoHelper(_crypto).decryptField(
-                          legacyCiphertext: encryptedPassRaw?.toString(),
-                          legacyMasterKeyBase64: _crypto.masterAppKey,
-                        );
+                  Future<String?> readPassword() async {
+                    final uid = FirebaseAuth.instance.currentUser?.uid;
+                    if (uid == null) return null;
+                    try {
+                      final root = await unlockUserVault(context, uid);
+                      if (root == null) return null;
+                      final values = await readAndMigratePersonalRecord(
+                        doc.reference as DocumentReference<Map<String, dynamic>>,
+                        uid: uid,
+                        rootDEK: root,
+                        fields: const {'encryptedPassword': 'encryptedPassword'},
+                      );
+                      return FirebaseAuth.instance.currentUser?.uid == uid
+                          ? values['encryptedPassword'] : null;
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Could not read this password. Its stored copy was preserved.'),
+                        ));
                       }
+                      return null;
                     }
-                    displayPass = _decryptedPasswordsCache[docId]!;
                   }
 
                   return GlassContainer(
@@ -528,13 +542,19 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                                       color: Colors.white70, fontSize: 13)),
                               const SizedBox(height: 6),
                               GestureDetector(
-                                onTap: () {
-                                  setState(() {
-                                    if (isRevealed) {
+                                onTap: () async {
+                                  if (isRevealed) {
+                                    setState(() {
                                       _revealedPasswords.remove(docId);
-                                    } else {
-                                      _revealedPasswords.add(docId);
-                                    }
+                                      _decryptedPasswordsCache.remove(docId);
+                                    });
+                                    return;
+                                  }
+                                  final decrypted = await readPassword();
+                                  if (decrypted == null || !mounted) return;
+                                  setState(() {
+                                    _decryptedPasswordsCache[docId] = decrypted;
+                                    _revealedPasswords.add(docId);
                                   });
                                 },
                                 child: Container(
@@ -578,31 +598,9 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                         IconButton(
                           icon: const Icon(Icons.copy_outlined,
                               color: Color(0xFFC9A84C)),
-                          onPressed: () {
-                            if (!_decryptedPasswordsCache.containsKey(docId)) {
-                              final uid =
-                                  FirebaseAuth.instance.currentUser?.uid;
-                              final rootDEK = uid != null
-                                  ? UserRootKeySession.getUnlockedKey(uid)
-                                  : null;
-                              if (encryptedPassRaw is Map<String, dynamic>) {
-                                _decryptedPasswordsCache[docId] =
-                                    PersonalVaultCryptoHelper(_crypto)
-                                        .decryptField(
-                                  v2Envelope: encryptedPassRaw,
-                                  rootDEKBase64: rootDEK,
-                                );
-                              } else {
-                                _decryptedPasswordsCache[docId] =
-                                    PersonalVaultCryptoHelper(_crypto)
-                                        .decryptField(
-                                  legacyCiphertext:
-                                      encryptedPassRaw?.toString(),
-                                  legacyMasterKeyBase64: _crypto.masterAppKey,
-                                );
-                              }
-                            }
-                            final decrypted = _decryptedPasswordsCache[docId]!;
+                          onPressed: () async {
+                            final decrypted = await readPassword();
+                            if (decrypted == null || !context.mounted) return;
                             Clipboard.setData(ClipboardData(text: decrypted));
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(

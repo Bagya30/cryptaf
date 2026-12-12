@@ -314,6 +314,7 @@ export default function App() {
         onTouchStart={() => monitorRef.current?.reset()}
       >
         <DashboardScreen
+          key={user.uid}
           uid={user.uid}
           userEmail={user.email || user.uid}
           onLockNow={() =>

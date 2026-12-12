@@ -42,10 +42,18 @@ class TwoFactorVerificationScreenState
 
     await Future.delayed(const Duration(milliseconds: 500));
 
-    // Decrypt secret
-    final secret =
-        _crypto.decryptString(widget.encryptedSecret, _crypto.masterAppKey);
-    final isValid = _totp.verifyTOTP(secret, _codeController.text);
+    final bool isValid;
+    try {
+      final secret = _totp.openLegacySeed(widget.encryptedSecret, _crypto.masterAppKey);
+      isValid = _totp.verifyTOTP(secret, _codeController.text);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = 'Your authenticator setup is unavailable. Return to sign-in to use account recovery.';
+      });
+      return;
+    }
 
     if (!mounted) return;
 
