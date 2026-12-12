@@ -10,6 +10,102 @@ const {
 } = require('../.test-dist/services/personalSecurityService');
 const { CloudinaryStorageAdapter } = require('../.test-dist/services/cloudinaryService');
 
+const {
+  activityTime, dateOnly, expiryDay, firstText, plainWill, readWillDelta, selectWill, willRecordRevision,
+} = require('../.test-dist/services/personalRecordSchema');
+
+async function checkPersonalFirestoreWrites(root) {
+  const Module = require('node:module');
+  const servicePath = require.resolve('../.test-dist/services/personalSecurityService');
+  const originalService = require.cache[servicePath];
+  const load = Module._load;
+  const records = new Map();
+  const added = [];
+  let hasPendingWrites = false;
+  const stamp = Symbol('server timestamp');
+  const snapshot = (path) => ({
+    exists: () => records.has(path),
+    data: () => records.get(path),
+    metadata: { hasPendingWrites },
+  });
+  const firestore = {
+    doc: (_db, ...segments) => segments.join('/'),
+    collection: (_db, ...segments) => segments.join('/'),
+    getDocFromServer: async (path) => snapshot(path),
+    runTransaction: async (_db, fn) => fn({
+      get: async (path) => snapshot(path),
+      set: (path, value) => records.set(path, value),
+      update: (path, value) => records.set(path, { ...records.get(path), ...value }),
+    }),
+    addDoc: async (path, data) => {
+      added.push({ path, data });
+      return { id: 'fixture-id' };
+    },
+    serverTimestamp: () => stamp,
+    Timestamp: { fromDate: (date) => ({ toDate: () => date }) },
+  };
+  let service;
+  try {
+    delete require.cache[servicePath];
+    Module._load = function(request, parent, isMain) {
+      if (parent?.filename === servicePath) {
+        if (request === 'firebase/firestore') return firestore;
+        if (request === '../config/firebase') return { getFirebaseServices: () => ({ db: {} }) };
+      }
+      return load.call(this, request, parent, isMain);
+    };
+    service = require(servicePath);
+  } finally {
+    Module._load = load;
+    require.cache[servicePath] = originalService;
+  }
+
+  const primary = 'users/fixture/digital_will/user_will';
+  const legacy = 'users/fixture/digital_will/main';
+  const historical = {
+    cryptoVersion: 2,
+    encryptedContent: encryptFieldV2('Legacy will', root),
+    updatedAt: 'original timestamp',
+  };
+  records.set(legacy, historical);
+  hasPendingWrites = true;
+  await assert.rejects(service.fetchDigitalWill('fixture', root), /syncing/i);
+  hasPendingWrites = false;
+  const initial = await service.fetchDigitalWill('fixture', root);
+  assert.strictEqual(initial.content.text, 'Legacy will');
+  assert.strictEqual(records.size, 1);
+
+  const firstSave = await service.saveDigitalWill('fixture', root, 'New will', initial);
+  assert.strictEqual(records.get(primary).schemaVersion, 2);
+  assert.strictEqual(records.get(legacy), historical);
+  assert.deepStrictEqual((await service.fetchDigitalWill('fixture', root)).content.operations,
+    [{ insert: 'New will\n' }]);
+
+  await assert.rejects(service.saveDigitalWill('fixture', root, 'Stale edit', initial), /changed/i);
+  records.set(legacy, { ...historical, encryptedContent: encryptFieldV2('Concurrent old client edit', root) });
+  await assert.rejects(service.saveDigitalWill('fixture', root, 'Stale edit', firstSave), /changed/i);
+  await assert.rejects(service.fetchDigitalWill('fixture', root), /two different/i);
+  assert.strictEqual(decryptFieldV2(records.get(primary).encryptedContent, root), '[{"insert":"New will\\n"}]');
+
+  await service.addPasswordEntry('fixture', root, {
+    title: ' Fixture site ', username: ' fixture-user ', password: 'secret with space ',
+  });
+  await service.addExpiryDoc('fixture', {
+    docName: 'Fixture passport', category: 'Travel', expiryDateIso: '2028-02-29',
+  });
+  await service.logVaultActivity('fixture', 'password_added', 'Added fixture');
+  assert.strictEqual(added[0].data.website, 'Fixture site');
+  assert.strictEqual(added[0].data.createdAt, stamp);
+  assert.strictEqual(decryptFieldV2(added[0].data.encryptedPassword, root), 'secret with space ');
+  assert.strictEqual(added[1].data.expiryDate.toDate().toISOString(), '2028-02-29T00:00:00.000Z');
+  assert.strictEqual(added[1].data.title, 'Fixture passport');
+  assert.strictEqual(added[1].data.alertSent, false);
+  assert.deepStrictEqual(added[2].data, {
+    schemaVersion: 2, type: 'password_added', details: 'Added fixture', timestamp: stamp,
+  });
+  assert(added.every(({ data }) => data.schemaVersion === 2));
+}
+
 async function run() {
   // 1. Per-user Root DEK encryption for Passwords / Secure Notes / Digital Will
   const { rootDEKBase64 } = await createUserKeyBundle('UserPass!99', 'recovery words');
@@ -23,6 +119,45 @@ async function run() {
   assert.throws(() => decryptFieldV2(encSecret, otherDEK));
   const tampered = { ...encSecret, ciphertext: 'AAAA' + encSecret.ciphertext.slice(4) };
   assert.throws(() => decryptFieldV2(tampered, rootDEKBase64));
+
+  const legacyWill = plainWill('Arrange my archive \uD83D\uDCDA\n');
+  const plainDelta = readWillDelta(JSON.stringify(legacyWill.operations));
+  const richOperations = [
+    { insert: 'Arrange my archive', attributes: { bold: true } },
+    { insert: { image: 'fixture-image-reference' } },
+    { insert: '\n', attributes: { header: 2 } },
+  ];
+  const storedWill = {
+    cryptoVersion: 2,
+    encryptedContent: encryptFieldV2(JSON.stringify(richOperations), rootDEKBase64),
+  };
+  const richWill = readWillDelta(decryptFieldV2(storedWill.encryptedContent, rootDEKBase64));
+  assert.deepStrictEqual(richWill.operations, richOperations);
+  assert.strictEqual(richWill.formatted, true);
+  const revision = { canonical: willRecordRevision(storedWill), legacy: 'fixture-revision' };
+  assert.strictEqual(selectWill(plainDelta, legacyWill, revision, null), plainDelta);
+  assert.throws(() => selectWill(richWill, legacyWill, revision, null), /two different/i);
+  assert.strictEqual(selectWill(richWill, legacyWill, revision, revision.legacy), richWill);
+  assert.strictEqual(selectWill(undefined, legacyWill, revision, null), legacyWill);
+  assert.throws(() => readWillDelta('[{"delete":1}]'));
+  assert.throws(() => willRecordRevision({ contentEncrypted: 'legacy-ciphertext' }), /flutter/i);
+  assert.notStrictEqual(willRecordRevision({
+    ...storedWill, encryptedContent: { ...storedWill.encryptedContent, ciphertext: 'changed' },
+  }), revision.canonical);
+
+  const timestamp = { toDate: () => new Date(2028, 1, 29) };
+  assert.strictEqual(firstText('', 'Previous Expo title'), 'Previous Expo title');
+  assert.strictEqual(firstText('Flutter website', 'Previous Expo title'), 'Flutter website');
+  assert.strictEqual(expiryDay({ expiryDate: timestamp }), '2028-02-29');
+  assert.strictEqual(expiryDay({ expiryDateIso: '2028-03-01', expiryDate: timestamp }), '2028-03-01');
+  assert.strictEqual(dateOnly('2027-02-29'), undefined);
+  assert.strictEqual(activityTime({ timestamp }), timestamp.toDate().toISOString());
+  assert.strictEqual(activityTime({ timestampIso: '2028-02-28T12:00:00Z', createdAt: timestamp }),
+    '2028-02-28T12:00:00.000Z');
+  assert.strictEqual(activityTime({ timestampIso: 'invalid', createdAt: timestamp }),
+    timestamp.toDate().toISOString());
+
+  await checkPersonalFirestoreWrites(rootDEKBase64);
 
   // 2. SecurityScoreHelper exact parity
   assert.strictEqual(

@@ -59,6 +59,9 @@ jobs:
             test/emergency_state_test.dart \
             test/crypto_test.dart \
             test/totp_test.dart \
+            test/owner_file_crypto_test.dart \
+            test/personal_record_schema_test.dart \
+            test/user_key_migration_test.dart \
             test/inactivity_timer_test.dart \
             test/widget_test.dart > flutter-test-results.json
           EXIT_CODE=$?
@@ -174,7 +177,7 @@ jobs:
           npx firebase emulators:exec \
             --only firestore \
             --project demo-cryptaf \
-            "npx jest test/firestore_rules.test.js --runInBand --json --outputFile=firestore-results.json"
+            "npx jest test/firestore_rules.test.js --runInBand --testTimeout=45000 --json --outputFile=firestore-results.json"
           EXIT_CODE=$?
           END_MS=$(date +%s%3N)
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
@@ -257,6 +260,9 @@ jobs:
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
           echo "duration_ms=$((END_MS - START_MS))" >> "$GITHUB_OUTPUT"
           exit $EXIT_CODE
+
+      - name: Run Document Expiry Compatibility Test
+        run: node --test test/document_expiry_compat.test.js
 
       - name: Publish Backend Test Summary
         if: always()
@@ -352,3 +358,19 @@ jobs:
 
       - name: Run Phase 7 Live Emulator Integration
         run: npx firebase emulators:exec --only auth,firestore --project demo-cryptaf "node expo-app/test/phase7.integration.test.js"
+
+      - name: Set up Flutter SDK for file compatibility tests
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Verify both encrypted-file formats across clients
+        run: |
+          fixture_dir="$(mktemp -d)"
+          trap 'rm -f "$fixture_dir/flutter.json" "$fixture_dir/expo.json"; rmdir "$fixture_dir"' EXIT
+          flutter pub get
+          CRYPTAF_FLUTTER_FILE_FIXTURE_OUT="$fixture_dir/flutter.json" flutter test --no-pub test/owner_file_crypto_test.dart
+          CRYPTAF_FLUTTER_FILE_FIXTURE_IN="$fixture_dir/flutter.json" CRYPTAF_EXPO_FILE_FIXTURE_OUT="$fixture_dir/expo.json" node expo-app/test/phase3b.test.js
+          CRYPTAF_EXPO_FILE_FIXTURE_IN="$fixture_dir/expo.json" flutter test --no-pub test/owner_file_crypto_test.dart

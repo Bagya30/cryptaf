@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/auth_service.dart';
@@ -521,12 +522,12 @@ class _VaultTabState extends State<_VaultTab> with TickerProviderStateMixin {
                       }
                     }
 
-                    return StreamBuilder<QuerySnapshot>(
+                    return StreamBuilder<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
                       stream: widget.firestore.getActivityLogs(),
                       builder: (context, logsSnapshot) {
                         List<QueryDocumentSnapshot> recentLogs = [];
                         if (logsSnapshot.hasData) {
-                          recentLogs = logsSnapshot.data!.docs.take(5).toList();
+                          recentLogs = logsSnapshot.data!.take(5).toList();
                         }
 
                         return SingleChildScrollView(
@@ -1174,10 +1175,10 @@ class _VaultTabState extends State<_VaultTab> with TickerProviderStateMixin {
                                     itemBuilder: (context, index) {
                                       final doc = recentLogs[index];
                                       final data = doc.data() as Map<String, dynamic>?;
-                                      final type = data?['type'] ?? 'info';
+                                      final type = activityType(data ?? {});
                                       final details = data?['details'] ?? 'System event';
-                                      final ts = data?['timestamp'] as Timestamp?;
-                                      final timeStr = ts != null ? DateFormat('MMM d, h:mm a').format(ts.toDate()) : 'Just now';
+                                      final ts = activityTime(data ?? {});
+                                      final timeStr = ts != null ? DateFormat('MMM d, h:mm a').format(ts) : 'Just now';
 
                                       IconData iconData = Icons.info_outline;
                                       Color iconColor = Colors.white54;

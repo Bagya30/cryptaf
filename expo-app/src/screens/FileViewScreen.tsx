@@ -3,6 +3,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -15,10 +16,13 @@ import { getActiveStorageAdapter } from '../services/cloudinaryService';
 import {
   VaultFileRecord,
   decryptVaultFileForOwner,
+  fetchActiveVaultFile,
+  ownerFileEncryption,
 } from '../services/vaultService';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
+  uid: string;
   file: VaultFileRecord;
   ownerRootDEKBase64: string | null;
   onRequireKeyUnlock: () => void;
@@ -28,35 +32,50 @@ interface Props {
 const crypto = new CryptoService();
 
 export const FileViewScreen: React.FC<Props> = ({
+  uid,
   file,
   ownerRootDEKBase64,
   onRequireKeyUnlock,
   onBack,
 }) => {
   const [decryptedPreview, setDecryptedPreview] = useState<string | null>(null);
+  const [legacyVaultPassword, setLegacyVaultPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [benchResult, setBenchResult] = useState<string | null>(null);
 
+  let encryption: ReturnType<typeof ownerFileEncryption> | undefined;
+  try {
+    encryption = ownerFileEncryption(file);
+  } catch {
+    // Invalid metadata can be reported after reloading the document.
+  }
+  const requiresLegacyPassword = encryption === 'legacyGcm' || encryption === 'legacyPasswordCbc';
   const handleDecrypt = async () => {
-    if (!ownerRootDEKBase64) {
-      onRequireKeyUnlock();
-      return;
-    }
+    if (busy) return;
     setBusy(true);
     setError('');
+    setDecryptedPreview(null);
     try {
+      const record = await fetchActiveVaultFile(uid, file.id);
+      const mode = ownerFileEncryption(record);
+      if ((mode === 'v2' || mode === 'legacyRootCbc') && !ownerRootDEKBase64) {
+        onRequireKeyUnlock();
+        return;
+      }
       const plainBytes = await decryptVaultFileForOwner({
-        record: file,
+        record,
         ownerRootDEKBase64,
+        legacyVaultPassword,
         storage: getActiveStorageAdapter(),
       });
       const text = new TextDecoder('utf-8', { fatal: false }).decode(
         plainBytes.slice(0, 2000)
       );
+      setLegacyVaultPassword('');
       setDecryptedPreview(text || `[Binary payload: ${plainBytes.length} bytes]`);
-    } catch (err: any) {
-      setError(err?.message || 'Decryption failed (authentication mismatch).');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not open this file.');
     } finally {
       setBusy(false);
     }
@@ -96,17 +115,32 @@ export const FileViewScreen: React.FC<Props> = ({
           <Text style={styles.metaLine}>Category: {file.category}</Text>
           <Text style={styles.metaLine}>Size: {file.sizeBytes} bytes</Text>
           <Text style={styles.metaLine}>
-            Cipher: {file.encryptionVersion === 2 ? 'AES-256-GCM' : 'Legacy CBC'}
+            Cipher: {encryption === 'v2' || encryption === 'legacyGcm' ? 'AES-256-GCM' :
+              encryption === 'plaintext' ? 'Unencrypted' : encryption ? 'Legacy CBC' : 'Unavailable'}
           </Text>
           <Text style={styles.metaLine}>
             Inheritable: {file.isInheritable ? 'Yes' : 'Owner Only'}
           </Text>
 
+          {requiresLegacyPassword ? (
+            <TextInput
+              accessibilityLabel="Original file password"
+              placeholder="Original file password"
+              placeholderTextColor={CryptafColors.textSecondary}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!busy}
+              style={styles.passwordInput}
+              value={legacyVaultPassword}
+              onChangeText={setLegacyVaultPassword}
+            />
+          ) : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
           <View style={{ height: 14 }} />
           <GradientButton
-            text="Decrypt & View File"
+            text={encryption === 'plaintext' ? 'View File' : 'Decrypt & View File'}
             isLoading={busy}
             onPressed={handleDecrypt}
           />
@@ -158,6 +192,14 @@ const styles = StyleSheet.create({
     fontFamily: CryptafFonts.regular,
     fontSize: 13,
     marginBottom: 6,
+  },
+  passwordInput: {
+    color: CryptafColors.white,
+    borderColor: CryptafColors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 8,
   },
   errorText: {
     color: CryptafColors.danger,

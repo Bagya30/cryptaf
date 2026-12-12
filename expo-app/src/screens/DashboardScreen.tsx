@@ -155,6 +155,7 @@ export const DashboardScreen: React.FC<Props> = ({
     | 'trash'
     | 'wizard'
     | 'keyGate'
+    | 'fileKeyGate'
     | 'addNominee'
     | 'emergency'
     | 'nomineePortal'
@@ -259,7 +260,21 @@ export const DashboardScreen: React.FC<Props> = ({
     </View>
   );
 
-  if (subScreen === 'keyGate') {
+  if (subScreen === 'keyGate' || subScreen === 'fileKeyGate') {
+    const openingFile = subScreen === 'fileKeyGate';
+    const returnScreen = openingFile ? 'view' : null;
+    if (openingFile && keyBundleStatus.state === 'absent') {
+      return (
+        <SafeAreaView style={styles.pendingTabWrap}>
+          <GlassContainer>
+            <Text style={styles.pendingTitle}>Vault Key</Text>
+            <Text style={styles.pendingDesc}>The key for this file is unavailable.</Text>
+            <GradientButton text="Try Again" onPressed={retryKeyLookup} />
+            <GradientButton text="Back" onPressed={() => setSubScreen('view')} />
+          </GlassContainer>
+        </SafeAreaView>
+      );
+    }
     if (keyBundleStatus.state === 'ready' || keyBundleStatus.state === 'absent') {
       return (
         <VaultKeyGateScreen
@@ -269,9 +284,9 @@ export const DashboardScreen: React.FC<Props> = ({
           onUnlocked={(bundle, dek) => {
             setKeyBundleStatus({ state: 'ready', bundle });
             setOwnerRootDEK(dek);
-            setSubScreen(null);
+            setSubScreen(returnScreen);
           }}
-          onBack={() => setSubScreen(null)}
+          onBack={() => setSubScreen(returnScreen)}
           onBundleConflict={retryKeyLookup}
         />
       );
@@ -290,7 +305,7 @@ export const DashboardScreen: React.FC<Props> = ({
           {keyBundleStatus.state === 'failed' && (
             <GradientButton text="Try Again" onPressed={retryKeyLookup} />
           )}
-          <GradientButton text="Back" onPressed={() => setSubScreen(null)} />
+          <GradientButton text="Back" onPressed={() => setSubScreen(returnScreen)} />
         </GlassContainer>
       </SafeAreaView>
     );
@@ -311,9 +326,10 @@ export const DashboardScreen: React.FC<Props> = ({
   if (subScreen === 'view' && selectedFile) {
     return (
       <FileViewScreen
+        uid={uid}
         file={selectedFile}
         ownerRootDEKBase64={ownerRootDEK}
-        onRequireKeyUnlock={() => setSubScreen('keyGate')}
+        onRequireKeyUnlock={() => setSubScreen('fileKeyGate')}
         onBack={() => setSubScreen('files')}
       />
     );

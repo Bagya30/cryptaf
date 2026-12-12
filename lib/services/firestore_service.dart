@@ -1,4 +1,4 @@
-import 'dart:math';
+import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -70,9 +70,17 @@ class FirestoreService {
       Map<String, dynamic>? ownerWrappedDEK}) async {
     if (currentUserId == null) return;
     await _db.collection('users').doc(currentUserId).collection('files').add({
-      'name': fileName,
-      'type': fileType,
-      'encrypted': isEncrypted,
+      if (isEncrypted) ...{
+        'name': fileName,
+        'type': fileType,
+        'encrypted': true,
+      } else ...{
+        'schemaVersion': 2,
+        'fileName': fileName,
+        'fileType': fileType,
+        'isEncrypted': false,
+        'deleted': false,
+      },
       'category': category,
       'isInheritable': isInheritable,
       if (downloadUrl != null) 'downloadUrl': downloadUrl,
@@ -88,6 +96,22 @@ class FirestoreService {
     await updateSetupStep('uploadFirstFile');
   }
 
+  Future<void> uploadRootEncryptedFileRecord(
+      String uid, Map<String, dynamic> record) async {
+    if (uid != currentUserId) throw StateError('Vault session changed.');
+    await _db.collection('users').doc(uid).collection('files').add({
+      ...record,
+      'uploadedAt': FieldValue.serverTimestamp(),
+    });
+    if (uid == currentUserId) {
+      await logActivity(
+        type: 'file_upload',
+        details: "Uploaded ${record['fileName']} (${record['category']})",
+      );
+      await updateSetupStep('uploadFirstFile');
+    }
+  }
+
   Future<void> _deleteFromCloudinary(String downloadUrl) async {
     // Client-side deletion from Cloudinary is disabled.
     // We removed CLOUDINARY_API_SECRET from the client for security.
@@ -98,65 +122,57 @@ class FirestoreService {
   }
 
   Future<void> deleteFileRecord(String docId, String fileName) async {
-    if (currentUserId == null) return;
-    try {
-      final doc = await _db
-          .collection('users')
-          .doc(currentUserId)
-          .collection('files')
-          .doc(docId)
-          .get();
-      if (doc.exists) {
-        final data = doc.data()!;
-        data['deletedAt'] = FieldValue.serverTimestamp();
-        await _db
-            .collection('users')
-            .doc(currentUserId)
-            .collection('trash')
-            .doc(docId)
-            .set(data);
-        await _db
-            .collection('users')
-            .doc(currentUserId)
-            .collection('files')
-            .doc(docId)
-            .delete();
-      }
-    } catch (e) {
-      debugPrint('Error moving to trash: $e');
+    final changed = await _setFileTrashed(docId, trashed: true);
+    if (changed) {
+      await logActivity(
+          type: 'file_delete', details: 'Moved file to trash: $fileName');
     }
-    await logActivity(
-        type: 'file_delete', details: 'Moved file to trash: $fileName');
   }
 
   Future<void> permanentDeleteFile(String docId, String fileName) async {
-    if (currentUserId == null) return;
-    try {
-      final doc = await _db
-          .collection('users')
-          .doc(currentUserId)
-          .collection('trash')
-          .doc(docId)
-          .get();
-      if (doc.exists) {
-        final data = doc.data();
-        final downloadUrl = data?['downloadUrl'] as String?;
-        if (downloadUrl != null && downloadUrl.isNotEmpty) {
-          await _deleteFromCloudinary(downloadUrl);
+    if (await _removeTrashRecord(docId)) {
+      await logActivity(
+          type: 'file_permanent_delete',
+          details: 'Permanently deleted file: $fileName');
+    }
+  }
+
+  Future<bool> _removeTrashRecord(String docId, {DateTime? expiredBefore}) {
+    final uid = currentUserId;
+    if (uid == null) throw StateError('Vault session changed.');
+    final user = _db.collection('users').doc(uid);
+    final active = user.collection('files').doc(docId);
+    final trash = user.collection('trash').doc(docId);
+    return _db.runTransaction((transaction) async {
+      final trashed = (await transaction.get(trash)).data();
+      final inline = (await transaction.get(active)).data();
+      if (trashed != null && inline != null) {
+        if (expiredBefore != null) return false;
+        throw StateError('This file exists in both Vault and Trash.');
+      }
+      if (trashed != null) {
+        if (expiredBefore != null) {
+          final deletedAt = trashed['deletedAt'];
+          if (deletedAt is! Timestamp || deletedAt.toDate().isAfter(expiredBefore)) {
+            return false;
+          }
+        }
+        transaction.delete(trash);
+        return true;
+      }
+      if (inline?['deleted'] != true) {
+        if (expiredBefore != null) return false;
+        throw StateError('File is no longer in Trash.');
+      }
+      if (expiredBefore != null) {
+        final deletedAt = inline?['deletedAt'];
+        if (deletedAt is! Timestamp || deletedAt.toDate().isAfter(expiredBefore)) {
+          return false;
         }
       }
-    } catch (e) {
-      debugPrint('Cloudinary pre-deletion error: $e');
-    }
-    await _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('trash')
-        .doc(docId)
-        .delete();
-    await logActivity(
-        type: 'file_permanent_delete',
-        details: 'Permanently deleted file: $fileName');
+      transaction.delete(active);
+      return true;
+    });
   }
 
   Future<void> updateFileCategory(
@@ -203,88 +219,27 @@ class FirestoreService {
 
   // --- Nominees Collection ---
   Future<void> addNominee(Map<String, dynamic> data) async {
-    if (currentUserId == null) return;
-    final email = data['email'] as String;
-    final docId = email.toLowerCase().trim();
-
-    await _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('nominees')
-        .doc(docId)
-        .set({
-      ...data,
-      'uid': null, // Will be bound by the nominee upon first authentication
-      'addedAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-      'verified': true, // Vault owner verified intent
+    final uid = currentUserId;
+    if (uid == null) throw StateError('Sign in before adding a nominee.');
+    final email = (data['email'] as String).trim().toLowerCase();
+    final ref = _db.doc('users/$uid/nominees/$email');
+    await _db.runTransaction((transaction) async {
+      if ((await transaction.get(ref)).exists) {
+        throw StateError('This nominee already exists.');
+      }
+      if (currentUserId != uid) throw StateError('The account changed.');
+      transaction.set(ref, {
+        ...data,
+        'email': email,
+        'uid': null,
+        'addedAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        'verified': false,
+        'emailVerified': false,
+      });
     });
-    await logActivity(
-        type: 'nominee_added', details: 'Added ${data['name']} as nominee');
+    await logActivity(type: 'nominee_added', details: 'Added a nominee');
     await updateSetupStep('addNominee');
-  }
-
-  Future<void> migrateLegacyNominees() async {
-    if (currentUserId == null) return;
-    try {
-      final querySnapshot = await _db
-          .collection('users')
-          .doc(currentUserId)
-          .collection('nominees')
-          .get();
-
-      final batch = _db.batch();
-      bool hasMigrations = false;
-
-      for (var doc in querySnapshot.docs) {
-        final data = doc.data();
-        if (data['migratedToCanonical'] == true) continue;
-
-        final email = data['email'] as String?;
-        if (email == null || email.isEmpty) continue;
-
-        final normalizedEmail = email.toLowerCase().trim();
-
-        // If the document ID is not already the canonical ID
-        if (doc.id != normalizedEmail) {
-          final canonicalRef = _db
-              .collection('users')
-              .doc(currentUserId)
-              .collection('nominees')
-              .doc(normalizedEmail);
-
-          final canonicalDoc = await canonicalRef.get();
-
-          // Do not overwrite an existing canonical record
-          if (!canonicalDoc.exists) {
-            batch.set(canonicalRef, {
-              'email': email,
-              'name': data['name'] ?? '',
-              'relationship': data['relationship'] ?? '',
-              'uid': data['uid'], // preserve existing binding securely
-              'addedAt': data['addedAt'] ?? FieldValue.serverTimestamp(),
-              'updatedAt': FieldValue.serverTimestamp(),
-              'verified': data['verified'] ?? true,
-            });
-          }
-
-          // Delete the legacy record now that canonical exists
-          batch.delete(doc.reference);
-
-          hasMigrations = true;
-        }
-      }
-
-      if (hasMigrations) {
-        await batch.commit();
-        await logActivity(
-            type: 'nominee_migrated',
-            details: 'Migrated legacy nominees to deterministic bindings.');
-      }
-    } catch (e) {
-      // Catch individual errors but don't crash startup if called aggressively
-      debugPrint('Legacy nominee migration error: $e');
-    }
   }
 
   Future<void> resetNomineeBinding(String email) async {
@@ -359,49 +314,31 @@ class FirestoreService {
     return 168;
   }
 
+  Map<String, dynamic> _emergencyAction(String action) => {
+        'emergencySchemaVersion': 2,
+        'emergencyAction': action,
+        'emergencyActionAt': FieldValue.serverTimestamp(),
+      };
+
   Future<void> updateEmergencySettings(bool isEnabled) async {
     final uid = currentUserId;
-    if (uid == null) return;
-
-    final infoRef =
-        _db.collection('users').doc(uid).collection('publicMeta').doc('info');
+    if (uid == null) throw StateError('Sign in to change emergency settings.');
+    final ref = _db.doc('users/$uid/publicMeta/info');
 
     await _db.runTransaction((tx) async {
-      final infoSnap = await tx.get(infoRef);
-      final infoData = infoSnap.data();
-
-      if (isEnabled) {
-        final durationHours = await _resolveDurationHours(tx, uid, infoData);
-        tx.set(
-          infoRef,
-          {
-            'emergencyEnabled': true,
-            'emergencyStatus': 'active',
-            'emergencyDurationHours': durationHours,
-            'emergencyResetAt': FieldValue.serverTimestamp(),
-            'emergencyDeadline': FieldValue.delete(),
-          },
-          SetOptions(merge: true),
-        );
-      } else {
-        tx.set(
-          infoRef,
-          {
-            'emergencyEnabled': false,
-            'emergencyStatus': 'disabled',
-            'emergencyResetAt': FieldValue.delete(),
-            'emergencyDeadline': FieldValue.delete(),
-          },
-          SetOptions(merge: true),
-        );
-      }
+      final current = (await tx.get(ref)).data();
+      if (isEnabled && current?['emergencyEnabled'] == true) return;
+      final duration = isEnabled ? await _resolveDurationHours(tx, uid, current) : null;
+      if (currentUserId != uid) throw StateError('The account changed.');
+      tx.set(ref, {
+        ..._emergencyAction(isEnabled ? 'arm' : 'disarm'),
+        'emergencyEnabled': isEnabled,
+        'emergencyStatus': isEnabled ? 'active' : 'disabled',
+        if (duration != null) 'emergencyDurationHours': duration,
+        'emergencyResetAt': isEnabled ? FieldValue.serverTimestamp() : FieldValue.delete(),
+        'emergencyDeadline': FieldValue.delete(),
+      }, SetOptions(merge: true));
     });
-
-    if (isEnabled) {
-      _lastLifecycleCheckInByUid[uid] = _nowProvider();
-    } else {
-      _lastLifecycleCheckInByUid.remove(uid);
-    }
   }
 
   Future<void> setEmergencyDuration(int newHours) async {
@@ -409,86 +346,48 @@ class FirestoreService {
       throw ArgumentError('Emergency duration must be between 1 and 87600 hours.');
     }
     final uid = currentUserId;
-    if (uid == null) return;
+    if (uid == null) throw StateError('Sign in to change emergency settings.');
+    final ref = _db.doc('users/$uid/publicMeta/info');
 
-    final infoRef =
-        _db.collection('users').doc(uid).collection('publicMeta').doc('info');
-
-    bool wasEnabled = false;
     await _db.runTransaction((tx) async {
-      final snap = await tx.get(infoRef);
-      final data = snap.data();
-      wasEnabled = data?['emergencyEnabled'] == true;
-
-      if (wasEnabled) {
-        tx.set(
-          infoRef,
-          {
-            'emergencyEnabled': true,
-            'emergencyStatus': 'active',
-            'emergencyDurationHours': newHours,
-            'emergencyResetAt': FieldValue.serverTimestamp(),
-            'emergencyDeadline': FieldValue.delete(),
-          },
-          SetOptions(merge: true),
-        );
+      final current = (await tx.get(ref)).data();
+      if (currentUserId != uid) throw StateError('The account changed.');
+      final settings = {
+        ..._emergencyAction('duration'),
+        'emergencyDurationHours': newHours,
+      };
+      if (current == null) {
+        tx.set(ref, {...settings, 'emergencyEnabled': false, 'emergencyStatus': 'disabled'});
       } else {
-        tx.set(
-          infoRef,
-          {
-            'emergencyEnabled': false,
-            'emergencyStatus': 'disabled',
-            'emergencyDurationHours': newHours,
-            'emergencyResetAt': FieldValue.delete(),
-            'emergencyDeadline': FieldValue.delete(),
-          },
-          SetOptions(merge: true),
-        );
+        tx.update(ref, settings);
       }
     });
-
-    if (wasEnabled) {
-      _lastLifecycleCheckInByUid[uid] = _nowProvider();
-    }
-    await logActivity(
-        type: 'emergency_duration_changed',
-        details: 'Dead Man\'s Switch duration updated to $newHours hours');
+    await logActivity(type: 'emergency_duration_changed',
+        details: 'Emergency hold period updated to $newHours hours');
   }
 
-  /// Explicit owner check-in: bypasses lifecycle debouncing and propagates errors.
   Future<void> resetEmergencyTimer() async {
     final uid = currentUserId;
-    if (uid == null) return;
-    final infoRef =
-        _db.collection('users').doc(uid).collection('publicMeta').doc('info');
+    if (uid == null) throw StateError('Sign in to check in.');
+    final ref = _db.doc('users/$uid/publicMeta/info');
 
-    bool updated = false;
     await _db.runTransaction((tx) async {
-      final snap = await tx.get(infoRef);
-      final data = snap.data();
-      if (!snap.exists || data?['emergencyEnabled'] != true) {
-        return;
+      final current = (await tx.get(ref)).data();
+      if (current?['emergencyEnabled'] != true) {
+        throw StateError('Arm the emergency switch before checking in.');
       }
-      final durationHours = await _resolveDurationHours(tx, uid, data);
-      tx.set(
-        infoRef,
-        {
-          'emergencyEnabled': true,
-          'emergencyStatus': 'active',
-          'emergencyDurationHours': durationHours,
-          'emergencyResetAt': FieldValue.serverTimestamp(),
-          'emergencyDeadline': FieldValue.delete(),
-        },
-        SetOptions(merge: true),
-      );
-      updated = true;
+      final duration = await _resolveDurationHours(tx, uid, current);
+      if (currentUserId != uid) throw StateError('The account changed.');
+      tx.set(ref, {
+        ..._emergencyAction('checkIn'),
+        'emergencyEnabled': true,
+        'emergencyStatus': 'active',
+        'emergencyDurationHours': duration,
+        'emergencyResetAt': FieldValue.serverTimestamp(),
+        'emergencyDeadline': FieldValue.delete(),
+      }, SetOptions(merge: true));
     });
-
-    if (updated) {
-      _lastLifecycleCheckInByUid[uid] = _nowProvider();
-      await logActivity(
-          type: 'emergency_reset', details: 'Dead Man\'s Switch timer reset');
-    }
+    await logActivity(type: 'emergency_reset', details: 'Owner checked in');
   }
 
   Stream<DocumentSnapshot> getEmergencySettings() {
@@ -501,50 +400,23 @@ class FirestoreService {
         .snapshots();
   }
 
-  /// Lifecycle check-in: debounced per authenticated UID. Failed check-ins
-  /// are never recorded as successful and rethrow unless [rethrowError] is false.
+  /// Throttled private presence, independent of the emergency switch.
   Future<bool> updateLastActive({bool rethrowError = false}) async {
     final uid = currentUserId;
     if (uid == null) return false;
 
     final now = _nowProvider();
-    final lastCheckIn = _lastLifecycleCheckInByUid[uid];
-    if (lastCheckIn != null && now.difference(lastCheckIn) < lifecycleCheckInDebounce) {
+    final previous = _lastLifecycleCheckInByUid[uid];
+    if (previous != null && now.difference(previous) < lifecycleCheckInDebounce) {
       return false;
     }
-
-    final infoRef =
-        _db.collection('users').doc(uid).collection('publicMeta').doc('info');
-
     try {
-      bool updated = false;
-      await _db.runTransaction((tx) async {
-        final snap = await tx.get(infoRef);
-        final data = snap.data();
-        if (!snap.exists || data?['emergencyEnabled'] != true) {
-          return;
-        }
-        final durationHours = await _resolveDurationHours(tx, uid, data);
-        tx.set(
-          infoRef,
-          {
-            'emergencyEnabled': true,
-            'emergencyStatus': 'active',
-            'emergencyDurationHours': durationHours,
-            'emergencyResetAt': FieldValue.serverTimestamp(),
-            'emergencyDeadline': FieldValue.delete(),
-          },
-          SetOptions(merge: true),
-        );
-        updated = true;
-      });
-      if (updated) {
-        _lastLifecycleCheckInByUid[uid] = _nowProvider();
-      }
-      return updated;
-    } catch (e) {
-      debugPrint('Error updating last active time: $e');
+      await _db.doc('users/$uid').update({'lastActive': FieldValue.serverTimestamp()});
+      _lastLifecycleCheckInByUid[uid] = _nowProvider();
+      return true;
+    } catch (error) {
       if (rethrowError) rethrow;
+      debugPrint('Could not update private presence.');
       return false;
     }
   }
@@ -566,54 +438,6 @@ class FirestoreService {
   Stream<DocumentSnapshot> getSecuritySettings() {
     if (currentUserId == null) return const Stream.empty();
     return _db.collection('users').doc(currentUserId).snapshots();
-  }
-
-  // --- Nominee Access (OTP) ---
-  Future<String?> sendNomineeOTP(String email) async {
-    if (currentUserId == null) return null;
-
-    // Generate 6-digit OTP
-    final otp = (100000 + Random.secure().nextInt(900000)).toString();
-
-    await _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('nominee_otps')
-        .doc(email)
-        .set({
-      'otp': otp,
-      'createdAt': FieldValue.serverTimestamp(),
-      'expiresAt': DateTime.now()
-          .add(const Duration(minutes: 10))
-          .millisecondsSinceEpoch,
-    });
-
-    // In a real app, this would be sent via Email service
-
-    return otp;
-  }
-
-  Future<bool> verifyNomineeOTP(String email, String otp) async {
-    if (currentUserId == null) return false;
-
-    final doc = await _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('nominee_otps')
-        .doc(email)
-        .get();
-    if (!doc.exists) return false;
-
-    final data = doc.data()!;
-    final savedOtp = data['otp'];
-    final expiresAt = data['expiresAt'];
-
-    if (savedOtp == otp && DateTime.now().millisecondsSinceEpoch < expiresAt) {
-      // Clear OTP after successful verification
-      await doc.reference.delete();
-      return true;
-    }
-    return false;
   }
 
   // --- Password Manager ---
@@ -704,6 +528,7 @@ class FirestoreService {
         .doc(currentUserId)
         .collection('activity_logs')
         .add({
+      'schemaVersion': 2,
       'type': type,
       'details': details,
       if (ipAddress != null) 'ipAddress': ipAddress,
@@ -713,15 +538,26 @@ class FirestoreService {
     });
   }
 
-  Stream<QuerySnapshot> getActivityLogs() {
+  Stream<List<QueryDocumentSnapshot<Map<String, dynamic>>>> getActivityLogs({
+    int limit = 50,
+  }) {
     if (currentUserId == null) return const Stream.empty();
     return _db
         .collection('users')
         .doc(currentUserId)
         .collection('activity_logs')
-        .orderBy('timestamp', descending: true)
-        .limit(50)
-        .snapshots();
+        .snapshots()
+        .map((snapshot) {
+      final docs = [...snapshot.docs]..sort((a, b) {
+        final first = activityTime(a.data());
+        final second = activityTime(b.data());
+        if (first == null) return second == null ? a.id.compareTo(b.id) : 1;
+        if (second == null) return -1;
+        final comparison = second.compareTo(first);
+        return comparison == 0 ? a.id.compareTo(b.id) : comparison;
+      });
+      return docs.take(limit).toList();
+    });
   }
 
   Future<void> updateSetupStep(String stepKey) async {
@@ -839,13 +675,42 @@ class FirestoreService {
   }
 
   // --- Trash Bin Support ---
-  Stream<QuerySnapshot> getTrashedFiles() {
-    if (currentUserId == null) return const Stream.empty();
-    return _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('trash')
-        .snapshots();
+  Stream<List<QueryDocumentSnapshot<Map<String, dynamic>>>> getTrashedFiles() {
+    final uid = currentUserId;
+    if (uid == null) return const Stream.empty();
+    final user = _db.collection('users').doc(uid);
+    return Stream.multi((controller) {
+      List<QueryDocumentSnapshot<Map<String, dynamic>>>? inline;
+      List<QueryDocumentSnapshot<Map<String, dynamic>>>? trash;
+
+      void emit() {
+        if (inline == null || trash == null) return;
+        controller.add({
+          for (final doc in inline!) doc.id: doc,
+          for (final doc in trash!) doc.id: doc,
+        }.values.toList());
+      }
+
+      final inlineSubscription = user
+          .collection('files')
+          .where('deleted', isEqualTo: true)
+          .snapshots()
+          .listen((snapshot) {
+        inline = snapshot.docs;
+        emit();
+      }, onError: controller.addError);
+      final trashSubscription = user.collection('trash').snapshots().listen(
+        (snapshot) {
+          trash = snapshot.docs;
+          emit();
+        },
+        onError: controller.addError,
+      );
+      controller.onCancel = () async {
+        await inlineSubscription.cancel();
+        await trashSubscription.cancel();
+      };
+    });
   }
 
   Future<void> moveToTrash(String docId, String fileName) async {
@@ -853,59 +718,73 @@ class FirestoreService {
   }
 
   Future<void> restoreFile(String docId, String fileName) async {
-    if (currentUserId == null) return;
-    try {
-      final doc = await _db
-          .collection('users')
-          .doc(currentUserId)
-          .collection('trash')
-          .doc(docId)
-          .get();
-      if (doc.exists) {
-        final data = doc.data()!;
-        data.remove('deletedAt');
-        data.remove('deleted');
-        await _db
-            .collection('users')
-            .doc(currentUserId)
-            .collection('files')
-            .doc(docId)
-            .set(data);
-        await _db
-            .collection('users')
-            .doc(currentUserId)
-            .collection('trash')
-            .doc(docId)
-            .delete();
-      }
-    } catch (e) {
-      debugPrint('Error restoring file: $e');
+    final changed = await _setFileTrashed(docId, trashed: false);
+    if (changed) {
+      await logActivity(
+          type: 'file_restore', details: 'Restored $fileName from Trash');
     }
-    await logActivity(
-        type: 'file_restore', details: 'Restored $fileName from Trash');
+  }
+
+  Future<bool> _setFileTrashed(String docId, {required bool trashed}) {
+    final uid = currentUserId;
+    if (uid == null) throw StateError('Vault session changed.');
+    final user = _db.collection('users').doc(uid);
+    final active = user.collection('files').doc(docId);
+    final trash = user.collection('trash').doc(docId);
+    return _db.runTransaction((transaction) async {
+      final current = (await transaction.get(active)).data();
+      final moved = (await transaction.get(trash)).data();
+      if (current != null && moved != null) {
+        throw StateError('This file exists in both Vault and Trash.');
+      }
+      if (trashed) {
+        if (moved != null || current?['deleted'] == true) return false;
+        if (current == null) throw StateError('File is no longer available.');
+        transaction.set(trash, {
+          ...current,
+          'deleted': true,
+          'deletedAt': FieldValue.serverTimestamp(),
+        });
+        transaction.delete(active);
+        return true;
+      }
+      if (moved != null) {
+        transaction.set(active, {
+          ...(Map<String, dynamic>.of(moved)..remove('deletedAt')),
+          'deleted': false,
+        });
+        transaction.delete(trash);
+        return true;
+      }
+      if (current == null) throw StateError('File is no longer available.');
+      if (current['deleted'] != true) return false;
+      transaction.update(active, {
+        'deleted': false,
+        'deletedAt': FieldValue.delete(),
+      });
+      return true;
+    });
   }
 
   Future<void> cleanExpiredTrash() async {
-    if (currentUserId == null) return;
-    try {
-      final snap = await _db
-          .collection('users')
-          .doc(currentUserId)
-          .collection('trash')
-          .get();
-      final now = DateTime.now();
-      for (var doc in snap.docs) {
-        final data = doc.data();
-        final Timestamp? deletedAt = data['deletedAt'] as Timestamp?;
-        if (deletedAt != null) {
-          final difference = now.difference(deletedAt.toDate());
-          if (difference.inDays >= 30) {
-            await permanentDeleteFile(doc.id, data['name'] ?? 'Unknown File');
-          }
+    final uid = currentUserId;
+    if (uid == null) return;
+    final user = _db.collection('users').doc(uid);
+    final cutoff = Timestamp.fromDate(_nowProvider().subtract(const Duration(days: 30)));
+    final results = await Future.wait([
+      user.collection('trash').where('deletedAt', isLessThanOrEqualTo: cutoff).get(),
+      user.collection('files')
+          .where('deleted', isEqualTo: true)
+          .get(),
+    ]);
+    for (final snapshot in results) {
+      for (final doc in snapshot.docs) {
+        if (currentUserId != uid) return;
+        final deletedAt = doc.data()['deletedAt'];
+        if (deletedAt is Timestamp && !deletedAt.toDate().isAfter(cutoff.toDate())) {
+          await _removeTrashRecord(doc.id, expiredBefore: cutoff.toDate());
         }
       }
-    } catch (e) {
-      debugPrint('Error cleaning expired trash: $e');
     }
   }
 
@@ -973,6 +852,7 @@ class FirestoreService {
         .collection('expiry_docs')
         .add({
       ...data,
+      'schemaVersion': 2,
       'createdAt': FieldValue.serverTimestamp(),
     });
     await logActivity(
@@ -985,7 +865,6 @@ class FirestoreService {
         .collection('users')
         .doc(currentUserId)
         .collection('expiry_docs')
-        .orderBy('expiryDate')
         .snapshots();
   }
 

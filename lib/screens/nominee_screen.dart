@@ -22,19 +22,6 @@ class _NomineeScreenState extends State<NomineeScreen> {
   static const _bg = Color(0xFF0A0A0A);
 
   final FirestoreService _firestore = FirestoreService();
-  bool _hasMigrated = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (!_hasMigrated) {
-      _hasMigrated = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _firestore.migrateLegacyNominees();
-      });
-    }
-  }
-
   void _goToAdd() {
     Navigator.push(
       context,
@@ -319,7 +306,7 @@ class _NomineeScreenState extends State<NomineeScreen> {
 //     final trustLevel = data['trustLevel'] ?? 'Secondary';
     final updatedAt =
         (data['updatedAt'] as Timestamp?)?.toDate() ?? DateTime.now();
-    final emailVerified = data['emailVerified'] ?? false;
+    final emailVerified = data['uid'] is String && (data['uid'] as String).isNotEmpty;
     final fullyVerified = emailVerified;
 
     int trustScore = 0;

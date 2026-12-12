@@ -1,3 +1,6 @@
+import 'package:cryptaf/services/owner_file_crypto.dart';
+import 'package:cryptaf/services/firestore_service.dart';
+import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -45,21 +48,15 @@ class _SearchScreenState extends State<SearchScreen> {
         db.collection('users').doc(uid).collection('files').get(),
         db.collection('users').doc(uid).collection('nominees').get(),
         db.collection('users').doc(uid).collection('passwords').get(),
-        db
-            .collection('users')
-            .doc(uid)
-            .collection('activity_logs')
-            .orderBy('timestamp', descending: true)
-            .limit(100)
-            .get(),
       ]);
+      final logs = await FirestoreService().getActivityLogs(limit: 100).first;
 
       if (mounted) {
         setState(() {
           _allFiles = results[0].docs;
           _allNominees = results[1].docs;
           _allPasswords = results[2].docs;
-          _allLogs = results[3].docs;
+          _allLogs = logs;
           _isLoading = false;
         });
       }
@@ -77,7 +74,8 @@ class _SearchScreenState extends State<SearchScreen> {
 
     final filteredFiles = _allFiles.where((doc) {
       final data = doc.data() as Map<String, dynamic>? ?? {};
-      final name = (data['name'] ?? '').toString().toLowerCase();
+      if (data['deleted'] == true) return false;
+      final name = vaultFileName(data).toLowerCase();
       final category = (data['category'] ?? '').toString().toLowerCase();
       return name.contains(cleanQuery) || category.contains(cleanQuery);
     }).toList();
@@ -91,14 +89,14 @@ class _SearchScreenState extends State<SearchScreen> {
 
     final filteredPasswords = _allPasswords.where((doc) {
       final data = doc.data() as Map<String, dynamic>? ?? {};
-      final website = (data['website'] ?? '').toString().toLowerCase();
+      final website = passwordWebsite(data).toLowerCase();
       return website.contains(cleanQuery);
     }).toList();
 
     final filteredLogs = _allLogs.where((doc) {
       final data = doc.data() as Map<String, dynamic>? ?? {};
       final details = (data['details'] ?? '').toString().toLowerCase();
-      final type = (data['type'] ?? '').toString().toLowerCase();
+      final type = activityType(data).toLowerCase();
       return details.contains(cleanQuery) || type.contains(cleanQuery);
     }).toList();
 
@@ -185,7 +183,7 @@ class _SearchScreenState extends State<SearchScreen> {
                             ...filteredFiles.map((doc) {
                               final data = doc.data() as Map<String, dynamic>;
                               return _buildResultTile(
-                                title: data['name'] ?? 'File',
+                                title: vaultFileName(data),
                                 subtitle: data['category'] ?? 'Documents',
                                 icon: Icons.description_outlined,
                                 onTap: () {
@@ -194,15 +192,15 @@ class _SearchScreenState extends State<SearchScreen> {
                                     MaterialPageRoute(
                                       builder: (context) => FileViewScreen(
                                         docId: doc.id,
-                                        name: data['name'] ?? '',
-                                        type: data['type'] ?? '',
+                                        name: vaultFileName(data),
+                                        type: vaultFileType(data),
                                         category:
                                             data['category'] ?? 'Documents',
                                         downloadUrl: data['downloadUrl'] ?? '',
                                         uploadedAt: data['uploadedAt'],
                                         sizeBytes: data['sizeBytes'],
-                                        salt: data['salt'],
-                                        iv: data['iv'],
+                                        encryption:
+                                            supportedOwnerFileEncryption(data),
                                       ),
                                     ),
                                   );
@@ -239,7 +237,7 @@ class _SearchScreenState extends State<SearchScreen> {
                             ...filteredPasswords.map((doc) {
                               final data = doc.data() as Map<String, dynamic>;
                               return _buildResultTile(
-                                title: data['website'] ?? 'Website',
+                                title: passwordWebsite(data),
                                 subtitle: data['username'] ?? '',
                                 icon: Icons.vpn_key_outlined,
                                 onTap: () {
@@ -262,7 +260,7 @@ class _SearchScreenState extends State<SearchScreen> {
                               final data = doc.data() as Map<String, dynamic>;
                               return _buildResultTile(
                                 title: data['details'] ?? 'Action',
-                                subtitle: data['type'] ?? '',
+                                subtitle: activityType(data),
                                 icon: Icons.history_toggle_off_rounded,
                                 onTap: () {
                                   Navigator.push(

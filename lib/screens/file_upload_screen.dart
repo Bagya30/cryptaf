@@ -5,6 +5,7 @@ import 'package:cryptaf/services/vault_upload_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
+import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/utils/app_constants.dart';
@@ -24,7 +25,7 @@ class _ActiveBatchConfig {
   final bool isEncrypted;
   final bool isInheritable;
   final String category;
-  final String password;
+  String? ownerUid;
   String? nomineeKey;
   bool nomineeKeyConfirmed = false;
 
@@ -32,7 +33,6 @@ class _ActiveBatchConfig {
     required this.isEncrypted,
     required this.isInheritable,
     required this.category,
-    required this.password,
   });
 }
 
@@ -42,6 +42,7 @@ class FileUploadScreen extends StatefulWidget {
   final List<PlatformFile>? initialFiles;
   final bool skipStorageCheck;
   final Future<bool> Function(String nomineeKey)? confirmNomineeKeyOverride;
+  final Future<({String uid, String key})?> Function()? unlockRootKey;
 
   const FileUploadScreen({
     super.key,
@@ -50,6 +51,7 @@ class FileUploadScreen extends StatefulWidget {
     this.initialFiles,
     this.skipStorageCheck = false,
     this.confirmNomineeKeyOverride,
+    this.unlockRootKey,
   });
 
   @override
@@ -59,7 +61,6 @@ class FileUploadScreen extends StatefulWidget {
 class FileUploadScreenState extends State<FileUploadScreen> {
   late final CryptoService _crypto;
   late final VaultUploadService _vaultUploadService;
-  final TextEditingController _passwordController = TextEditingController();
 
   List<_UploadBatchItem> _batchItems = [];
 
@@ -67,7 +68,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   bool isInheritable = false;
   bool isUploading = false;
   bool _isConfirmingNomineeKey = false;
-  bool _obscurePassword = true;
+  bool _isUnlockingVault = false;
   String selectedCategory = 'Documents';
   final List<String> categories = AppConstants.fileCategories;
 
@@ -77,7 +78,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   _ActiveBatchConfig? _activeBatch;
   String? _lastBatchSummary;
 
-  bool get _settingsLocked => isUploading || _isConfirmingNomineeKey || _activeBatch != null;
+  bool get _settingsLocked => isUploading || _isConfirmingNomineeKey || _isUnlockingVault || _activeBatch != null;
 
   @override
   void initState() {
@@ -93,12 +94,6 @@ class FileUploadScreenState extends State<FileUploadScreen> {
     if (!widget.skipStorageCheck) {
       _calculateStorageUsed();
     }
-  }
-
-  @override
-  void dispose() {
-    _passwordController.dispose();
-    super.dispose();
   }
 
   Future<void> _calculateStorageUsed() async {
@@ -129,7 +124,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   }
 
   Future<void> pickFiles() async {
-    if (isUploading || _isConfirmingNomineeKey) return;
+    if (isUploading || _isConfirmingNomineeKey || _isUnlockingVault) return;
     FilePickerResult? result = await FilePicker.platform.pickFiles(
       withData: true,
       allowMultiple: true,
@@ -215,7 +210,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   }
 
   Future<void> uploadFiles() async {
-    if (isUploading || _isConfirmingNomineeKey || _batchItems.isEmpty) return;
+    if (isUploading || _isConfirmingNomineeKey || _isUnlockingVault || _batchItems.isEmpty) return;
 
     // Initialize or reuse immutable batch config across retries
     _ActiveBatchConfig batch = _activeBatch ??
@@ -223,16 +218,25 @@ class FileUploadScreenState extends State<FileUploadScreen> {
           isEncrypted: isEncrypted,
           isInheritable: isEncrypted && isInheritable,
           category: selectedCategory,
-          password: _passwordController.text,
         );
 
-    if (batch.isEncrypted && batch.password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please enter your vault encryption password'),
-            backgroundColor: Colors.redAccent),
-      );
-      return;
+    ({String uid, String key})? credentials;
+    if (batch.isEncrypted) {
+      setState(() => _isUnlockingVault = true);
+      try {
+        credentials = await (widget.unlockRootKey?.call() ??
+            unlockVaultForFileUpload(context));
+      } finally {
+        if (mounted) setState(() => _isUnlockingVault = false);
+      }
+      if (!mounted || credentials == null) return;
+      if (batch.ownerUid != null && batch.ownerUid != credentials.uid) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('This upload belongs to another vault.')),
+        );
+        return;
+      }
+      batch.ownerUid = credentials.uid;
     }
 
     // Generate and confirm nominee key BEFORE any upload starts;
@@ -311,7 +315,8 @@ class FileUploadScreenState extends State<FileUploadScreen> {
             originalFileName: item.file.name,
             isEncrypted: batch.isEncrypted,
             category: batch.category,
-            vaultPassword: batch.password,
+            ownerUid: credentials?.uid,
+            ownerRootDEKBase64: credentials?.key,
             isInheritable: batch.isInheritable,
             batchOfflineNomineeKey:
                 batch.isInheritable ? batch.nomineeKey : null,
@@ -403,7 +408,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
   @override
   Widget build(BuildContext context) {
     final teal = Theme.of(context).colorScheme.secondary;
-    final bool busy = isUploading || _isConfirmingNomineeKey;
+    final bool busy = isUploading || _isConfirmingNomineeKey || _isUnlockingVault;
 
     return PopScope(
       canPop: !busy,
@@ -648,7 +653,7 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                                 color: Colors.white,
                                 fontWeight: FontWeight.bold)),
                         subtitle: const Text(
-                            'Optional AES encryption with your vault password before upload',
+                            'Encrypts files on this device using your vault key',
                             style: TextStyle(color: Colors.white54)),
                         value: isEncrypted,
                         onChanged: _settingsLocked
@@ -681,46 +686,6 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                                   });
                                 },
                         ),
-
-                      if (isEncrypted) ...[
-                        const SizedBox(height: 20),
-                        const Text('Vault Encryption Password',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _passwordController,
-                          enabled: !_settingsLocked,
-                          obscureText: _obscurePassword,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: InputDecoration(
-                            hintText: 'Enter your vault password',
-                            hintStyle: const TextStyle(color: Colors.white38),
-                            filled: true,
-                            fillColor: Colors.white.withOpacity(0.05),
-                            prefixIcon: const Icon(Icons.lock_outline,
-                                color: Color(0xFFC9A84C)),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                                color: const Color(0xFFC9A84C),
-                                size: 20,
-                              ),
-                              onPressed: _settingsLocked
-                                  ? null
-                                  : () => setState(() =>
-                                      _obscurePassword = !_obscurePassword),
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                      ],
 
                       const SizedBox(height: 40),
 

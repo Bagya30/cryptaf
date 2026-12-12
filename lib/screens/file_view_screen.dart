@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/services/crypto_service.dart';
-import 'package:cryptaf/services/vault_upload_service.dart';
+import 'package:cryptaf/services/owner_file_crypto.dart';
+import 'package:cryptaf/widgets/user_vault_unlock.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -23,10 +24,8 @@ class FileViewScreen extends StatefulWidget {
   final String downloadUrl;
   final Timestamp? uploadedAt;
   final int? sizeBytes;
-  final String? salt;
-  final String? iv;
+  final OwnerFileEncryption? encryption;
   final bool isFavorite;
-  final bool isEncrypted;
 
   const FileViewScreen({
     super.key,
@@ -37,10 +36,8 @@ class FileViewScreen extends StatefulWidget {
     required this.downloadUrl,
     this.uploadedAt,
     this.sizeBytes,
-    this.salt,
-    this.iv,
+    this.encryption,
     this.isFavorite = false,
-    this.isEncrypted = true,
   });
 
   @override
@@ -68,6 +65,16 @@ class FileViewScreenState extends State<FileViewScreen> {
     _isFavorite = widget.isFavorite;
   }
 
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  bool get _requiresLegacyPassword =>
+      widget.encryption == OwnerFileEncryption.legacyGcm ||
+      widget.encryption == OwnerFileEncryption.legacyPasswordCbc;
+
   String _formatFileSize(int? bytes) {
     if (bytes == null || bytes == 0) return '2.4 MB'; // Realistic fallback
     if (bytes < 1024) return '$bytes B';
@@ -79,67 +86,56 @@ class FileViewScreenState extends State<FileViewScreen> {
   Uint8List? _decryptedBytes;
 
   Future<void> _decryptAndView() async {
-    if (_passwordController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your vault decryption password'), backgroundColor: Colors.redAccent),
-      );
-      return;
-    }
-
+    if (_isDecrypting) return;
     setState(() {
       _isDecrypting = true;
+      _decryptedBytes = null;
     });
 
     try {
-      debugPrint('Downloading encrypted file from URL: ${widget.downloadUrl}');
-      // 1. Fetch encrypted file bytes from Cloudinary (clean HTTP GET without disallowed client headers)
-      final response = await http.get(
-        Uri.parse(widget.downloadUrl),
-      ).timeout(const Duration(seconds: 30));
-
-      debugPrint('Download status code: ${response.statusCode}, bytes length: ${response.bodyBytes.length}');
-
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) throw StateError('Vault session changed.');
+      final doc = await FirebaseFirestore.instance
+          .doc('users/$uid/files/${widget.docId}')
+          .get(const GetOptions(source: Source.server));
+      if (!mounted) return;
+      final data = doc.data();
+      if (data == null || data['deleted'] == true) {
+        throw StateError('File is no longer available in your vault.');
+      }
+      final mode = ownerFileEncryption(data);
+      final legacy = mode == OwnerFileEncryption.legacyGcm ||
+          mode == OwnerFileEncryption.legacyPasswordCbc;
+      final legacyPassword = _passwordController.text;
+      if (legacy && legacyPassword.isEmpty) {
+        throw StateError('Enter the password originally used for this file.');
+      }
+      final usesRoot = mode == OwnerFileEncryption.v2 ||
+          mode == OwnerFileEncryption.legacyRootCbc;
+      final rootKey = usesRoot
+          ? await unlockUserVault(context, uid, allowEnrollment: false)
+          : null;
+      if (!mounted || (usesRoot && rootKey == null) ||
+          FirebaseAuth.instance.currentUser?.uid != uid) return;
+      final url = data['downloadUrl'] ?? data['fileUrl'] ?? data['url'] ??
+          data['file_url'] ?? data['link'] ?? data['cloudinaryUrl'];
+      if (url is! String || url.isEmpty) {
+        throw StateError('File URL is unavailable.');
+      }
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
       if (response.statusCode != 200) {
-        throw Exception('Failed to download file from storage (HTTP status ${response.statusCode})');
+        throw StateError('File download failed (HTTP ${response.statusCode}).');
       }
-
-      final Uint8List encryptedBytes = response.bodyBytes;
-      if (encryptedBytes.isEmpty) {
-        throw Exception('Downloaded file payload is empty');
-      }
-
-      // Fetch latest document data for envelope encryption fields
-      final docSnap = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(FirebaseAuth.instance.currentUser!.uid)
-          .collection('files')
-          .doc(widget.docId)
-          .get();
-      final docData = docSnap.data() ?? {};
-      final isInheritable = docData['isInheritable'] == true;
-      final ownerWrappedDEK =
-          docData['ownerWrappedDEK'] as Map<String, dynamic>?;
-
-      // Decrypt client-side (explicitly selects GCM envelope vs legacy CBC)
-      final Uint8List decryptedBytes = VaultUploadService.decryptOwnerPayload(
-        crypto: _crypto,
-        encryptedBytes: encryptedBytes,
-        vaultPassword: _passwordController.text,
-        salt: widget.salt,
-        iv: widget.iv,
-        isInheritable: isInheritable,
-        ownerWrappedDEK: ownerWrappedDEK,
+      final decryptedBytes = decryptOwnerFile(
+        record: data,
+        ciphertext: response.bodyBytes,
+        rootKey: rootKey,
+        legacyPassword: legacyPassword,
+        cryptoService: _crypto,
       );
-
-      setState(() {
-        _decryptedBytes = decryptedBytes;
-      });
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('File decrypted successfully! Inline preview updated.'), backgroundColor: Colors.greenAccent),
-        );
-      }
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+      _passwordController.clear();
+      setState(() => _decryptedBytes = decryptedBytes);
     } catch (e) {
       debugPrint('File decryption/view error: $e');
       if (mounted) {
@@ -278,9 +274,28 @@ class FileViewScreenState extends State<FileViewScreen> {
     if (newName != null && newName.isNotEmpty && newName != _currentName) {
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
-        await FirebaseFirestore.instance.collection('users').doc(user.uid).collection('files').doc(widget.docId).update({
-          'name': newName,
-        });
+        final db = FirebaseFirestore.instance;
+        final ref = db.doc('users/${user.uid}/files/${widget.docId}');
+        try {
+          await db.runTransaction((transaction) async {
+            final data = (await transaction.get(ref)).data();
+            if (data == null || data['deleted'] == true) {
+              throw StateError('File is no longer available.');
+            }
+            transaction.update(ref, {
+              if (data.containsKey('fileName')) 'fileName': newName,
+              if (data.containsKey('name') || !data.containsKey('fileName'))
+                'name': newName,
+            });
+          });
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not rename the file.')),
+            );
+          }
+          return;
+        }
         if (mounted) {
           setState(() {
             _currentName = newName;
@@ -318,7 +333,16 @@ class FileViewScreenState extends State<FileViewScreen> {
     );
 
     if (confirm == true) {
-      await _firestore.deleteFileRecord(widget.docId, widget.name);
+      try {
+        await _firestore.deleteFileRecord(widget.docId, widget.name);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not move the file to Trash.')),
+          );
+        }
+        return;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('"${widget.name}" deleted')),
@@ -614,9 +638,9 @@ class FileViewScreenState extends State<FileViewScreen> {
               ),
               const SizedBox(height: 16),
               Text(
-                (widget.isEncrypted && widget.salt != null && widget.iv != null)
-                    ? 'Secured Viewing Active'
-                    : 'Unencrypted File',
+                widget.encryption == OwnerFileEncryption.plaintext
+                    ? 'Unencrypted File'
+                    : 'Secured Viewing Active',
                 style: TextStyle(color: textColor, fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 0.5),
               ),
               const SizedBox(height: 8),
@@ -683,7 +707,7 @@ class FileViewScreenState extends State<FileViewScreen> {
               _buildPreviewSection(),
 
               // Decryption Password Field or Open Button
-              if (widget.isEncrypted && widget.salt != null && widget.iv != null) ...[
+              if (widget.encryption != OwnerFileEncryption.plaintext) ...[
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   padding: const EdgeInsets.all(20),
@@ -695,40 +719,42 @@ class FileViewScreenState extends State<FileViewScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Vault Decryption Password',
-                        style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Enter your vault password to decrypt this file locally in memory.',
-                        style: TextStyle(color: subColor, fontSize: 12),
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _passwordController,
-                        obscureText: _obscurePassword,
-                        style: TextStyle(color: textColor),
-                        decoration: InputDecoration(
-                          hintText: 'Enter vault password',
-                          hintStyle: TextStyle(color: hintColor),
-                          filled: true,
-                          fillColor: isDark ? Colors.white.withOpacity(0.05) : Colors.black.withOpacity(0.03),
-                          prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFFC9A84C)),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                              color: const Color(0xFFC9A84C),
-                              size: 20,
+                      if (_requiresLegacyPassword) ...[
+                        Text(
+                          'Original File Password',
+                          style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 14),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Enter the password used when this file was uploaded.',
+                          style: TextStyle(color: subColor, fontSize: 12),
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _passwordController,
+                          obscureText: _obscurePassword,
+                          style: TextStyle(color: textColor),
+                          decoration: InputDecoration(
+                            hintText: 'Enter original file password',
+                            hintStyle: TextStyle(color: hintColor),
+                            filled: true,
+                            fillColor: isDark ? Colors.white.withOpacity(0.05) : Colors.black.withOpacity(0.03),
+                            prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFFC9A84C)),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                color: const Color(0xFFC9A84C),
+                                size: 20,
+                              ),
+                              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                             ),
-                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

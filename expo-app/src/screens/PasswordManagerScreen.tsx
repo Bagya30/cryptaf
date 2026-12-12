@@ -50,6 +50,10 @@ export const PasswordManagerScreen: React.FC<Props> = ({
     load();
   }, [load]);
 
+  useEffect(() => {
+    setRevealedIds({});
+  }, [uid, ownerRootDEKBase64]);
+
   const handleAdd = async () => {
     if (!ownerRootDEKBase64) {
       onRequireKeyUnlock();
@@ -88,7 +92,15 @@ export const PasswordManagerScreen: React.FC<Props> = ({
       onRequireKeyUnlock();
       return;
     }
+    if (typeof entry.encryptedPassword === 'string' &&
+        (entry.cryptoVersion === undefined || entry.cryptoVersion === 1)) {
+      Alert.alert('Older password', 'Open this password in Flutter to read its stored copy.');
+      return;
+    }
     try {
+      if (entry.cryptoVersion !== 2 || typeof entry.encryptedPassword === 'string') {
+        throw new Error('Unsupported encrypted password record.');
+      }
       const plain = decryptFieldV2(entry.encryptedPassword, ownerRootDEKBase64);
       setRevealedIds((prev) => ({ ...prev, [entry.id]: plain }));
     } catch (err: any) {

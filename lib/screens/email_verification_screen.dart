@@ -21,26 +21,38 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
   int _cooldownSeconds = 0;
   Timer? _cooldownTimer;
   Timer? _verificationTimer;
+  bool _isChecking = false;
+  String? _expectedUid;
 
   static const _gold = Color(0xFFC9A84C);
 
   @override
   void initState() {
     super.initState();
-    // Periodically check if email is verified
+    _expectedUid = FirebaseAuth.instance.currentUser?.uid;
     _verificationTimer =
         Timer.periodic(const Duration(seconds: 3), (timer) async {
       final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
+      if (_isChecking || user == null || user.uid != _expectedUid) return;
+      _isChecking = true;
+      try {
         await user.reload();
-        if (user.emailVerified) {
-          timer.cancel();
-          if (mounted) {
-            // Force recreation of authStateChanges stream or navigate to main app layout
-            Navigator.of(context)
-                .pushNamedAndRemoveUntil('/', (route) => false);
-          }
+        final current = FirebaseAuth.instance.currentUser;
+        if (!mounted ||
+            current?.uid != _expectedUid ||
+            current?.emailVerified != true) {
+          return;
         }
+        await current!.getIdToken(true);
+        if (!mounted || FirebaseAuth.instance.currentUser?.uid != _expectedUid) {
+          return;
+        }
+        timer.cancel();
+        Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
+      } on FirebaseAuthException {
+        // Retry on the next poll. The account remains behind the gate.
+      } finally {
+        _isChecking = false;
       }
     });
   }

@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/owner_file_crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
@@ -13,6 +14,7 @@ class TrashScreen extends StatefulWidget {
 
 class _TrashScreenState extends State<TrashScreen> {
   final FirestoreService _firestore = FirestoreService();
+  late final _trashFiles = _firestore.getTrashedFiles();
   static const _gold = Color(0xFFC9A84C);
   static const _bg = Color(0xFF0A0A0A);
 
@@ -82,7 +84,14 @@ class _TrashScreenState extends State<TrashScreen> {
   }
 
   Future<void> _restoreFile(String docId, String name) async {
-    await _firestore.restoreFile(docId, name);
+    try {
+      await _firestore.restoreFile(docId, name);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not restore the file.')));
+      }
+      return;
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -105,7 +114,7 @@ class _TrashScreenState extends State<TrashScreen> {
         title: const Text('Permanently Delete',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         content: Text(
-          'Are you sure you want to permanently delete "$name"? This action is irreversible and the file will be destroyed.',
+          'Are you sure you want to permanently delete "$name"? This action permanently removes the file record from your vault.',
           style: const TextStyle(color: Colors.white70),
         ),
         actions: [
@@ -125,7 +134,14 @@ class _TrashScreenState extends State<TrashScreen> {
     );
 
     if (confirm == true) {
-      await _firestore.permanentDeleteFile(docId, name);
+      try {
+        await _firestore.permanentDeleteFile(docId, name);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not remove the file from Trash.')));
+        }
+        return;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -182,19 +198,18 @@ class _TrashScreenState extends State<TrashScreen> {
               ),
             ),
             Expanded(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: _firestore.getTrashedFiles(),
+              child: StreamBuilder<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
+                stream: _trashFiles,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const Center(
                         child: CircularProgressIndicator(color: _gold));
                   }
 
-                  if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                    return _buildEmptyTrash();
+                  if (snapshot.hasError) {
+                    return const Center(child: Text('Could not load Trash.'));
                   }
-
-                  final trashedDocs = snapshot.data!.docs;
+                  final trashedDocs = snapshot.data ?? [];
 
                   if (trashedDocs.isEmpty) {
                     return _buildEmptyTrash();
@@ -206,9 +221,9 @@ class _TrashScreenState extends State<TrashScreen> {
                     itemCount: trashedDocs.length,
                     itemBuilder: (context, index) {
                       final doc = trashedDocs[index];
-                      final data = doc.data() as Map<String, dynamic>;
-                      final String name = data['name'] ?? 'Unknown File';
-                      final String type = data['type'] ?? 'Unknown';
+                      final data = doc.data();
+                      final name = vaultFileName(data);
+                      final type = vaultFileType(data);
                       final Timestamp? deletedAt =
                           data['deletedAt'] as Timestamp?;
 

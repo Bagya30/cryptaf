@@ -1,50 +1,136 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/totp_service.dart';
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  // Sign in with Google
-  Future<User?> signInWithGoogle() async {
+  Future<UserCredential?> signInWithGoogle() async {
+    if (kIsWeb) {
+      return _auth.signInWithPopup(GoogleAuthProvider()..addScope('email'));
+    }
+    final credential = await _selectGoogleCredential();
+    return credential == null ? null : _auth.signInWithCredential(credential);
+  }
+
+  Future<OAuthCredential?> _selectGoogleCredential() async {
+    final googleUser = await GoogleSignIn().signIn();
+    if (googleUser == null) return null;
+    final googleAuth = await googleUser.authentication;
+    return GoogleAuthProvider.credential(
+      accessToken: googleAuth.accessToken,
+      idToken: googleAuth.idToken,
+    );
+  }
+
+  Future<void> linkGoogleAccountPassword(
+    User user,
+    String password, {
+    required Future<User?> Function(FirebaseAuthMultiFactorException)
+        resolveChallenge,
+  }) async {
+    final email = user.email;
+    if (email == null ||
+        email.isEmpty ||
+        !user.emailVerified ||
+        !user.providerData.any((p) => p.providerId == 'google.com') ||
+        user.providerData.any((p) => p.providerId == 'password')) {
+      throw FirebaseAuthException(code: 'password-link-unavailable');
+    }
+    if (_auth.currentUser?.uid != user.uid) {
+      throw FirebaseAuthException(code: 'user-mismatch');
+    }
+
+    User? reauthenticated;
     try {
       if (kIsWeb) {
-        final GoogleAuthProvider googleProvider = GoogleAuthProvider();
-        googleProvider.addScope('email');
-        final UserCredential result =
-            await _auth.signInWithPopup(googleProvider);
-        return result.user;
+        final provider = GoogleAuthProvider()
+          ..addScope('email')
+          ..setCustomParameters({'prompt': 'select_account'});
+        reauthenticated = (await user.reauthenticateWithPopup(provider)).user;
       } else {
-        final GoogleSignIn googleSignIn = GoogleSignIn();
-        final GoogleSignInAccount? googleUser = await googleSignIn.signIn();
-        if (googleUser == null) return null;
-        final GoogleSignInAuthentication googleAuth =
-            await googleUser.authentication;
-        final OAuthCredential credential = GoogleAuthProvider.credential(
-          accessToken: googleAuth.accessToken,
-          idToken: googleAuth.idToken,
-        );
-        final UserCredential result =
-            await _auth.signInWithCredential(credential);
-        return result.user;
+        final credential = await _selectGoogleCredential();
+        if (credential == null) {
+          throw FirebaseAuthException(code: 'popup-closed-by-user');
+        }
+        reauthenticated =
+            (await user.reauthenticateWithCredential(credential)).user;
       }
-    } catch (e) {
-      debugPrint('Google sign in error: $e');
-      return null;
+    } on FirebaseAuthMultiFactorException catch (challenge) {
+      final verified = await resolveChallenge(challenge);
+      if (verified == null) {
+        throw FirebaseAuthException(code: 'popup-closed-by-user');
+      }
+      reauthenticated = verified;
+    }
+
+    final current = _auth.currentUser;
+    if (reauthenticated?.uid != user.uid ||
+        current == null ||
+        current.uid != user.uid ||
+        current.email != email ||
+        !current.emailVerified) {
+      throw FirebaseAuthException(code: 'user-mismatch');
+    }
+    final linked = await current.linkWithCredential(
+      EmailAuthProvider.credential(email: email, password: password),
+    );
+    if (linked.user?.uid != user.uid || _auth.currentUser?.uid != user.uid) {
+      throw FirebaseAuthException(code: 'user-mismatch');
     }
   }
 
-  // Sign in with email and password
   Future<User?> signInWithEmailAndPassword(
       String email, String password) async {
     try {
-      UserCredential result = await _auth.signInWithEmailAndPassword(
+      final result = await _auth.signInWithEmailAndPassword(
           email: email, password: password);
       return result.user;
-    } catch (e) {
-      debugPrint(e.toString());
-      return null;
+    } on FirebaseAuthMultiFactorException {
+      rethrow;
+    } on FirebaseAuthException catch (error) {
+      if (const {'invalid-credential', 'wrong-password', 'user-not-found'}
+          .contains(error.code)) {
+        return null;
+      }
+      rethrow;
     }
+  }
+
+  /// Reads server-backed settings before showing the legacy factor prompt.
+  Future<String?> readLegacyTotpSeed(User user) async {
+    final snapshot = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .get(const GetOptions(source: Source.server));
+    if (_auth.currentUser?.uid != user.uid ||
+        snapshot.metadata.hasPendingWrites) {
+      throw StateError('Sign-in settings could not be verified.');
+    }
+    final data = snapshot.data();
+    final requiresLegacyTotp = TOTPService.requiresLegacyTotp(data);
+    final token = await user.getIdTokenResult();
+    final firebaseClaims = token.claims?['firebase'];
+    final hasProviderTotp = firebaseClaims is Map &&
+        firebaseClaims['sign_in_second_factor'] == 'totp';
+    if (!hasProviderTotp &&
+        (await user.multiFactor.getEnrolledFactors()).isNotEmpty) {
+      throw StateError('Sign in again with your enrolled authenticator.');
+    }
+    if (_auth.currentUser?.uid != user.uid) {
+      throw StateError('The authenticated account changed.');
+    }
+
+    if (!requiresLegacyTotp || hasProviderTotp) return null;
+    final encryptedSeed = data!['totpSecret'];
+    if (encryptedSeed is! String || encryptedSeed.isEmpty) {
+      throw const FormatException('Your authenticator setup is unavailable.');
+    }
+    return TOTPService()
+        .openLegacySeed(encryptedSeed, CryptoService().masterAppKey);
   }
 
   // Register with email and password
@@ -129,13 +215,11 @@ class AuthService {
     }
   }
 
-  // Send password reset email
   Future<void> sendPasswordResetEmail(String email) async {
     try {
       await _auth.sendPasswordResetEmail(email: email);
-    } catch (e) {
-      debugPrint(e.toString());
-      rethrow;
+    } on FirebaseAuthException catch (error) {
+      if (error.code != 'user-not-found') rethrow;
     }
   }
 

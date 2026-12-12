@@ -24,6 +24,7 @@ class EmergencyScreenState extends State<EmergencyScreen> {
   int _durationHours = 168;
   bool _isUpdatingDuration = false;
   bool _isToggling = false;
+  bool _isCheckingIn = false;
 
   @override
   void initState() {
@@ -147,6 +148,32 @@ class EmergencyScreenState extends State<EmergencyScreen> {
                     ),
 
                   const SizedBox(height: 36),
+
+                  if (isEnabled)
+                    GradientButton(
+                      text: 'Check in now',
+                      isLoading: _isCheckingIn,
+                      onPressed: () async {
+                        if (_isCheckingIn) return;
+                        setState(() => _isCheckingIn = true);
+                        try {
+                          await _firestore.resetEmergencyTimer();
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              const SnackBar(content: Text('Owner check-in recorded.')),
+                            );
+                          }
+                        } catch (_) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              const SnackBar(content: Text('Could not confirm the check-in.')),
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => _isCheckingIn = false);
+                        }
+                      },
+                    ),
 
                   // Toggle Switch
                   GlassContainer(
@@ -658,7 +685,7 @@ class _CountdownDisplayState extends State<CountdownDisplay> {
           ] else ...[
             const SizedBox(height: 24),
             const Text(
-              'Logging in resets this timer automatically.',
+              'Use Check in now to start a new countdown.',
               style: TextStyle(
                   color: Colors.white38,
                   fontSize: 13,

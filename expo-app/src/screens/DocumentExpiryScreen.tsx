@@ -119,7 +119,7 @@ export const DocumentExpiryScreen: React.FC<Props> = ({ uid, onBack }) => {
             <View style={{ flex: 1 }}>
               <Text style={styles.cardTitle}>{d.docName}</Text>
               <Text style={styles.cardSub}>
-                {d.category} • Expires {d.expiryDateIso}
+                {d.category} • {d.expiryDateIso ? 'Expires ' + d.expiryDateIso : 'Expiry date unavailable'}
               </Text>
             </View>
             <TouchableOpacity

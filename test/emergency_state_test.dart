@@ -86,6 +86,7 @@ void main() {
     expect(info['emergencyResetAt'], isA<Timestamp>());
     expect(info.containsKey('emergencyDeadline'), isFalse);
 
+    final existingAnchor = info['emergencyResetAt'];
     await service.setEmergencyDuration(720);
     info = (await fakeDb
             .collection('users')
@@ -95,6 +96,7 @@ void main() {
             .get())
         .data()!;
     expect(info['emergencyDurationHours'], equals(720));
+    expect(info['emergencyResetAt'], existingAnchor);
 
     await service.updateEmergencySettings(false);
     info = (await fakeDb
@@ -110,7 +112,7 @@ void main() {
     expect(info.containsKey('emergencyDeadline'), isFalse);
   });
 
-  test('Lifecycle check-in debounces per UID while explicit resetEmergencyTimer bypasses debounce', () async {
+  test('Background presence cannot reset a deadline; explicit owner check-in can', () async {
     final fakeDb = FakeFirebaseFirestore();
     final mockAuth = MockFirebaseAuth(
       signedIn: true,
@@ -136,9 +138,14 @@ void main() {
       'emergencyResetAt': Timestamp.fromDate(fakeNow.subtract(const Duration(hours: 1))),
     });
 
-    // First lifecycle check-in runs
+    await fakeDb.doc('users/owner1').set({'fixture': true});
+    final ref = fakeDb.doc('users/owner1/publicMeta/info');
+    final previous = (await ref.get()).data();
+
+    // First presence update runs
     expect(await service.updateLastActive(), isTrue);
-    // Immediate second lifecycle check-in is debounced
+    expect((await ref.get()).data(), previous);
+    // Immediate second presence update is debounced
     fakeNow = fakeNow.add(const Duration(minutes: 1));
     expect(await service.updateLastActive(), isFalse);
 
@@ -151,8 +158,16 @@ void main() {
         .get();
     expect(logs.docs.length, equals(1));
 
-    // After debounce window, lifecycle check-in succeeds again
+    final checkedIn = (await ref.get()).data();
+    expect(checkedIn?['emergencyAction'], 'checkIn');
+    expect(checkedIn?['emergencyResetAt'], isNot(previous?['emergencyResetAt']));
+    await mockAuth.signOut();
+    expect(await service.updateLastActive(), isFalse);
+    expect((await ref.get()).data(), checkedIn);
+    // After debounce window, private presence can be updated again
+    await mockAuth.signInWithEmailAndPassword(email: 'owner@example.com', password: 'synthetic');
     fakeNow = fakeNow.add(const Duration(minutes: 6));
     expect(await service.updateLastActive(), isTrue);
+    expect((await ref.get()).data(), checkedIn);
   });
 }

@@ -1,3 +1,4 @@
+const { readFileSync, writeFileSync } = require('node:fs');
 const assert = require('assert');
 const { CryptoService } = require('../.test-dist/services/cryptoService');
 const {
@@ -91,6 +92,43 @@ async function run() {
   });
   assert.strictEqual(Buffer.from(ownerPlain).toString('utf8'), 'PASSPORT_DATA');
 
+  assert.equal(doc1.schemaVersion, 2);
+  await assert.rejects(() => decryptVaultFileForOwner({
+    record: doc1, ownerRootDEKBase64: cs.generateDEK(), legacyVaultPassword: 'fixture', storage,
+  }));
+  await assert.rejects(() => decryptVaultFileForOwner({
+    record: { ...doc1, ownerWrapIv: 'invalid' }, ownerRootDEKBase64: rootDEKBase64, storage,
+  }));
+  await assert.rejects(() => decryptVaultFileForOwner({
+    record: { ...doc1, isEncrypted: false }, ownerRootDEKBase64: rootDEKBase64, storage,
+  }));
+  const ownerCiphertext = await storage.downloadEncryptedBytes(doc1.downloadUrl);
+  const tampered = Uint8Array.from(ownerCiphertext);
+  tampered[0] ^= 1;
+  await assert.rejects(() => decryptVaultFileForOwner({
+    record: doc1, ownerRootDEKBase64: rootDEKBase64,
+    storage: { downloadEncryptedBytes: async () => tampered },
+  }));
+
+  if (process.env.CRYPTAF_EXPO_FILE_FIXTURE_OUT) {
+    writeFileSync(process.env.CRYPTAF_EXPO_FILE_FIXTURE_OUT, JSON.stringify({
+      record: doc1, ciphertext: Buffer.from(ownerCiphertext).toString('base64'),
+      rootKey: rootDEKBase64, nomineeKey: batchKey, plaintext: items[0].bytes.toString('base64'),
+    }));
+  }
+  if (process.env.CRYPTAF_FLUTTER_FILE_FIXTURE_IN) {
+    const fixture = JSON.parse(readFileSync(process.env.CRYPTAF_FLUTTER_FILE_FIXTURE_IN, 'utf8'));
+    const bridgeStorage = { downloadEncryptedBytes: async () => Buffer.from(fixture.ciphertext, 'base64') };
+    const expected = Buffer.from(fixture.plaintext, 'base64');
+    assert.deepStrictEqual(Buffer.from(await decryptVaultFileForOwner({
+      record: fixture.record, ownerRootDEKBase64: fixture.rootKey, storage: bridgeStorage,
+    })), expected);
+    assert.deepStrictEqual(Buffer.from(await decryptVaultFileForNominee({
+      record: fixture.record, nomineeOfflineKey: fixture.nomineeKey, storage: bridgeStorage,
+    })), expected);
+    console.log('Expo opened file and nominee envelopes from the actual Flutter writer.');
+  }
+
   // Verify nominee Offline Access Key decryption
   const nomineePlain = await decryptVaultFileForNominee({
     record: doc1,
@@ -121,6 +159,23 @@ async function run() {
     iv: legacyBlob.ivBase64, salt: legacySalt, downloadUrl: legacyAsset.downloadUrl,
     nomineeWrappedDEK: { ...legacyWrap.toMap(), v: 1 },
   };
+  const originalPassword = 'Fixture original password';
+  const originalKey = cs.deriveKey(originalPassword, legacySalt);
+  flutterRecord.ownerWrappedDEK = cs.encryptFileGCM(
+    Buffer.from(legacyDEK), originalKey, undefined, legacySalt
+  ).toMap();
+  assert.equal(Buffer.from(await decryptVaultFileForOwner({
+    record: flutterRecord, legacyVaultPassword: originalPassword, storage,
+  })).toString(), 'FLUTTER_INHERITABLE');
+  await assert.rejects(() => decryptVaultFileForOwner({
+    record: flutterRecord, ownerRootDEKBase64: rootDEKBase64, storage,
+  }));
+  const legacyCbc = cs.encryptFile(Buffer.from('LEGACY_OWNER_CBC'), originalKey);
+  const legacyCbcAsset = await storage.uploadEncryptedBytes('flutter-cbc', legacyCbc.encryptedBytes, 'cbc.enc');
+  assert.equal(Buffer.from(await decryptVaultFileForOwner({
+    record: { encrypted: true, iv: legacyCbc.iv, salt: legacySalt, downloadUrl: legacyCbcAsset.downloadUrl },
+    legacyVaultPassword: originalPassword, storage,
+  })).toString(), 'LEGACY_OWNER_CBC');
   assert.equal(Buffer.from(await decryptVaultFileForNominee({
     record: flutterRecord, nomineeOfflineKey: batchKey, storage,
   })).toString(), 'FLUTTER_INHERITABLE');
