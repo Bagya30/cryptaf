@@ -1,6 +1,6 @@
 declare var process: { env: Record<string, string | undefined> };
 
-import { USE_FIREBASE_EMULATOR } from '../config/firebase';
+import { IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR } from '../config/firebase';
 import { bytesToBase64 } from './cryptoService';
 import {
   PersistentExpoFileStorageAdapter,
@@ -140,6 +140,9 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
 const localTestFallback = new PersistentExpoFileStorageAdapter();
 
 export function getActiveStorageAdapter(): StorageAdapter {
+  if (IS_PROVIDER_STAGING) {
+    throw new Error('Staging vault files require authorized Cloudinary storage.');
+  }
   if (USE_FIREBASE_EMULATOR && process.env.EXPO_PUBLIC_ALLOW_ISOLATED_CLOUDINARY_IN_EMULATOR !== 'true') {
     return localTestFallback;
   }

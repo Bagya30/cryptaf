@@ -1,3 +1,4 @@
+import 'package:cryptaf/services/provider_staging.dart';
 import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -175,7 +176,7 @@ class _DocumentExpiryScreenState extends State<DocumentExpiryScreen> {
 
   Future<void> _checkAndSendAlert(
       String docId, Map<String, dynamic> data, DateTime date, int daysRemaining) async {
-    if (const bool.fromEnvironment('USE_FIREBASE_EMULATOR')) return;
+    if (!allowLegacyProviderSideEffects) return;
     final alertSent = data['alertSent'] == true;
     if (daysRemaining <= 30 &&
         daysRemaining > 0 &&

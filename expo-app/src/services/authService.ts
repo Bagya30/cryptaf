@@ -12,7 +12,7 @@ import {
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
-import { doc, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDocFromServer, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { requiresLegacyTotp } from './authStateMachine';
 import { getFirebaseServices } from '../config/firebase';
 
@@ -120,7 +120,7 @@ export async function signUpWithEmail(
   password: string
 ): Promise<User> {
   const { auth, db, isConfigured } = getFirebaseServices();
-  if (!isConfigured || !auth) {
+  if (!isConfigured || !auth || !db) {
     throw new Error(
       'Firebase is not configured. Set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true or EXPO_PUBLIC_FIREBASE_* environment variables.'
     );
@@ -130,21 +130,15 @@ export async function signUpWithEmail(
     email.trim(),
     password
   );
+  const profile = doc(db, 'users', cred.user.uid);
+  await runTransaction(db, async (transaction) => {
+    const current = await transaction.get(profile);
+    if (auth.currentUser?.uid !== cred.user.uid) throw new Error('The account changed.');
+    if (!current.exists()) {
+      transaction.set(profile, { email: cred.user.email, createdAt: serverTimestamp() });
+    }
+  });
   await sendEmailVerification(cred.user);
-
-  if (db) {
-    await setDoc(
-      doc(db, 'users', cred.user.uid),
-      {
-        email: cred.user.email,
-        createdAt: serverTimestamp(),
-        twoFactorEnabled: false,
-        biometricsEnabled: false,
-      },
-      { merge: true }
-    );
-  }
-
   return cred.user;
 }
 

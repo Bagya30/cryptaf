@@ -102,7 +102,7 @@ export const EmailVerificationScreen: React.FC<Props> = ({
             </View>
             <Text style={styles.title}>Verify Your Email</Text>
             <Text style={styles.subtitle}>
-              A verification link has been sent to{' '}
+              Open the verification link for{' '}
               <Text style={styles.emailHighlight}>{email}</Text>. Verify your
               email before unlocking your vault.
             </Text>

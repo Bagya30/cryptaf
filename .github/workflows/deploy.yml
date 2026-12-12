@@ -1,68 +1,49 @@
-name: Deploy to GitHub Pages
+name: Validate Flutter staging artifact
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 jobs:
-  build-and-deploy:
+  validate-staging-build:
     runs-on: ubuntu-latest
+    environment: cryptaf-staging
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v3
-
-      - name: Set up Java JDK
-        uses: actions/setup-java@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+          node-version: '22'
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.1'
-          channel: 'stable'
-
-      - name: Create .env file from secrets
+          channel: stable
+      - name: Build isolated Flutter Web artifact
+        env:
+          STAGING_PROJECT: ${{ vars.FIREBASE_PROJECT_ID }}
+          STAGING_API_KEY: ${{ vars.FIREBASE_WEB_API_KEY }}
+          STAGING_APP_ID: ${{ vars.FIREBASE_WEB_APP_ID }}
+          STAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
+        shell: bash
         run: |
-          cat > .env << EOF
-          CLOUDINARY_CLOUD_NAME=${{ secrets.CLOUDINARY_CLOUD_NAME }}
-          CLOUDINARY_API_KEY=${{ secrets.CLOUDINARY_API_KEY }}
-          CLOUDINARY_API_SECRET=${{ secrets.CLOUDINARY_API_SECRET }}
-          EMAILJS_SERVICE_ID=${{ secrets.EMAILJS_SERVICE_ID }}
-          EMAILJS_SERVICE_ID_CRYPTAF=${{ secrets.EMAILJS_SERVICE_ID_CRYPTAF }}
-          EMAILJS_TEMPLATE_ID_DEFAULT=${{ secrets.EMAILJS_TEMPLATE_ID_DEFAULT }}
-          EMAILJS_TEMPLATE_ID_ALERT=${{ secrets.EMAILJS_TEMPLATE_ID_ALERT }}
-          EMAILJS_TEMPLATE_ID_DOCUMENT_EXPIRY=${{ secrets.EMAILJS_TEMPLATE_ID_DOCUMENT_EXPIRY }}
-          EMAILJS_USER_ID=${{ secrets.EMAILJS_USER_ID }}
-          EMAILJS_USER_ID_DOCUMENT_EXPIRY=${{ secrets.EMAILJS_USER_ID_DOCUMENT_EXPIRY }}
-          FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }}
-          FIREBASE_APP_ID_WEB=${{ secrets.FIREBASE_APP_ID_WEB }}
-          FIREBASE_APP_ID_ANDROID=${{ secrets.FIREBASE_APP_ID_ANDROID }}
-          FIREBASE_MESSAGING_SENDER_ID=${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}
-          FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }}
-          FIREBASE_AUTH_DOMAIN=${{ secrets.FIREBASE_AUTH_DOMAIN }}
-          FIREBASE_STORAGE_BUCKET=${{ secrets.FIREBASE_STORAGE_BUCKET }}
-          FIREBASE_MEASUREMENT_ID=${{ secrets.FIREBASE_MEASUREMENT_ID }}
-          MASTER_APP_KEY=${{ secrets.MASTER_APP_KEY }}
-          EOF
-          cp .env web/.env
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build Web App
-        run: flutter build web --no-tree-shake-icons --base-href "/cryptaf/"
-
-      - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v3
+          [[ "$STAGING_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+          [[ "$STAGING_PROJECT" != cryptaf-36296 && "$STAGING_PROJECT" != demo-* ]]
+          [[ "$STAGING_API_KEY" =~ ^AIza[A-Za-z0-9_-]{20,}$ ]]
+          [[ "$STAGING_SENDER_ID" =~ ^[0-9]+$ ]]
+          [[ "$STAGING_APP_ID" =~ ^1:${STAGING_SENDER_ID}:web:[0-9a-f]+$ ]]
+          # Strip the legacy bundled config in this disposable build checkout.
+          echo '# Provider staging uses public compile-time configuration.' > app_config.txt
+          flutter pub get
+          flutter build web --no-pub --no-tree-shake-icons --pwa-strategy none \
+            --dart-define=CRYPTAF_PROVIDER_STAGING=true \
+            --dart-define="CRYPTAF_STAGING_PROJECT=$STAGING_PROJECT" \
+            --dart-define="CRYPTAF_STAGING_API_KEY=$STAGING_API_KEY" \
+            --dart-define="CRYPTAF_STAGING_APP_ID=$STAGING_APP_ID" \
+            --dart-define="CRYPTAF_STAGING_SENDER_ID=$STAGING_SENDER_ID"
+          node scripts/check-web-artifact.js build/web
+      - uses: actions/upload-artifact@v4
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./build/web
-          force_orphan: true
+          name: cryptaf-staging-web
+          path: build/web
+          if-no-files-found: error

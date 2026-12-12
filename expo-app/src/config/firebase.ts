@@ -1,7 +1,7 @@
 declare const process: { env: Record<string, string | undefined> };
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
+import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   Auth,
   connectAuthEmulator,
@@ -18,6 +18,8 @@ import {
 
 export const USE_FIREBASE_EMULATOR =
   process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATOR === 'true';
+
+export const IS_PROVIDER_STAGING = process.env.EXPO_PUBLIC_CRYPTAF_PROVIDER_STAGING === 'true';
 
 const EMULATOR_HOST = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST || '127.0.0.1';
 const EMULATOR_PROJECT = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_PROJECT || 'demo-cryptaf';
@@ -57,6 +59,20 @@ const firebaseConfig = USE_FIREBASE_EMULATOR
       appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
     };
 
+export function stagingProjectId(): string {
+  const { projectId, apiKey, appId, messagingSenderId, authDomain, storageBucket } = firebaseConfig;
+  if (USE_FIREBASE_EMULATOR || projectId !== process.env.EXPO_PUBLIC_CRYPTAF_STAGING_PROJECT ||
+      !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId) ||
+      projectId === 'cryptaf-36296' || projectId.startsWith('demo-') ||
+      !/^AIza[A-Za-z0-9_-]{20,}$/.test(apiKey) ||
+      !/^[0-9]+$/.test(messagingSenderId) ||
+      !new RegExp(`^1:${messagingSenderId}:web:[0-9a-f]+$`).test(appId) ||
+      authDomain !== `${projectId}.firebaseapp.com` || storageBucket) {
+    throw new Error('A separate staging Firebase Web configuration is required.');
+  }
+  return projectId;
+}
+
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
 );
@@ -73,6 +89,7 @@ export function getFirebaseServices(): {
   isConfigured: boolean;
   isEmulator: boolean;
 } {
+  if (IS_PROVIDER_STAGING) stagingProjectId();
   if (!isFirebaseConfigured) {
     return {
       app: null,
@@ -86,7 +103,14 @@ export function getFirebaseServices(): {
   if (USE_FIREBASE_EMULATOR) assertEmulatorTarget();
 
   if (!app) {
-    app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+    const existing = getApps().find((candidate) => candidate.name === '[DEFAULT]');
+    if (existing && (existing.options.projectId !== firebaseConfig.projectId ||
+        existing.options.appId !== firebaseConfig.appId ||
+        existing.options.apiKey !== firebaseConfig.apiKey ||
+        existing.options.authDomain !== firebaseConfig.authDomain)) {
+      throw new Error('The existing Firebase app is configured for a different target.');
+    }
+    app = existing ?? initializeApp(firebaseConfig);
   }
 
   if (!auth) {

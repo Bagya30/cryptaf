@@ -1,8 +1,8 @@
 declare var process: { env: Record<string, string | undefined> };
 
-import { USE_FIREBASE_EMULATOR, getFirebaseServices } from '../config/firebase';
+import { IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
 
-const GEMINI_ORIGIN = 'https://us-central1-cryptaf-36296.cloudfunctions.net';
+const PRODUCTION_GEMINI_ORIGIN = 'https://us-central1-cryptaf-36296.cloudfunctions.net';
 const MAX_MESSAGE_LENGTH = 4000;
 const ASSISTANT_TIMEOUT_MS = 15_000;
 
@@ -16,7 +16,10 @@ function validateAssistantEndpoint(value: string): URL {
   if (url.username || url.password || url.hash || url.search) {
     throw new Error('Invalid AI Assistant endpoint.');
   }
-  if (USE_FIREBASE_EMULATOR) {
+  if (IS_PROVIDER_STAGING) {
+    const origin = `https://us-central1-${stagingProjectId()}.cloudfunctions.net`;
+    if (url.origin === origin && url.pathname === '/askGemini') return url;
+  } else if (USE_FIREBASE_EMULATOR) {
     const host = url.hostname;
     // A device can reach a LAN emulator when it uses the same explicitly configured host as Firebase.
     const configuredHost = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST;
@@ -24,7 +27,7 @@ function validateAssistantEndpoint(value: string): URL {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(host) ||
       (privateIp && host === configuredHost);
     if (local && ['http:', 'https:'].includes(url.protocol)) return url;
-  } else if (url.origin === GEMINI_ORIGIN && url.pathname === '/askGemini') {
+  } else if (url.origin === PRODUCTION_GEMINI_ORIGIN && url.pathname === '/askGemini') {
     return url;
   }
   throw new Error('AI Assistant endpoint is outside the allowed Firebase environment.');
