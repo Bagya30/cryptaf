@@ -4,6 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 
+import 'provider_staging.dart';
+
 class AssistantService {
   final Map<String, List<String>> _responses = {
     'nominee': [
@@ -48,35 +50,78 @@ class AssistantService {
       throw Exception('Message cannot be empty.');
     }
 
-    const envEndpoint = String.fromEnvironment('ASK_GEMINI_URL', defaultValue: '');
-    final endpoint = envEndpoint.isNotEmpty
+    if (userMessage.length > 4000) {
+      throw ArgumentError('Message cannot exceed 4000 characters.');
+    }
+    const envEndpoint = String.fromEnvironment('ASK_GEMINI_URL');
+    final configured = envEndpoint.isNotEmpty
         ? envEndpoint
-        : (dotenv.env['ASK_GEMINI_URL'] ?? '').trim();
+        : (isProviderStaging
+            ? ''
+            : (dotenv.env['ASK_GEMINI_URL'] ?? '').trim());
+    const reviewBroker = String.fromEnvironment('CRYPTAF_REVIEW_BROKER_URL');
+    final broker = Uri.tryParse(reviewBroker);
+    final endpoint = isAcademicReview && broker?.path == '/vaultAssets'
+        ? broker!.replace(path: '/askGemini')
+        : Uri.tryParse(configured);
+    if ((isProviderStaging || configured.isNotEmpty) &&
+        (endpoint == null ||
+            endpoint.scheme != 'https' ||
+            endpoint.userInfo.isNotEmpty ||
+            endpoint.hasQuery ||
+            endpoint.hasFragment ||
+            endpoint.path != '/askGemini' ||
+            (endpoint.hasPort && endpoint.port != 443) ||
+            (isAcademicReview
+                ? broker?.path != '/vaultAssets' || endpoint.host.isEmpty
+                : endpoint.host !=
+                    'us-central1-cryptaf-36296.cloudfunctions.net'))) {
+      throw StateError('The authenticated AI Assistant is unavailable.');
+    }
 
-    if (endpoint.isNotEmpty) {
+    if (isProviderStaging || configured.isNotEmpty) {
       final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        throw Exception('Authentication required to use the AI Assistant.');
-      }
+      if (user == null)
+        throw StateError('An authenticated session is required.');
       final token = await user.getIdToken();
-      final res = await http
-          .post(
-            Uri.parse(endpoint),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode({'message': trimmed}),
-          )
-          .timeout(const Duration(seconds: 15));
-
-      if (res.statusCode >= 200 && res.statusCode < 300) {
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map<String, dynamic> && decoded['reply'] is String) {
-          return decoded['reply'] as String;
-        }
+      if (token == null || FirebaseAuth.instance.currentUser?.uid != user.uid) {
+        throw StateError('The Firebase session changed.');
       }
-      throw Exception('AI Assistant endpoint returned HTTP ${res.statusCode}.');
+      final client = http.Client();
+      try {
+        final request = http.Request('POST', endpoint!)
+          ..followRedirects = false
+          ..headers.addAll({
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token'
+          })
+          ..body = jsonEncode({'message': trimmed});
+        final result = await client
+            .send(request)
+            .then(http.Response.fromStream)
+            .timeout(const Duration(seconds: 15));
+        if (FirebaseAuth.instance.currentUser?.uid != user.uid) {
+          throw StateError('The Firebase session changed.');
+        }
+        if (result.statusCode != 200) {
+          throw StateError(
+              'AI Assistant request failed (HTTP ${result.statusCode}).');
+        }
+        final data = jsonDecode(result.body);
+        final candidates = data is Map ? data['candidates'] : null;
+        final first = candidates is List && candidates.isNotEmpty
+            ? candidates.first
+            : null;
+        final content = first is Map ? first['content'] : null;
+        final parts = content is Map ? content['parts'] : null;
+        final part = parts is List && parts.isNotEmpty ? parts.first : null;
+        final reply =
+            part is Map ? part['text'] : (data is Map ? data['reply'] : null);
+        if (reply is String && reply.trim().isNotEmpty) return reply.trim();
+        throw StateError('AI Assistant returned an empty response.');
+      } finally {
+        client.close();
+      }
     }
 
     final query = trimmed.toLowerCase();
