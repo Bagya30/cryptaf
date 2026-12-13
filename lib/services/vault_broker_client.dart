@@ -21,8 +21,9 @@ class VaultBrokerClient {
 
   Future<Map<String, dynamic>> call(
       String uid, Map<String, dynamic> operation) async {
-    if (!isProviderStaging)
+    if (!isProviderStaging) {
       throw StateError('Trusted provider storage is unavailable.');
+    }
     _checkSession(uid);
     final token = await FirebaseAuth.instance.currentUser!.getIdToken();
     _checkSession(uid);
@@ -109,13 +110,15 @@ class VaultBrokerClient {
           'GET', _providerUrl(result['url'] as String, 'asset/download'))
         ..followRedirects = false;
       final response = await client.send(request).timeout(_timeout);
-      if (response.statusCode != 200)
+      if (response.statusCode != 200) {
         throw StateError('Encrypted asset download failed.');
+      }
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response.stream.timeout(_timeout)) {
         _checkSession(uid);
-        if (bytes.length + chunk.length > _limit)
+        if (bytes.length + chunk.length > _limit) {
           throw StateError('Encrypted asset exceeds the download limit.');
+        }
         bytes.add(chunk);
       }
       _checkSession(uid);
