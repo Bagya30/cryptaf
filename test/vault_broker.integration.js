@@ -72,7 +72,7 @@ async function main() {
     await assert.rejects(nominee({ ...claims, email: 'stale@example.test' }), { status: 404 });
     assert.match((await nominee()).url, /asset\/download/);
     const subMillisecondFuture = new Timestamp(
-      Math.floor(clock / 1000), (clock % 1000) * 1000000 + 1
+      Math.floor(clock / 1000), (clock % 1000) * 1000000 + 1000
     );
     await timer.set({ emergencyEnabled: true, emergencyDeadline: subMillisecondFuture });
     await assert.rejects(nominee(), { status: 404 });
