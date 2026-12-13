@@ -22,6 +22,16 @@ try {
         if ($env:CRYPTAF_REVIEW_LIVE_APPROVED -ne 'yes') {
             throw 'Explicit live review approval is required before starting the broker.'
         }
+        $defaultAdc = Join-Path $env:APPDATA 'gcloud/application_default_credentials.json'
+        if (-not $env:GOOGLE_APPLICATION_CREDENTIALS -and -not (Test-Path -LiteralPath $defaultAdc)) {
+            $credential = Read-Host 'Local path to approved Firebase ADC JSON (path only)'
+            if (-not (Test-Path -LiteralPath $credential -PathType Leaf)) { throw 'Firebase credential file unavailable.' }
+            $env:GOOGLE_APPLICATION_CREDENTIALS = (Resolve-Path -LiteralPath $credential).Path
+        }
+        $env:CRYPTAF_REVIEW_LIVE_APPROVED = 'read-only'
+        node functions/reviewBroker.js --check-rules
+        if ($LASTEXITCODE -ne 0) { throw 'Firebase rules preflight failed. Broker was not started.' }
+        $env:CRYPTAF_REVIEW_LIVE_APPROVED = 'yes'
         if (-not $env:CLOUDINARY_API_KEY) {
             $env:CLOUDINARY_API_KEY = Read-Host 'Cloudinary API key' -MaskInput
         }

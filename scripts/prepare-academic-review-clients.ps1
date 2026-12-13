@@ -55,7 +55,7 @@ try {
         $env:EXPO_PUBLIC_CRYPTAF_REVIEW_BROKER_URL = $BrokerUrl
         Push-Location expo-app
         try {
-            npx --no-install expo start --go --lan --port 8097
+            node node_modules/expo/bin/cli start --go --lan --port 8097
             if ($LASTEXITCODE -ne 0) { throw 'Expo Metro failed.' }
         } finally { Pop-Location }
     }

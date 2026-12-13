@@ -146,4 +146,4 @@ async function start() {
 if (require.main === module) {
   start().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
-module.exports = { reviewConfig, createReviewGuard, hashRules };
+module.exports = { reviewConfig, createReviewGuard, hashRules, rulesVerifier };
