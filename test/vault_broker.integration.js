@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
 const { initializeApp, deleteApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { createVaultBroker } = require('../functions/vaultBroker');
 const { createCloudinaryAuthorization } = require('../functions/cloudinaryAuthorization');
 
@@ -24,7 +24,10 @@ async function main() {
     const record = {
       fileName: 'synthetic.txt', fileType: 'text/plain', category: 'Documents', sizeBytes: 10,
       iv: iv.toString('base64'), ownerWrapIv: Buffer.alloc(12).toString('base64'),
-      ownerWrappedDEK: Buffer.alloc(48).toString('base64'), isInheritable: false,
+      ownerWrappedDEK: Buffer.alloc(48).toString('base64'), isInheritable: true,
+      nomineeWrappedDEK: Buffer.alloc(48).toString('base64'),
+      nomineeWrapIv: Buffer.alloc(12).toString('base64'),
+      nomineeSalt: Buffer.alloc(16).toString('base64'),
     };
     let attempts = 0;
     const provider = {
@@ -49,14 +52,56 @@ async function main() {
     await execute(user, { action: 'finalize', id, record });
     assert.equal((await execute(user, { action: 'finalize', id, record })).state, 'active');
     await assert.rejects(execute(user, { action: 'finalize', id, record: { ...record, fileName: 'replacement' } }), { status: 409 });
+    const db = getFirestore(app);
+    const email = 'nominee@example.test';
+    const invite = db.doc('users/' + user + '/nominees/' + email);
+    const timer = db.doc('users/' + user + '/publicMeta/info');
+    const claims = { uid: other, email, email_verified: true };
+    const nominee = (identity = claims) => execute(other, {
+      action: 'nominee-download', id, ownerUid: user,
+    }, identity);
+    await invite.set({ uid: other, email });
+    const futureDeadline = {
+      emergencyEnabled: true, emergencyDeadline: Timestamp.fromMillis(clock + 1),
+    };
+    await timer.set(futureDeadline);
+    await assert.rejects(nominee(), { status: 404 });
+    await timer.set({ ...futureDeadline, emergencyDeadline: Timestamp.fromMillis(clock) });
+    await assert.rejects(nominee({ ...claims, uid: 'other-uid' }), { status: 404 });
+    await assert.rejects(nominee({ ...claims, email_verified: false }), { status: 404 });
+    await assert.rejects(nominee({ ...claims, email: 'stale@example.test' }), { status: 404 });
+    assert.match((await nominee()).url, /asset\/download/);
+    const subMillisecondFuture = new Timestamp(
+      Math.floor(clock / 1000), (clock % 1000) * 1000000 + 1000
+    );
+    await timer.set({ emergencyEnabled: true, emergencyDeadline: subMillisecondFuture });
+    await assert.rejects(nominee(), { status: 404 });
+    await timer.set({
+      emergencyEnabled: true, emergencyDeadline: Timestamp.fromMillis(clock),
+      emergencyResetAt: Timestamp.fromMillis(clock - 3600000), emergencyDurationHours: 1,
+    });
+    await assert.rejects(nominee(), { status: 404 });
+    await timer.set({
+      emergencyEnabled: true, emergencyResetAt: Timestamp.fromMillis(clock), emergencyDurationHours: 1,
+    });
+    await assert.rejects(nominee(), { status: 404 });
+    await timer.set({ ...futureDeadline, emergencyDeadline: Timestamp.fromMillis(clock) });
+    await invite.update({ revoked: true });
+    await assert.rejects(nominee(), { status: 404 });
+    await invite.update({ revoked: false });
+
     const share = await execute(user, { action: 'share', id, recipientUid: other });
     assert.match((await execute(other, { action: 'redeem', token: share.token })).url, /\/asset\/download/);
     await assert.rejects(execute(other, { action: 'revoke', id: share.hash }), { status: 404 });
     await execute(user, { action: 'revoke', id: share.hash });
     await assert.rejects(execute(other, { action: 'redeem', token: share.token }), { status: 404 });
+    const expiringShare = await execute(user, { action: 'share', id, recipientUid: other });
+    clock += 3600000;
+    await assert.rejects(execute(other, { action: 'redeem', token: expiringShare.token }), { status: 404 });
     const beforeTrash = await execute(user, { action: 'share', id, recipientUid: other });
     await assert.rejects(execute('wrong-recipient', { action: 'redeem', token: beforeTrash.token }), { status: 404 });
     await execute(user, { action: 'trash', id });
+    await assert.rejects(nominee(), { status: 404 });
     await assert.rejects(execute(user, { action: 'download', id }), { status: 404 });
     await assert.rejects(execute(other, { action: 'redeem', token: beforeTrash.token }), { status: 404 });
     await execute(user, { action: 'restore', id });

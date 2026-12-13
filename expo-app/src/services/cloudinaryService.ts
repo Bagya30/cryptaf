@@ -183,7 +183,7 @@ function brokerCloudinaryUrl(value: string, operation: 'raw/upload' | 'asset/dow
   return parsed;
 }
 
-class BrokerStorageAdapter implements StorageAdapter {
+export class BrokerStorageAdapter implements StorageAdapter {
   async uploadEncryptedBytes(_fileId: string, encrypted: Uint8Array): Promise<StorageUploadResult> {
     const uid = getFirebaseServices().auth?.currentUser?.uid;
     if (!uid) throw new Error('Sign in to upload encrypted files.');
@@ -205,7 +205,7 @@ class BrokerStorageAdapter implements StorageAdapter {
     return id;
   }
 
-  async downloadEncryptedBytes(locator: string): Promise<Uint8Array> {
+  async downloadEncryptedBytes(locator: string, ownerUid?: string): Promise<Uint8Array> {
     if (!locator.startsWith('cryptaf-asset:')) {
       return new CloudinaryStorageAdapter({
         cloudName: process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME || '',
@@ -215,7 +215,9 @@ class BrokerStorageAdapter implements StorageAdapter {
     const uid = getFirebaseServices().auth?.currentUser?.uid;
     if (!uid) throw new Error('Sign in to open encrypted files.');
     const id = locator.slice('cryptaf-asset:'.length);
-    const { url } = await callVaultBroker(uid, { action: 'download', id });
+    const { url } = await callVaultBroker(uid, ownerUid
+      ? { action: 'nominee-download', id, ownerUid }
+      : { action: 'download', id });
     const parsed = brokerCloudinaryUrl(url, 'asset/download');
     const response = await brokerFetch(parsed.href, {});
     const reader = response.body?.getReader();

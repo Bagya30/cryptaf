@@ -110,7 +110,7 @@ exports.vaultAssets = functions.runWith({
       return res.status(403).send({ error: 'Recent sign-in required to delete an asset' });
     }
     const execute = createVaultBroker({ db, signing, provider });
-    return res.status(200).send(await execute(user.uid, req.body));
+    return res.status(200).send(await execute(user.uid, req.body, user));
   } catch (error) {
     if (error instanceof VaultError) return res.status(error.status).send({ error: error.message });
     return res.status(502).send({ error: 'Vault provider operation could not be confirmed' });
