@@ -14,10 +14,12 @@ import {
   dateOnly,
   expiryDay,
   firstText,
+  normalizeWillOperations,
   plainWill,
   readWillDelta,
   selectWill,
   WillContent,
+  WillOperation,
   WillRevision,
   willRecordRevision,
 } from './personalRecordSchema';
@@ -236,15 +238,16 @@ export async function fetchDigitalWill(
 export async function saveDigitalWill(
   uid: string,
   rootDEKBase64: string,
-  content: string,
+  content: string | WillOperation[],
   loaded: LoadedDigitalWill
 ): Promise<LoadedDigitalWill> {
-  if (loaded.content.formatted) throw new Error('Use Flutter to edit this formatted will.');
   const { db } = getFirebaseServices();
   if (!db) throw new Error('Firestore is unavailable.');
   const canonicalRef = doc(db, 'users', uid, 'digital_will', 'user_will');
   const legacyRef = doc(db, 'users', uid, 'digital_will', 'main');
-  const next = plainWill(content);
+  const next = typeof content === 'string'
+    ? plainWill(content)
+    : normalizeWillOperations(content);
   const record = {
     encryptedContent: encryptFieldV2(JSON.stringify(next.operations), rootDEKBase64),
     cryptoVersion: 2,
