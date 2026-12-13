@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 
 type StoredRecord = Record<string, unknown>;
-type WillOperation = { insert: string | StoredRecord; attributes?: StoredRecord };
+export type WillOperation = { insert: string | StoredRecord; attributes?: StoredRecord };
 
 export type WillContent = { operations: WillOperation[]; text: string; formatted: boolean };
 export type WillRevision = { canonical: string | null; legacy: string | null };
@@ -47,6 +47,26 @@ export function activityTime(data: StoredRecord): string | undefined {
 
 export function plainWill(text: string): WillContent {
   return { operations: [{ insert: text + '\n' }], text, formatted: false };
+}
+
+/**
+ * Normalizes a Quill Delta operation list so it is valid for canonical
+ * quill-delta-v1 storage (non-empty, trailing newline on last string insert).
+ */
+export function normalizeWillOperations(ops: WillOperation[]): WillContent {
+  const cleaned = ops.filter((op) =>
+    typeof op.insert === 'string' ? op.insert.length > 0 : true
+  );
+  if (cleaned.length === 0) {
+    return plainWill('');
+  }
+  const last = cleaned[cleaned.length - 1];
+  if (typeof last.insert !== 'string') {
+    cleaned.push({ insert: '\n' });
+  } else if (!last.insert.endsWith('\n')) {
+    cleaned[cleaned.length - 1] = { ...last, insert: last.insert + '\n' };
+  }
+  return readWillDelta(JSON.stringify(cleaned));
 }
 
 export function readWillDelta(plaintext: string): WillContent {
