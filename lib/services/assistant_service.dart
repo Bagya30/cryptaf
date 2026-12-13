@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:http/http.dart' as http;
 
 class AssistantService {
   final Map<String, List<String>> _responses = {
@@ -39,7 +43,43 @@ class AssistantService {
   };
 
   Future<String> askAssistant(String userMessage) async {
-    final query = userMessage.toLowerCase();
+    final trimmed = userMessage.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('Message cannot be empty.');
+    }
+
+    const envEndpoint = String.fromEnvironment('ASK_GEMINI_URL', defaultValue: '');
+    final endpoint = envEndpoint.isNotEmpty
+        ? envEndpoint
+        : (dotenv.env['ASK_GEMINI_URL'] ?? '').trim();
+
+    if (endpoint.isNotEmpty) {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) {
+        throw Exception('Authentication required to use the AI Assistant.');
+      }
+      final token = await user.getIdToken();
+      final res = await http
+          .post(
+            Uri.parse(endpoint),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'message': trimmed}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic> && decoded['reply'] is String) {
+          return decoded['reply'] as String;
+        }
+      }
+      throw Exception('AI Assistant endpoint returned HTTP ${res.statusCode}.');
+    }
+
+    final query = trimmed.toLowerCase();
 
     // Simulate thinking time
     await Future.delayed(const Duration(milliseconds: 900));
