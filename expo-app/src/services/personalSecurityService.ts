@@ -3,9 +3,11 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   serverTimestamp,
+  setDoc,
   runTransaction,
   Timestamp,
 } from 'firebase/firestore';
@@ -267,6 +269,65 @@ export async function saveDigitalWill(
     else transaction.set(canonicalRef, record);
   });
   return { content: next, revision: { canonical: willRecordRevision(record), legacy: loaded.revision.legacy } };
+}
+
+// --- Setup Progress (shared with Flutter users/{uid}/publicMeta/info.setupProgress) ---
+export interface SetupProgressMap {
+  uploadFirstFile: boolean;
+  addNominee: boolean;
+  enable2FA: boolean;
+  setVaultPin: boolean;
+  writeSecureNote: boolean;
+}
+
+export async function fetchAndSyncSetupProgress(
+  uid: string,
+  pinConfigured: boolean
+): Promise<SetupProgressMap> {
+  const { db } = getFirebaseServices();
+  if (!db) {
+    return {
+      uploadFirstFile: false,
+      addNominee: false,
+      enable2FA: false,
+      setVaultPin: pinConfigured,
+      writeSecureNote: false,
+    };
+  }
+
+  const infoRef = doc(db, 'users', uid, 'publicMeta', 'info');
+  const userRef = doc(db, 'users', uid);
+
+  const [infoSnap, userSnap, filesSnap, nomineesSnap, notesSnap] = await Promise.all([
+    getDoc(infoRef),
+    getDoc(userRef),
+    getDocs(collection(db, 'users', uid, 'files')),
+    getDocs(collection(db, 'users', uid, 'nominees')),
+    getDocs(collection(db, 'users', uid, 'notes')),
+  ]);
+
+  const stored = (infoSnap.data()?.setupProgress ?? {}) as Partial<SetupProgressMap>;
+  const twoFactorEnabled = userSnap.data()?.twoFactorEnabled === true;
+
+  const progress: SetupProgressMap = {
+    uploadFirstFile: stored.uploadFirstFile === true || !filesSnap.empty,
+    addNominee: stored.addNominee === true || !nomineesSnap.empty,
+    enable2FA: stored.enable2FA === true || twoFactorEnabled,
+    setVaultPin: stored.setVaultPin === true || pinConfigured,
+    writeSecureNote: stored.writeSecureNote === true || !notesSnap.empty,
+  };
+
+  if (
+    stored.uploadFirstFile !== progress.uploadFirstFile ||
+    stored.addNominee !== progress.addNominee ||
+    stored.enable2FA !== progress.enable2FA ||
+    stored.setVaultPin !== progress.setVaultPin ||
+    stored.writeSecureNote !== progress.writeSecureNote
+  ) {
+    await setDoc(infoRef, { setupProgress: progress }, { merge: true }).catch(() => {});
+  }
+
+  return progress;
 }
 
 // --- Document Expiry ---

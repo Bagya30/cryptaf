@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,68 +12,94 @@ import { Ionicons } from '@expo/vector-icons';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
+import {
+  fetchAndSyncSetupProgress,
+  SetupProgressMap,
+} from '../services/personalSecurityService';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
-  emailVerified: boolean;
-  rootKeyStatus: 'loading' | 'failed' | 'unsupported' | 'absent' | 'ready';
+  uid: string;
   pinConfigured: boolean;
-  hasBoundNominee: boolean;
-  emergencyEnabled: boolean;
-  onEnrollKey: () => void;
-  onConfigurePin: () => void;
+  onUploadFile: () => void;
   onAddNominee: () => void;
-  onOpenEmergency: () => void;
+  onOpenSecurity: () => void;
+  onWriteNote: () => void;
   onBack: () => void;
 }
 
 export const SetupWizardScreen: React.FC<Props> = ({
-  emailVerified,
-  rootKeyStatus,
+  uid,
   pinConfigured,
-  hasBoundNominee,
-  emergencyEnabled,
-  onEnrollKey,
-  onConfigurePin,
+  onUploadFile,
   onAddNominee,
-  onOpenEmergency,
+  onOpenSecurity,
+  onWriteNote,
   onBack,
 }) => {
+  const [loading, setLoading] = useState(true);
+  const [progress, setProgress] = useState<SetupProgressMap>({
+    uploadFirstFile: false,
+    addNominee: false,
+    enable2FA: false,
+    setVaultPin: pinConfigured,
+    writeSecureNote: false,
+  });
+
+  const loadProgress = useCallback(async () => {
+    setLoading(true);
+    try {
+      const next = await fetchAndSyncSetupProgress(uid, pinConfigured);
+      setProgress(next);
+    } finally {
+      setLoading(false);
+    }
+  }, [uid, pinConfigured]);
+
+  useEffect(() => {
+    loadProgress();
+  }, [loadProgress]);
+
   const steps = [
     {
-      title: 'Verify Email Address',
-      subtitle: 'Confirm ownership of your primary account email',
-      icon: 'mail-outline' as const,
-      done: emailVerified,
-      action: undefined,
+      key: 'uploadFirstFile',
+      title: 'Upload your first file',
+      subtitle: 'Securely backup a document, ID or finance statement.',
+      icon: 'cloud-upload-outline' as const,
+      done: progress.uploadFirstFile,
+      action: onUploadFile,
     },
     {
-      title: rootKeyStatus === 'absent' ? 'Enroll Vault Root Key' : 'Check Vault Key Status',
-      subtitle: 'Initialize per-user AES-256-GCM encryption & recovery phrase',
-      icon: 'key-outline' as const,
-      done: rootKeyStatus === 'ready',
-      action: onEnrollKey,
-    },
-    {
-      title: 'Configure Vault PIN Lock',
-      subtitle: 'Protect mobile access with a 4–6 digit PIN & biometrics',
-      icon: 'keypad-outline' as const,
-      done: pinConfigured,
-      action: onConfigurePin,
-    },
-    {
-      title: 'Add Trusted Nominee',
-      subtitle: 'Invite a contact to sign in with their verified email',
-      icon: 'people-outline' as const,
-      done: hasBoundNominee,
+      key: 'addNominee',
+      title: 'Add a nominee',
+      subtitle: 'Assign a trusted contact for emergency access transfers.',
+      icon: 'person-add-outline' as const,
+      done: progress.addNominee,
       action: onAddNominee,
     },
     {
-      title: "Arm Dead Man's Switch",
-      subtitle: 'Set your inactivity threshold for automated legacy release',
-      icon: 'shield-checkmark-outline' as const,
-      done: emergencyEnabled,
-      action: onOpenEmergency,
+      key: 'enable2FA',
+      title: 'Enable 2FA',
+      subtitle: 'Add an authenticator OTP layer to guard your account.',
+      icon: 'shield-outline' as const,
+      done: progress.enable2FA,
+      action: onOpenSecurity,
+    },
+    {
+      key: 'setVaultPin',
+      title: 'Set vault PIN',
+      subtitle: 'Create a fast 4-digit PIN for quick app unlocking.',
+      icon: 'keypad-outline' as const,
+      done: progress.setVaultPin,
+      action: onOpenSecurity,
+    },
+    {
+      key: 'writeSecureNote',
+      title: 'Write a secure note',
+      subtitle: 'Encrypt private logins, recovery words, or secret keys.',
+      icon: 'document-text-outline' as const,
+      done: progress.writeSecureNote,
+      action: onWriteNote,
     },
   ];
 
@@ -86,29 +113,36 @@ export const SetupWizardScreen: React.FC<Props> = ({
           <TouchableOpacity onPress={onBack} style={{ padding: 4 }}>
             <Ionicons name="arrow-back" size={22} color={CryptafColors.gold} />
           </TouchableOpacity>
-          <Text style={styles.title}>Vault Setup Wizard</Text>
+          <Text style={styles.title}>Security Setup Wizard</Text>
           <View style={{ width: 30 }} />
         </View>
 
+        {loading ? (
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+            <ActivityIndicator size="large" color={CryptafColors.gold} />
+          </View>
+        ) : (
         <ScrollView contentContainerStyle={styles.content}>
           <GlassContainer style={styles.heroCard}>
             <View style={styles.heroIconWrap}>
               <Ionicons
-                name="shield-checkmark"
+                name="shield-outline"
                 size={34}
                 color={CryptafColors.gold}
               />
             </View>
             <Text style={styles.heroTitle}>Secure Your Digital Legacy</Text>
             <Text style={styles.heroSubtitle}>
-              Complete these steps to activate client-side AES-256-GCM file
-              encryption and emergency inheritance protection.
+              Establish trust protocols, encryption PINs, and designate key
+              nominees to protect your assets with client-side encryption.
             </Text>
           </GlassContainer>
 
           <GlassContainer style={styles.progressCard}>
             <View style={styles.progressHeader}>
-              <Text style={styles.progressLabel}>Setup Completion</Text>
+              <Text style={styles.progressLabel}>
+                Your vault setup is {pct}% complete
+              </Text>
               <Text style={styles.progressPct}>{pct}%</Text>
             </View>
             <View style={styles.progressTrack}>
@@ -154,13 +188,11 @@ export const SetupWizardScreen: React.FC<Props> = ({
                     </Text>
                     <Text style={styles.stepSubtitle}>{s.subtitle}</Text>
                   </View>
-                  {s.action ? (
-                    <Ionicons
-                      name="chevron-forward"
-                      size={18}
-                      color={CryptafColors.textMuted}
-                    />
-                  ) : null}
+                  <Ionicons
+                    name="chevron-forward"
+                    size={18}
+                    color={CryptafColors.textMuted}
+                  />
                 </View>
               </GlassContainer>
             </TouchableOpacity>
@@ -173,6 +205,7 @@ export const SetupWizardScreen: React.FC<Props> = ({
             />
           </View>
         </ScrollView>
+        )}
       </SafeAreaView>
     </AnimatedBackground>
   );

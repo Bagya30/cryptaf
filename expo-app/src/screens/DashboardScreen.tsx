@@ -419,18 +419,12 @@ export const DashboardScreen: React.FC<Props> = ({
   if (subScreen === 'wizard') {
     return (
       <SetupWizardScreen
-        emailVerified={emailVerified}
-        rootKeyStatus={keyBundleStatus.state}
+        uid={uid}
         pinConfigured={pinConfigured}
-        hasBoundNominee={boundNominees > 0}
-        emergencyEnabled={emergencyState.emergencyEnabled}
-        onEnrollKey={() => setSubScreen('keyGate')}
-        onConfigurePin={() => {
-          setSubScreen(null);
-          setActiveTab('profile');
-        }}
+        onUploadFile={() => setSubScreen('files')}
         onAddNominee={() => setSubScreen('addNominee')}
-        onOpenEmergency={() => setSubScreen('emergency')}
+        onOpenSecurity={() => setSubScreen('securitySettings')}
+        onWriteNote={() => setSubScreen('notes')}
         onBack={() => setSubScreen(null)}
       />
     );
