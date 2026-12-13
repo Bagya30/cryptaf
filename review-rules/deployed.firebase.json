@@ -1,0 +1,20 @@
+{
+  "firestore": {
+    "rules": "deployed.firestore.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 19843
+    },
+    "hub": {
+      "port": 19844
+    },
+    "logging": {
+      "port": 19845
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}

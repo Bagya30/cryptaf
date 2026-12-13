@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
 const { createVaultHttpHandler } = require('./vaultHttpHandler');
 const { VaultError } = require('./vaultBroker');
 
@@ -11,26 +12,29 @@ const CLOUD = 'dbkwa74hv';
 const LIMIT = 16 * 1024;
 
 function reviewConfig(env) {
-  const uids = new Set((env.CRYPTAF_REVIEW_UIDS || '').split(',').map(x => x.trim()).filter(Boolean));
   const prefix = env.CRYPTAF_REVIEW_RUN_ID;
   const origins = (env.CRYPTAF_WEB_ORIGINS || '').split(',').map(x => x.trim());
   if (env.FIREBASE_AUTH_EMULATOR_HOST || env.FIRESTORE_EMULATOR_HOST ||
       env.CLOUDINARY_CLOUD_NAME !== CLOUD || !/^review_[a-z0-9]{8,24}_$/.test(prefix || '') ||
-      !uids.size || uids.size > 10 || [...uids].some(uid => !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) ||
       origins.some(value => {
         try { const url = new URL(value); return url.origin !== value || url.protocol !== 'https:'; }
         catch { return true; }
       })) throw Error('Invalid review configuration');
-  return { uids, prefix };
+  return { prefix };
 }
 
-function createReviewGuard({ uids, prefix, verifyRules }) {
+function createReviewGuard({ prefix, verifyRules, readEnrollment }) {
   return async (user, body) => {
-    if (!uids.has(user.uid) || !['begin', 'finalize', 'download'].includes(body?.action) ||
+    if (typeof user.uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(user.uid) ||
+        !['begin', 'finalize', 'download'].includes(body?.action) ||
         typeof body.id !== 'string' || !body.id.startsWith(prefix)) {
       throw new VaultError(403, 'Operation is outside this review');
     }
     await verifyRules();
+    const enrollment = await readEnrollment(user.uid);
+    if (enrollment?.active !== true || enrollment.runId !== prefix) {
+      throw new VaultError(403, 'Account is outside this review');
+    }
   };
 }
 
@@ -65,7 +69,7 @@ function rulesVerifier(credential, expected) {
 
 async function start() {
   const config = reviewConfig(process.env);
-  const expectedRules = hashRules(fs.readFileSync(path.join(__dirname, '../firestore.rules'), 'utf8'));
+  const expectedRules = hashRules(fs.readFileSync(path.join(__dirname, '../review-rules/proposed.firestore.rules'), 'utf8'));
   if (process.argv[2] === '--check-config') {
     console.log('Review configuration valid. No network requests made.');
     return;
@@ -82,7 +86,11 @@ async function start() {
   const verifyRules = rulesVerifier(credential, expectedRules);
   await verifyRules();
   initializeApp({ projectId: PROJECT, credential });
-  const handler = createVaultHttpHandler({ reviewGuard: createReviewGuard({ ...config, verifyRules }) });
+  const handler = createVaultHttpHandler({ reviewGuard: createReviewGuard({
+    ...config,
+    verifyRules,
+    readEnrollment: async uid => (await getFirestore().collection('internalReviewEnrollments').doc(uid).get()).data(),
+  }) });
 
   const server = http.createServer(async (request, response) => {
     const res = {

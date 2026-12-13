@@ -4,8 +4,8 @@ Review code is based on Antigravity's combined review commit 691350af3fb9f4c495b
 
 ## Approval and manual preparation
 
-1. Send the two dedicated Firebase Auth UIDs with verified email, the review Web HTTPS origin, and approval for a **read-only deployed Firestore rules check**. Use new accounts dedicated to the review. Do not include real user accounts.
-2. Use an approved temporary identity limited to this project. It needs Firebase Rules Viewer for the deployed rules check, Firebase Authentication Viewer for the revocation lookup, and Firestore read/write permission for approved review operations. The Admin SDK bypasses client Firestore rules. IAM cannot limit this credential to the two UIDs, so use the review UID and run-ID guard, supervise the process, and remove access afterwards. Prefer local Application Default Credentials (ADC) or service-account impersonation. If a protected credential file is explicitly approved, keep it outside the repo with restricted OS permissions and point GOOGLE_APPLICATION_CREDENTIALS at its path. Do not copy credential JSON or secrets into chat or a client build.
+1. Start with the [review approval checklist](../review-rules/README.md). Request a Hosting preview for self-registration, then approve only the UID for each verified review account. A privileged operator creates the enrollment. Keep it when revoking access and set active to false.
+2. Use an approved temporary identity limited to this project. It needs Firebase Rules Viewer for the deployed rules check, Firebase Authentication Viewer for the revocation lookup, and Firestore read/write permission for approved review operations. The Admin SDK bypasses client Firestore rules. IAM cannot limit this credential to the two UIDs, so use the server-managed enrollment and run-ID guard, supervise the process, and remove access afterwards. Prefer local Application Default Credentials (ADC) or service-account impersonation. If a protected credential file is explicitly approved, keep it outside the repo with restricted OS permissions and point GOOGLE_APPLICATION_CREDENTIALS at its path. Do not copy credential JSON or secrets into chat or a client build.
 3. After the rule check passes, explicitly approve the synthetic live writes, the review-only Cloudinary transfers, the HTTPS tunnel and the separate Hosting preview. A production rules edit is a separate approval. If the check reports mismatch, stop. The broker does not lower deployed rule protections or accept a different ruleset silently.
 
 ## Workstation PowerShell
@@ -14,7 +14,6 @@ Use Node 22 and run from the isolated review checkout. These settings and the co
 
     npm --prefix functions ci --no-audit --no-fund
     $env:CLOUDINARY_CLOUD_NAME = 'dbkwa74hv'
-    $env:CRYPTAF_REVIEW_UIDS = '<verified-owner-uid>,<verified-other-uid>'
     $env:CRYPTAF_REVIEW_RUN_ID = 'review_academic2026_'
     $env:CRYPTAF_WEB_ORIGINS = 'https://<exact-review-web-host>'
     node functions/reviewBroker.js --check-config
@@ -31,7 +30,7 @@ Once synthetic writes and provider access are explicitly approved, in the same P
     $env:CRYPTAF_REVIEW_LIVE_APPROVED = 'yes'
     node functions/reviewBroker.js --serve
 
-The process binds to 127.0.0.1:8240. It checks deployed rules before listening and again before each eligible request. It accepts only begin, finalize and owner download under the approved run ID. After separate tunnel approval, use a trusted HTTPS reverse proxy or an approved temporary tunnel in a separate terminal, for example:
+The process binds to 127.0.0.1:8240. It checks deployed rules before listening and again before each eligible request. It requires a current server-managed enrollment for the configured run. It accepts only begin, finalize and owner download under the approved run ID. After separate tunnel approval, use a trusted HTTPS reverse proxy or an approved temporary tunnel in a separate terminal, for example:
 
     cloudflared tunnel --url http://127.0.0.1:8240
 
