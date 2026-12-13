@@ -13,13 +13,14 @@ const DELIVERY_ORIGIN = 'https://res.cloudinary.com';
 
 export class CloudinaryStorageAdapter implements StorageAdapter {
   private cloudName: string;
-  private uploadPreset: string;
+  private uploadPreset?: string;
   private folder?: string;
   private fetchImpl: typeof fetch;
 
   constructor(params: {
     cloudName: string;
     uploadPreset?: string;
+    downloadOnly?: boolean;
     folder?: string;
     fetchImpl?: typeof fetch;
   }) {
@@ -29,7 +30,7 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cloudName)) {
       throw new Error('A valid Cloudinary cloud name is required.');
     }
-    if (!preset || !/^[a-zA-Z0-9_-]{1,128}$/.test(preset)) {
+    if ((!preset && !params.downloadOnly) || (preset && !/^[a-zA-Z0-9_-]{1,128}$/.test(preset))) {
       throw new Error('An explicit Cloudinary upload preset is required.');
     }
     if (params.folder !== undefined && (!folder || !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(folder) || folder.length > 128)) {
@@ -39,7 +40,7 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
       throw new Error('Cloudinary transfers require the standard Expo fetch implementation.');
     }
     this.cloudName = cloudName;
-    this.uploadPreset = preset;
+    this.uploadPreset = params.downloadOnly ? undefined : preset;
     this.folder = folder;
     this.fetchImpl = params.fetchImpl || fetch;
   }
@@ -65,6 +66,7 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
     encryptedBytes: Uint8Array,
     _fileName: string
   ): Promise<StorageUploadResult> {
+    if (!this.uploadPreset) throw new Error('Existing Cloudinary delivery is download-only.');
     if (encryptedBytes.length > MAX_CLOUDINARY_UPLOAD_BYTES) {
       throw new Error('Encrypted file exceeds 25 MB upload limit.');
     }
@@ -217,14 +219,18 @@ export class BrokerStorageAdapter implements StorageAdapter {
   }
 
   async downloadEncryptedBytes(locator: string, ownerUid?: string): Promise<Uint8Array> {
+    const auth = getFirebaseServices().auth;
+    const user = auth?.currentUser;
+    if (!user) throw new Error('Sign in to open encrypted files.');
     if (!locator.startsWith('cryptaf-asset:')) {
-      return new CloudinaryStorageAdapter({
+      const encrypted = await new CloudinaryStorageAdapter({
         cloudName: process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME || '',
-        uploadPreset: process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET,
+        downloadOnly: true,
       }).downloadEncryptedBytes(locator);
+      if (auth?.currentUser !== user) throw new Error('Vault session changed.');
+      return encrypted;
     }
-    const uid = getFirebaseServices().auth?.currentUser?.uid;
-    if (!uid) throw new Error('Sign in to open encrypted files.');
+    const uid = user.uid;
     const id = locator.slice('cryptaf-asset:'.length);
     const { url } = await callVaultBroker(uid, ownerUid
       ? { action: 'nominee-download', id, ownerUid }

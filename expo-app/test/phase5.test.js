@@ -237,6 +237,18 @@ async function run() {
   }));
   await assert.rejects(() => cloud.downloadEncryptedBytes(up.downloadUrl), /25 MB/);
   assert.equal(cancelled, true);
+  const downloadOnly = new CloudinaryStorageAdapter({
+    cloudName: 'review-cloud',
+    downloadOnly: true,
+    fetchImpl: async () => new Response(Uint8Array.from([1, 2, 3])),
+  });
+  assert.deepEqual(await downloadOnly.downloadEncryptedBytes(
+    'https://res.cloudinary.com/review-cloud/raw/upload/v1/existing.enc'
+  ), new Uint8Array([1, 2, 3]));
+  await assert.rejects(() => downloadOnly.uploadEncryptedBytes('id', new Uint8Array([1]), 'file'), /download-only/);
+  await assert.rejects(() => downloadOnly.downloadEncryptedBytes(
+    'https://res.cloudinary.com/another-cloud/raw/upload/v1/existing.enc'
+  ), /Cloudinary/);
   const { CloudinaryStorageAdapter: Adapter } = require('../.test-dist/services/cloudinaryService');
   assert.throws(() => new Adapter({ cloudName: 'invalid/path', uploadPreset: 'example' }), /cloud name/i);
   assert.throws(() => new Adapter({ cloudName: 'demo-cloud' }), /preset/i);
