@@ -31,8 +31,19 @@ class VaultBrokerClient {
     if (project != const String.fromEnvironment('CRYPTAF_STAGING_PROJECT')) {
       throw StateError('Unexpected Firebase storage project.');
     }
-    final uri =
-        Uri.https('us-central1-$project.cloudfunctions.net', '/vaultAssets');
+    final Uri uri;
+    if (isAcademicReview) {
+      final configured = Uri.tryParse(const String.fromEnvironment('CRYPTAF_REVIEW_BROKER_URL'));
+      if (configured == null || configured.scheme != 'https' || configured.host.isEmpty ||
+          configured.userInfo.isNotEmpty || configured.path != '/vaultAssets' ||
+          configured.hasQuery || configured.hasFragment ||
+          (configured.hasPort && configured.port != 443)) {
+        throw StateError('The review broker needs an explicit HTTPS endpoint.');
+      }
+      uri = configured;
+    } else {
+      uri = Uri.https('us-central1-$project.cloudfunctions.net', '/vaultAssets');
+    }
     final client = http.Client();
     try {
       final request = http.Request('POST', uri)
@@ -72,7 +83,12 @@ class VaultBrokerClient {
 
   Future<void> upload(
       String uid, Uint8List bytes, Map<String, dynamic> record) async {
-    final id = CryptoService().generateDEK().replaceAll(RegExp(r'[+/=]'), '_');
+    const reviewPrefix = String.fromEnvironment('CRYPTAF_REVIEW_RUN_ID');
+    if (isAcademicReview && !RegExp(r'^review_[a-z0-9]{8,24}_$').hasMatch(reviewPrefix)) {
+      throw StateError('A review run ID is required.');
+    }
+    final id = (isAcademicReview ? reviewPrefix : '') +
+        CryptoService().generateDEK().replaceAll(RegExp(r'[+/=]'), '_');
     final begin =
         await call(uid, {'action': 'begin', 'id': id, 'bytes': bytes.length});
     final upload = begin['upload'] as Map<String, dynamic>;

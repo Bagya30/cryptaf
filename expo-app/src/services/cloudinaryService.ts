@@ -1,6 +1,6 @@
 declare var process: { env: Record<string, string | undefined> };
 
-import { IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
+import { IS_ACADEMIC_REVIEW, IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
 import { bytesToBase64, CryptoService } from './cryptoService';
 import {
   PersistentExpoFileStorageAdapter,
@@ -148,8 +148,15 @@ export async function callVaultBroker(uid: string, body: Record<string, unknown>
   if (!user || user.uid !== uid) throw new Error('Vault session changed.');
   const token = await user.getIdToken();
   if (auth?.currentUser !== user) throw new Error('Vault session changed.');
-  const endpoint = 'https://us-central1-' + stagingProjectId() + '.cloudfunctions.net/vaultAssets';
-  const response = await brokerFetch(endpoint, {
+  const project = stagingProjectId();
+  const endpoint = IS_ACADEMIC_REVIEW
+    ? new URL(process.env.EXPO_PUBLIC_CRYPTAF_REVIEW_BROKER_URL || '')
+    : new URL('https://us-central1-' + project + '.cloudfunctions.net/vaultAssets');
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
+      endpoint.pathname !== '/vaultAssets' || endpoint.port || endpoint.search || endpoint.hash) {
+    throw new Error('The review broker needs an explicit HTTPS endpoint.');
+  }
+  const response = await brokerFetch(endpoint.href, {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -187,7 +194,11 @@ export class BrokerStorageAdapter implements StorageAdapter {
   async uploadEncryptedBytes(_fileId: string, encrypted: Uint8Array): Promise<StorageUploadResult> {
     const uid = getFirebaseServices().auth?.currentUser?.uid;
     if (!uid) throw new Error('Sign in to upload encrypted files.');
-    const id = new CryptoService().generateDEK().replace(/[+/=]/g, '_');
+    const prefix = IS_ACADEMIC_REVIEW ? process.env.EXPO_PUBLIC_CRYPTAF_REVIEW_RUN_ID || '' : '';
+    if (IS_ACADEMIC_REVIEW && !/^review_[a-z0-9]{8,24}_$/.test(prefix)) {
+      throw new Error('A review run ID is required.');
+    }
+    const id = prefix + new CryptoService().generateDEK().replace(/[+/=]/g, '_');
     const result = await callVaultBroker(uid, { action: 'begin', id, bytes: encrypted.length });
     const endpoint = brokerCloudinaryUrl(result.upload.url, 'raw/upload');
     const form = new FormData();
