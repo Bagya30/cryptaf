@@ -86,7 +86,7 @@ function createVaultBroker({ db, signing, provider, now = Date.now }) {
       const deny = () => { throw new VaultError(404, 'Nominee file unavailable'); };
       if (claims.uid !== uid || claims.email_verified !== true ||
           typeof email !== 'string' || email !== email.toLowerCase() ||
-          !/^[^/@\\s]+@[^/@\\s]+$/.test(email) ||
+          !/^[^/@\s]+@[^/@\s]+$/.test(email) ||
           typeof ownerUid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(ownerUid) ||
           ownerUid === uid) return deny();
 
