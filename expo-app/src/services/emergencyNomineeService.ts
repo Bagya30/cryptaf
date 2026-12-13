@@ -15,7 +15,7 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseServices } from '../config/firebase';
 import { decryptVaultFileForNominee, VaultFileRecord } from './vaultService';
-import { getActiveStorageAdapter } from './cloudinaryService';
+import { BrokerStorageAdapter, getActiveStorageAdapter } from './cloudinaryService';
 
 export interface NomineeRecord {
   id: string;
@@ -303,18 +303,31 @@ export async function openNomineePortalFile(params: {
   offlineKey: string;
 }): Promise<Uint8Array> {
   const { auth, db } = getFirebaseServices();
-  if (!db || auth?.currentUser?.uid !== params.nomineeUid) {
+  const signedIn = auth?.currentUser;
+  if (!db || signedIn?.uid !== params.nomineeUid) {
     throw new Error('Sign in as the authorized nominee.');
   }
   const snapshot = await getDocFromServer(
     doc(db, 'users', params.ownerUid, 'files', params.fileId)
   );
-  if (!snapshot.exists() || auth.currentUser?.uid !== params.nomineeUid) {
+  if (!snapshot.exists() || auth?.currentUser !== signedIn) {
     throw new Error('Nominee file is unavailable.');
   }
-  return decryptVaultFileForNominee({
-    record: snapshot.data() as VaultFileRecord,
+  const record = snapshot.data() as VaultFileRecord;
+  const storage = getActiveStorageAdapter();
+  const plaintext = await decryptVaultFileForNominee({
+    record,
     nomineeOfflineKey: params.offlineKey,
-    storage: getActiveStorageAdapter(),
+    storage: record.downloadUrl.startsWith('cryptaf-asset:') && storage instanceof BrokerStorageAdapter
+      ? {
+          uploadEncryptedBytes: storage.uploadEncryptedBytes.bind(storage),
+          downloadEncryptedBytes: (locator) => storage.downloadEncryptedBytes(locator, params.ownerUid),
+        }
+      : storage,
   });
+  if (auth?.currentUser !== signedIn) {
+    plaintext.fill(0);
+    throw new Error('Nominee session changed.');
+  }
+  return plaintext;
 }

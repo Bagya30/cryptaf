@@ -101,9 +101,12 @@ class VaultBrokerClient {
     }
   }
 
-  Future<Uint8List> download(String uid, String locator) async {
-    final result = await call(uid,
-        {'action': 'download', 'id': locator.substring(locatorPrefix.length)});
+  Future<Uint8List> download(String uid, String locator, {String? ownerUid}) async {
+    final result = await call(uid, {
+      'action': ownerUid == null ? 'download' : 'nominee-download',
+      'id': locator.substring(locatorPrefix.length),
+      if (ownerUid != null) 'ownerUid': ownerUid,
+    });
     final client = http.Client();
     try {
       final request = http.Request(

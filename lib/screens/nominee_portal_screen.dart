@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:cryptaf/services/nominee_file_crypto.dart';
+import 'package:cryptaf/services/vault_broker_client.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
@@ -465,16 +466,29 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
                         current['isInheritable'] != true) {
                       throw StateError('Nominee file is unavailable.');
                     }
-                    final uri = Uri.tryParse(current['downloadUrl'] as String? ?? '');
-                    if (uri == null || uri.scheme != 'https' ||
-                        uri.host != 'res.cloudinary.com' || uri.userInfo.isNotEmpty ||
-                        uri.hasPort && uri.port != 443) {
-                      throw const FormatException('Untrusted file origin.');
+                    final signedIn = FirebaseAuth.instance.currentUser;
+                    if (signedIn == null) throw StateError('Nominee session ended.');
+                    final locator = current['downloadUrl'] as String? ?? '';
+                    final Uint8List encrypted;
+                    if (locator.startsWith(VaultBrokerClient.locatorPrefix)) {
+                      final owner = doc.reference.parent.parent?.id;
+                      if (owner == null) throw StateError('Vault owner is unavailable.');
+                      encrypted = await VaultBrokerClient().download(
+                        signedIn.uid, locator, ownerUid: owner,
+                      );
+                    } else {
+                      final uri = Uri.tryParse(locator);
+                      if (uri == null || uri.scheme != 'https' ||
+                          uri.host != 'res.cloudinary.com' || uri.userInfo.isNotEmpty ||
+                          uri.hasPort && uri.port != 443) {
+                        throw const FormatException('Untrusted file origin.');
+                      }
+                      final res = await http.get(uri).timeout(const Duration(seconds: 30));
+                      if (res.statusCode != 200) throw StateError('Download failed.');
+                      encrypted = res.bodyBytes;
                     }
-                    final res = await http.get(uri).timeout(const Duration(seconds: 30));
-                    if (res.statusCode != 200) throw StateError('Download failed.');
-                    final decBytes = await decryptNomineeFile(
-                        current, res.bodyBytes, password);
+                    final decBytes = await decryptNomineeFile(current, encrypted, password);
+                    if (FirebaseAuth.instance.currentUser?.uid != signedIn.uid || !mounted) return;
 
                     // Save or open decrypted bytes
                     if (kIsWeb) {
@@ -490,7 +504,7 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                           content:
-                              Text('Decryption failed. Invalid Offline Access Key.'),
+                              Text('Could not verify access or open the encrypted file.'),
                           backgroundColor: Colors.redAccent),
                     );
                   } finally {

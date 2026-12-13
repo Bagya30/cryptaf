@@ -62,10 +62,54 @@ function confirmReplay(record, request, asset) {
   }
 }
 
+function deadlinePassed(info, nowMs) {
+  if (info?.emergencyEnabled !== true || !Number.isSafeInteger(nowMs)) return false;
+  const { emergencyResetAt: reset, emergencyDeadline: legacy, emergencyDurationHours: hours } = info;
+  if (reset != null && legacy != null) return false;
+  if (reset != null && (!Number.isInteger(hours) || hours < 1 || hours > 87600)) return false;
+  const anchor = reset ?? legacy;
+  if (typeof anchor?.toMillis !== 'function' || !Number.isSafeInteger(anchor.seconds) || !Number.isInteger(anchor.nanoseconds) ||
+      anchor.nanoseconds < 0 || anchor.nanoseconds >= 1000000000) return false;
+  const end = BigInt(anchor.seconds + (reset != null ? hours * 3600 : 0)) * 1000000000n +
+    BigInt(anchor.nanoseconds);
+  return BigInt(nowMs) * 1000000n >= end;
+}
+
 function createVaultBroker({ db, signing, provider, now = Date.now }) {
-  return async function execute(uid, body) {
+  return async function execute(uid, body, claims = {}) {
     const { action, id } = body ?? {};
     const owner = db.collection('internalVaultOwners').doc(uid);
+    if (action === 'nominee-download') {
+      requireId(id);
+      const email = claims.email;
+      const ownerUid = body.ownerUid;
+      const deny = () => { throw new VaultError(404, 'Nominee file unavailable'); };
+      if (claims.uid !== uid || claims.email_verified !== true ||
+          typeof email !== 'string' || email !== email.toLowerCase() ||
+          !/^[^/@\\s]+@[^/@\\s]+$/.test(email) ||
+          typeof ownerUid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(ownerUid) ||
+          ownerUid === uid) return deny();
+
+      const authorized = await db.runTransaction(async tx => {
+        const profile = db.collection('users').doc(ownerUid);
+        const vault = db.collection('internalVaultOwners').doc(ownerUid);
+        const account = (await tx.get(vault)).data();
+        const invite = (await tx.get(profile.collection('nominees').doc(email))).data();
+        const info = (await tx.get(profile.collection('publicMeta').doc('info'))).data();
+        const asset = (await tx.get(vault.collection('assets').doc(id))).data();
+        const active = (await tx.get(profile.collection('files').doc(id))).data();
+        const trash = (await tx.get(profile.collection('trash').doc(id))).exists;
+        if (account?.id !== ownerUid || account.state !== 'active' ||
+            invite?.uid !== uid || invite.migratedToCanonical === true ||
+            invite.revoked === true || !deadlinePassed(info, now()) ||
+            asset?.ownerId !== ownerUid || asset.state !== 'active' ||
+            trash || active?.deleted !== false || active.isInheritable !== true ||
+            !matchesRecord(active, asset)) return null;
+        return asset.assetId;
+      });
+      if (!authorized) return deny();
+      return { url: signing.downloadByAssetId(authorized) };
+    }
     if (action === 'redeem') {
       let hash;
       try { hash = hashShareToken(body.token); } catch { throw new VaultError(404, 'Share unavailable'); }
