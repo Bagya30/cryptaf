@@ -85,14 +85,14 @@ class LoginScreenState extends State<LoginScreen> {
             FirebaseAuth.instance, FirebaseFirestore.instance, user);
       }
       if (mounted) await _finishSignIn(user, recordLogin: false);
-    } catch (_) {
+    } catch (failure) {
       if (user != null && FirebaseAuth.instance.currentUser?.uid == user.uid) {
         await _auth.signOut();
       }
       if (mounted) {
         setState(() {
           _isLoading = false;
-          error = 'Could not complete Google sign-in. Try again.';
+          error = googleSignInErrorMessage(failure);
         });
       }
     }

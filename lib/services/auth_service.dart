@@ -5,6 +5,27 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/totp_service.dart';
 
+String googleSignInErrorMessage(Object failure) {
+  if (failure is FirebaseAuthException) {
+    switch (failure.code) {
+      case 'unauthorized-domain':
+        return 'This website is not authorized for Google sign-in. Use email sign-in or contact Cryptaf support.';
+      case 'popup-blocked':
+        return 'Allow pop-ups for this website and try Google sign-in again.';
+      case 'popup-closed-by-user':
+      case 'cancelled-popup-request':
+        return 'Google sign-in was cancelled.';
+      case 'account-exists-with-different-credential':
+        return 'Sign in using your existing method, then link Google in account settings.';
+      case 'operation-not-allowed':
+        return 'Google sign-in is unavailable. Sign in with email instead.';
+      case 'network-request-failed':
+        return 'Could not reach Google sign-in. Check your connection and try again.';
+    }
+  }
+  return 'Could not complete Google sign-in. Try again.';
+}
+
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
