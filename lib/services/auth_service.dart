@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/totp_service.dart';
+import 'package:cryptaf/services/provider_staging.dart';
 
 String googleSignInErrorMessage(Object failure) {
   if (failure is FirebaseAuthException) {
@@ -24,6 +25,56 @@ String googleSignInErrorMessage(Object failure) {
     }
   }
   return 'Could not complete Google sign-in. Try again.';
+}
+
+class AccountSecurityException implements Exception {
+  const AccountSecurityException(this.code, this.message);
+
+  final String code;
+  final String message;
+
+  @override
+  String toString() => '$message ($code)';
+}
+
+Future<String?> resolveAccountSecondFactor({
+  required Map<String, dynamic>? profile,
+  required Map<String, dynamic>? policy,
+  required String? providerFactor,
+  required Future<bool> Function() hasEnrolledFactor,
+  required String Function(String) openLegacySeed,
+}) async {
+  if (profile == null) {
+    throw const AccountSecurityException(
+        'profile-missing', 'Your account security profile could not be found.');
+  }
+  if (policy?.containsKey('enforceProviderMfa') == true &&
+      policy!['enforceProviderMfa'] is! bool) {
+    throw const AccountSecurityException(
+        'policy-invalid', 'Your account security policy needs attention.');
+  }
+  final hasProviderTotp = providerFactor == 'totp';
+  if (!hasProviderTotp &&
+      (policy?['enforceProviderMfa'] == true || await hasEnrolledFactor())) {
+    throw const AccountSecurityException('provider-factor-required',
+        'Sign in again with your enrolled Firebase authenticator.');
+  }
+
+  final bool requiresLegacyTotp;
+  try {
+    requiresLegacyTotp = TOTPService.requiresLegacyTotp(profile);
+  } on FormatException {
+    throw const AccountSecurityException('legacy-factor-invalid',
+        'Your legacy authenticator settings need attention.');
+  }
+  if (!requiresLegacyTotp || hasProviderTotp) return null;
+
+  final encryptedSeed = profile['totpSecret'];
+  if (encryptedSeed is! String || encryptedSeed.isEmpty) {
+    throw const AccountSecurityException('legacy-factor-missing',
+        'Your account requires a legacy authenticator, but its setup could not be verified.');
+  }
+  return openLegacySeed(encryptedSeed);
 }
 
 class AuthService {
@@ -121,37 +172,86 @@ class AuthService {
     }
   }
 
-  /// Reads server-backed settings before showing the legacy factor prompt.
+  /// Reads both server documents before admitting the session.
   Future<String?> readLegacyTotpSeed(User user) async {
-    final snapshot = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .get(const GetOptions(source: Source.server));
-    if (_auth.currentUser?.uid != user.uid ||
-        snapshot.metadata.hasPendingWrites) {
-      throw StateError('Sign-in settings could not be verified.');
-    }
-    final data = snapshot.data();
-    final requiresLegacyTotp = TOTPService.requiresLegacyTotp(data);
-    final token = await user.getIdTokenResult();
-    final firebaseClaims = token.claims?['firebase'];
-    final hasProviderTotp = firebaseClaims is Map &&
-        firebaseClaims['sign_in_second_factor'] == 'totp';
-    if (!hasProviderTotp &&
-        (await user.multiFactor.getEnrolledFactors()).isNotEmpty) {
-      throw StateError('Sign in again with your enrolled authenticator.');
-    }
-    if (_auth.currentUser?.uid != user.uid) {
-      throw StateError('The authenticated account changed.');
+    void checkSession() {
+      if (_auth.currentUser?.uid != user.uid) {
+        throw const AccountSecurityException('account-changed',
+            'The authenticated account changed. Sign in again.');
+      }
     }
 
-    if (!requiresLegacyTotp || hasProviderTotp) return null;
-    final encryptedSeed = data!['totpSecret'];
-    if (encryptedSeed is! String || encryptedSeed.isEmpty) {
-      throw const FormatException('Your authenticator setup is unavailable.');
+    Future<Map<String, dynamic>?> readSettings(
+      DocumentReference<Map<String, dynamic>> doc,
+      String setting,
+    ) async {
+      try {
+        final snapshot = await doc.get(const GetOptions(source: Source.server));
+        checkSession();
+        if (snapshot.metadata.isFromCache ||
+            snapshot.metadata.hasPendingWrites) {
+          throw AccountSecurityException('$setting-not-confirmed',
+              'Your account security settings have not synced. Try again.');
+        }
+        return snapshot.data();
+      } on FirebaseException catch (error) {
+        throw AccountSecurityException(
+            '$setting-${error.code}',
+            error.code == 'permission-denied'
+                ? 'Firestore denied access to your account security settings. Sign in again or contact support.'
+                : 'Could not read your account security settings from Firestore. Check your connection and try again.');
+      }
     }
-    return TOTPService()
-        .openLegacySeed(encryptedSeed, CryptoService().masterAppKey);
+
+    checkSession();
+    final profile =
+        FirebaseFirestore.instance.collection('users').doc(user.uid);
+    final data = await readSettings(profile, 'profile');
+    final policy = await readSettings(
+        profile.collection('privateInheritanceKeys').doc('cutoverPolicy'),
+        'cutover-policy');
+    final String? providerFactor;
+    try {
+      final token = await user.getIdTokenResult();
+      final claim = token.claims?['firebase'];
+      final factor = claim is Map ? claim['sign_in_second_factor'] : null;
+      providerFactor = factor is String ? factor : null;
+    } on FirebaseAuthException {
+      throw const AccountSecurityException('provider-token-unavailable',
+          'Could not verify your Firebase session. Sign in again.');
+    }
+    checkSession();
+
+    final result = await resolveAccountSecondFactor(
+      profile: data,
+      policy: policy,
+      providerFactor: providerFactor,
+      hasEnrolledFactor: () async {
+        try {
+          return (await user.multiFactor.getEnrolledFactors()).isNotEmpty;
+        } on Object {
+          throw const AccountSecurityException(
+              'provider-enrollment-unavailable',
+              'Could not verify your Firebase authenticator enrollment. Sign in again.');
+        }
+      },
+      openLegacySeed: (ciphertext) {
+        if (isProviderStaging) {
+          throw const AccountSecurityException(
+              'legacy-factor-review-unavailable',
+              'This account uses a legacy authenticator. Use the original Cryptaf site for this account. Use a new review account on the preview.');
+        }
+        try {
+          return TOTPService()
+              .openLegacySeed(ciphertext, CryptoService().masterAppKey);
+        } on Object {
+          throw const AccountSecurityException('legacy-factor-unreadable',
+              'Your legacy authenticator could not be unlocked.');
+        }
+      },
+    );
+    checkSession();
+    return result;
   }
 
   // Register with email and password

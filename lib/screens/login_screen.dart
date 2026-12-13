@@ -144,12 +144,12 @@ class LoginScreenState extends State<LoginScreen> {
           (route) => false,
         );
       }
-    } catch (_) {
+    } catch (failure) {
       if (FirebaseAuth.instance.currentUser?.uid == uid) await _auth.signOut();
       if (mounted) {
         setState(() {
           _isLoading = false;
-          error = 'Could not verify your account security settings. Try again when online or contact support.';
+          error = failure is AccountSecurityException ? failure.toString() : 'Could not verify your account security settings. Try again when online or contact support.';
         });
       }
     }

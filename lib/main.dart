@@ -410,7 +410,7 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('Could not verify your account security settings.'),
+                  Text(snapshot.error is AccountSecurityException ? snapshot.error.toString() : 'Could not verify your account security settings.'),
                   TextButton(
                     onPressed: () => setState(() {
                       _verification = _verifyRememberedSession();

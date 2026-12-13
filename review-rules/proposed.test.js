@@ -87,3 +87,18 @@ test('owner can list the synced vault and legacy nominee list requires a compati
   await assertFails(updateDoc(enrollment, { active: false }));
   await assertFails(deleteDoc(enrollment));
 });
+
+test('new and legacy auth accounts can read only their own security documents', async () => {
+  const newUser = env.authenticatedContext('new-user', { email_verified: true }).firestore();
+  const legacy = env.authenticatedContext('legacy-login', { email_verified: true }).firestore();
+  const newProfile = doc(newUser, 'users/new-user');
+  const legacyProfile = doc(legacy, 'users/legacy-login');
+  await assertSucceeds(setDoc(newProfile, { email: 'new@example.test' }));
+  await assertSucceeds(getDoc(newProfile));
+  const absentPolicy = await assertSucceeds(getDoc(doc(newUser, 'users/new-user/privateInheritanceKeys/cutoverPolicy')));
+  if (absentPolicy.exists()) throw Error('Expected no policy for new account');
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'users/legacy-login'), { twoFactorEnabled: true, totpSecret: 'fixture-only' }));
+  await assertSucceeds(getDoc(legacyProfile));
+  await assertFails(getDoc(doc(newUser, 'users/legacy-login')));
+  await assertFails(getDoc(doc(newUser, 'users/legacy-login/privateInheritanceKeys/cutoverPolicy')));
+});
