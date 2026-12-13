@@ -1,3 +1,5 @@
+import 'provider_staging.dart';
+import 'vault_broker_client.dart';
 import 'package:cryptaf/services/personal_record_schema.dart';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -122,7 +124,7 @@ class FirestoreService {
   }
 
   Future<void> deleteFileRecord(String docId, String fileName) async {
-    final changed = await _setFileTrashed(docId, trashed: true);
+    final changed = await _brokerTransition(docId, 'trash') || await _setFileTrashed(docId, trashed: true);
     if (changed) {
       await logActivity(
           type: 'file_delete', details: 'Moved file to trash: $fileName');
@@ -130,7 +132,7 @@ class FirestoreService {
   }
 
   Future<void> permanentDeleteFile(String docId, String fileName) async {
-    if (await _removeTrashRecord(docId)) {
+    if (await _brokerTransition(docId, 'delete') || await _removeTrashRecord(docId)) {
       await logActivity(
           type: 'file_permanent_delete',
           details: 'Permanently deleted file: $fileName');
@@ -718,11 +720,25 @@ class FirestoreService {
   }
 
   Future<void> restoreFile(String docId, String fileName) async {
-    final changed = await _setFileTrashed(docId, trashed: false);
+    final changed = await _brokerTransition(docId, 'restore') || await _setFileTrashed(docId, trashed: false);
     if (changed) {
       await logActivity(
           type: 'file_restore', details: 'Restored $fileName from Trash');
     }
+  }
+
+  Future<bool> _brokerTransition(String docId, String action) async {
+    if (!isProviderStaging) return false;
+    final uid = currentUserId;
+    if (uid == null) throw StateError('Vault session changed.');
+    final user = _db.collection('users').doc(uid);
+    final snapshots = await Future.wait([
+      user.collection('files').doc(docId).get(const GetOptions(source: Source.server)),
+      user.collection('trash').doc(docId).get(const GetOptions(source: Source.server)),
+    ]);
+    if (!snapshots.any((snapshot) => snapshot.data()?['brokerAssetId'] is String)) return false;
+    await VaultBrokerClient().call(uid, {'action': action, 'id': docId});
+    return true;
   }
 
   Future<bool> _setFileTrashed(String docId, {required bool trashed}) {
@@ -780,6 +796,7 @@ class FirestoreService {
     for (final snapshot in results) {
       for (final doc in snapshot.docs) {
         if (currentUserId != uid) return;
+        if (doc.data()['brokerAssetId'] is String) continue;
         final deletedAt = doc.data()['deletedAt'];
         if (deletedAt is Timestamp && !deletedAt.toDate().isAfter(cutoff.toDate())) {
           await _removeTrashRecord(doc.id, expiredBefore: cutoff.toDate());

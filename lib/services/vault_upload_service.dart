@@ -1,3 +1,5 @@
+import 'provider_staging.dart';
+import 'vault_broker_client.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -294,6 +296,21 @@ class VaultUploadService {
     }
 
     onProgress?.call("Uploading...");
+
+    if (isProviderStaging) {
+      if (rootMetadata == null || ownerUid == null) {
+        throw StateError('Unlock the vault root key to upload an encrypted file.');
+      }
+      await VaultBrokerClient().upload(ownerUid, bytesToUpload, {
+        ...rootMetadata,
+        'fileName': originalFileName,
+        'fileType': fileTypeOverride ?? originalFileName.split('.').last.toUpperCase(),
+        'sizeBytes': fileBytes.length,
+        'category': category,
+      });
+      onProgress?.call('Completed');
+      return;
+    }
 
     final String uploadResourceType = isEncrypted ? 'raw' : 'auto';
     final String uploadFileName =

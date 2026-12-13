@@ -15,6 +15,53 @@ function requireId(id) {
   if (typeof id !== 'string' || !ID.test(id)) throw new VaultError(400, 'Invalid operation identifier');
 }
 
+function matchesRecord(record, asset) {
+  return !!record && !!asset && record.schemaVersion === 2 &&
+    record.brokerAssetId === asset.assetId && record.downloadUrl === 'cryptaf-asset:' + asset.id;
+}
+
+function canonicalMetadata(input, asset, assetId, uploadedAt) {
+  if (!input || typeof input.isInheritable !== 'boolean') throw new VaultError(400, 'Invalid file metadata');
+  const text = (key, max) => {
+    const value = input[key];
+    if (typeof value !== 'string' || !value.trim() || value.length > max) {
+      throw new VaultError(400, 'Invalid file metadata');
+    }
+    return value;
+  };
+  const envelope = (key, bytes) => {
+    const value = text(key, 128);
+    const decoded = Buffer.from(value, 'base64');
+    if (decoded.length !== bytes || decoded.toString('base64') !== value) {
+      throw new VaultError(400, 'Invalid encryption envelope');
+    }
+    return value;
+  };
+  if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 0 ||
+      input.sizeBytes + 16 !== asset.bytes) throw new VaultError(400, 'Invalid file size');
+  return {
+    fileName: text('fileName', 255), fileType: text('fileType', 127),
+    category: text('category', 80), sizeBytes: input.sizeBytes,
+    downloadUrl: 'cryptaf-asset:' + asset.id, brokerAssetId: assetId,
+    schemaVersion: 2, isEncrypted: true, encryptionVersion: 2, deleted: false,
+    uploadedAt, iv: envelope('iv', 12), ownerWrapIv: envelope('ownerWrapIv', 12),
+    ownerWrappedDEK: envelope('ownerWrappedDEK', 48),
+    isInheritable: input.isInheritable,
+    ...(input.isInheritable ? {
+      nomineeWrappedDEK: envelope('nomineeWrappedDEK', 48),
+      nomineeWrapIv: envelope('nomineeWrapIv', 12),
+      nomineeSalt: envelope('nomineeSalt', 16),
+    } : {}),
+  };
+}
+
+function confirmReplay(record, request, asset) {
+  const expected = canonicalMetadata(request, asset, asset.assetId, record.uploadedAt);
+  if (Object.keys(expected).some(key => key !== 'uploadedAt' && expected[key] !== record[key])) {
+    throw new VaultError(409, 'Finalized file metadata differs');
+  }
+}
+
 function createVaultBroker({ db, signing, provider, now = Date.now }) {
   return async function execute(uid, body) {
     const { action, id } = body ?? {};
@@ -24,10 +71,15 @@ function createVaultBroker({ db, signing, provider, now = Date.now }) {
       try { hash = hashShareToken(body.token); } catch { throw new VaultError(404, 'Share unavailable'); }
       const authorized = await db.runTransaction(async transaction => {
         const grant = (await transaction.get(db.collection('internalExternalShares').doc(hash))).data();
-        if (!grant) return null;
+        if (!grant || grant.recipientUid !== uid) return null;
         const target = db.collection('internalVaultOwners').doc(grant.ownerId);
         const account = (await transaction.get(target)).data();
         const file = (await transaction.get(target.collection('assets').doc(grant.fileId))).data();
+        const profile = db.collection('users').doc(grant.ownerId);
+        const active = (await transaction.get(profile.collection('files').doc(grant.fileId))).data();
+        const trash = (await transaction.get(profile.collection('trash').doc(grant.fileId))).data();
+        if (trash || active?.deleted !== false || !matchesRecord(active, file) ||
+            file.accessEpoch !== grant.accessEpoch) return null;
         if (!permitsExternalDelivery({ grant, owner: account, file, nowMs: now() })) return null;
         return file;
       });
@@ -37,12 +89,17 @@ function createVaultBroker({ db, signing, provider, now = Date.now }) {
 
     requireId(id);
     const ref = owner.collection('assets').doc(id);
+    const profile = db.collection('users').doc(uid);
+    const activeRef = profile.collection('files').doc(id);
+    const trashRef = profile.collection('trash').doc(id);
     async function withAsset(callback) {
       return db.runTransaction(async transaction => {
         const account = (await transaction.get(owner)).data();
         if (account && account.state !== 'active') throw new VaultError(403, 'Vault unavailable');
         const asset = (await transaction.get(ref)).data();
-        return callback(transaction, asset, account);
+        const active = (await transaction.get(activeRef)).data();
+        const trash = (await transaction.get(trashRef)).data();
+        return callback(transaction, asset, account, active, trash);
       });
     }
 
@@ -51,7 +108,8 @@ function createVaultBroker({ db, signing, provider, now = Date.now }) {
       if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_BYTES) {
         throw new VaultError(400, 'Invalid encrypted size');
       }
-      const intent = await withAsset((tx, current, account) => {
+      const intent = await withAsset((tx, current, account, active, trash) => {
+        if (active || trash) throw new VaultError(409, 'File identifier already in use');
         if (current) {
           if (current.state !== 'pending' || current.bytes !== bytes || now() >= current.expiresAtMs) {
             throw new VaultError(409, 'Upload intent unavailable');
@@ -60,66 +118,137 @@ function createVaultBroker({ db, signing, provider, now = Date.now }) {
         }
         const intent = { id, ownerId: uid, bytes, publicId: signing.newPublicId(),
           state: 'pending', issuedAt: Math.floor(now() / 1000), expiresAtMs: now() + HOUR };
-        if (!account) tx.create(owner, { id: uid, state: 'active' });
+        const minute = Math.floor(now() / 60000);
+        const count = account?.uploadMinute === minute ? account.uploadCount : 0;
+        if (count >= 8) throw new VaultError(429, 'Too many new upload intents');
+        tx.set(owner, { id: uid, state: 'active', uploadMinute: minute, uploadCount: count + 1 },
+          { merge: true });
         tx.create(ref, intent);
         return intent;
       });
       return { upload: signing.upload(intent.publicId, intent.issuedAt), expiresAtMs: intent.expiresAtMs };
     }
+    if (action === 'reconcile') {
+      const orphan = await withAsset((tx, asset, _account, active, trash) => {
+        if (!asset || active || trash) throw new VaultError(409, 'Upload reconciliation unavailable');
+        if (asset.state === 'abandoned') return null;
+        if (!['pending', 'reconciling'].includes(asset.state) || now() < asset.expiresAtMs + HOUR) {
+          throw new VaultError(409, 'Upload reconciliation unavailable');
+        }
+        if (asset.state === 'pending') tx.update(ref, { state: 'reconciling' });
+        return asset;
+      });
+      if (orphan) {
+        const found = await provider.lookup(orphan.publicId);
+        if (found) {
+          if (found.public_id !== orphan.publicId || found.resource_type !== 'raw' ||
+              found.type !== 'authenticated' || !/^[a-f0-9]{32}$/.test(found.asset_id || '')) {
+            throw new VaultError(409, 'Orphan asset could not be verified');
+          }
+          await provider.destroy(signing.destroy(found.asset_id));
+        }
+        await withAsset((tx, asset, _account, active, trash) => {
+          if (active || trash) throw new VaultError(409, 'Upload reconciliation unavailable');
+          if (asset?.state === 'abandoned') return;
+          if (asset?.state !== 'reconciling') throw new VaultError(409, 'Upload reconciliation changed');
+          tx.update(ref, { state: 'abandoned' });
+        });
+      }
+      return { state: 'abandoned' };
+    }
+
     if (action === 'finalize') {
-      const current = await withAsset((_tx, asset) => asset);
+      const current = await withAsset((_tx, asset, _account, active, trash) => {
+        if (asset?.state === 'active' && (!matchesRecord(active, asset) || trash || active.deleted !== false)) {
+          throw new VaultError(409, 'File is no longer active');
+        }
+        if (asset?.state === 'active') confirmReplay(active, body.record, asset);
+        return asset;
+      });
       if (!current) throw new VaultError(404, 'Upload unavailable');
       if (current.state === 'active') return { id, state: 'active' };
       if (current.state !== 'pending' || now() >= current.expiresAtMs) {
         throw new VaultError(409, 'Upload intent unavailable');
       }
       const found = await provider.lookup(current.publicId);
-      if (found.public_id !== current.publicId || found.resource_type !== 'raw' ||
+      if (!found || found.public_id !== current.publicId || found.resource_type !== 'raw' ||
           found.type !== 'authenticated' || found.bytes !== current.bytes ||
           typeof found.asset_id !== 'string' || !/^[a-f0-9]{32}$/.test(found.asset_id)) {
         throw new VaultError(409, 'Provider asset does not match the upload intent');
       }
-      return withAsset((tx, asset) => {
-        if (asset?.state === 'active' && asset.assetId === found.asset_id) return { id, state: 'active' };
+      return withAsset((tx, asset, _account, active, trash) => {
+        if (asset?.state === 'active' && asset.assetId === found.asset_id &&
+            matchesRecord(active, asset) && !trash && active.deleted === false) {
+          confirmReplay(active, body.record, asset);
+          return { id, state: 'active' };
+        }
+        if (active || trash) throw new VaultError(409, 'File identifier already in use');
         if (asset?.state !== 'pending' || asset.publicId !== current.publicId || now() >= asset.expiresAtMs) {
           throw new VaultError(409, 'Upload intent changed');
         }
-        tx.update(ref, { state: 'active', assetId: found.asset_id });
+        tx.create(activeRef, canonicalMetadata(body.record, asset, found.asset_id, new Date(now())));
+        tx.update(ref, { state: 'active', assetId: found.asset_id, accessEpoch: 0 });
         return { id, state: 'active' };
       });
     }
+    if (action === 'trash' || action === 'restore') {
+      return withAsset((tx, asset, _account, active, trash) => {
+        if (asset?.state !== 'active' || (active && trash)) throw new VaultError(409, 'File unavailable');
+        if (action === 'trash') {
+          if (matchesRecord(trash, asset) && trash.deleted === true) return { state: 'trashed' };
+          if (!matchesRecord(active, asset) || active.deleted !== false) throw new VaultError(409, 'File unavailable');
+          tx.create(trashRef, { ...active, deleted: true, deletedAt: new Date(now()) });
+          tx.delete(activeRef);
+          tx.update(ref, { accessEpoch: asset.accessEpoch + 1 });
+          return { state: 'trashed' };
+        }
+        if (matchesRecord(active, asset) && active.deleted === false) return { state: 'active' };
+        if (!matchesRecord(trash, asset) || trash.deleted !== true) throw new VaultError(409, 'File unavailable');
+        const { deletedAt, ...record } = trash;
+        tx.create(activeRef, { ...record, deleted: false });
+        tx.delete(trashRef);
+        return { state: 'active' };
+      });
+    }
     if (action === 'delete') {
-      const deleting = await withAsset((tx, asset) => {
+      const deleting = await withAsset((tx, asset, _account, active, trash) => {
         if (!asset) throw new VaultError(404, 'Asset unavailable');
         if (asset.state === 'deleted') return null;
-        if (!['active', 'deleting'].includes(asset.state)) throw new VaultError(409, 'Asset unavailable');
+        if (active || !matchesRecord(trash, asset) || trash.deleted !== true || !['active', 'deleting'].includes(asset.state)) throw new VaultError(409, 'Asset unavailable');
         if (asset.state === 'active') tx.update(ref, { state: 'deleting' });
         return asset;
       });
       if (deleting) {
         await provider.destroy(signing.destroy(deleting.assetId));
-        await withAsset((tx, asset) => {
+        await withAsset((tx, asset, _account, active, trash) => {
           if (asset?.state === 'deleted') return;
           if (asset?.state !== 'deleting' || asset.assetId !== deleting.assetId) {
             throw new VaultError(409, 'Asset changed');
           }
+          if (active || !matchesRecord(trash, asset)) throw new VaultError(409, 'Trash record changed');
+          tx.delete(trashRef);
           tx.update(ref, { state: 'deleted', deletedAtMs: now() });
         });
       }
       return { id, state: 'deleted' };
     }
     if (action === 'download') {
-      const asset = await withAsset((_tx, asset) => asset);
+      const asset = await withAsset((_tx, asset, _account, active, trash) =>
+        !trash && matchesRecord(active, asset) && active.deleted === false ? asset : null);
       if (asset?.state !== 'active') throw new VaultError(404, 'Asset unavailable');
       return { url: signing.downloadByAssetId(asset.assetId) };
     }
     if (action === 'share') {
+      if (typeof body.recipientUid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.recipientUid)) {
+        throw new VaultError(400, 'An explicit recipient account is required');
+      }
       const capability = newShareCapability();
-      return withAsset((tx, asset) => {
-        if (asset?.state !== 'active') throw new VaultError(404, 'Asset unavailable');
+      return withAsset((tx, asset, _account, active, trash) => {
+        if (trash || !matchesRecord(active, asset) || active.deleted !== false || asset?.state !== 'active') throw new VaultError(404, 'Asset unavailable');
         const expiresAtMs = now() + HOUR;
         tx.create(db.collection('internalExternalShares').doc(capability.hash), {
           ownerId: uid, fileId: id, assetId: asset.assetId, expiresAtMs, state: 'active',
+          recipientUid: body.recipientUid, accessEpoch: asset.accessEpoch,
         });
         return { ...capability, expiresAtMs };
       });

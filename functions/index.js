@@ -90,7 +90,12 @@ exports.vaultAssets = functions.runWith({
       async lookup(publicId) {
         const url = 'https://api.cloudinary.com/v1_1/' + cloudName +
           '/resources/raw/authenticated/' + encodeURIComponent(publicId);
-        return (await axios.get(url, { ...http, auth: { username: apiKey, password: apiSecret } })).data;
+        try {
+          return (await axios.get(url, { ...http, auth: { username: apiKey, password: apiSecret } })).data;
+        } catch (error) {
+          if (error.response?.status === 404) return null;
+          throw error;
+        }
       },
       async destroy({ url, fields }) {
         const result = (await axios.post(url, new URLSearchParams(fields).toString(), {
