@@ -41,6 +41,9 @@ test('assistant checks its origin, identity, input, factor and quota before Gemi
   verified = true;
   assert.equal((await request({ token: 'ok', message: ['invalid'] })).code, 400);
   assert.equal((await request({ token: 'ok', message: 'x'.repeat(4001) })).code, 400);
+  admission = 'denied';
+  assert.equal((await request({ token: 'ok' })).code, 403);
+  assert.equal(outbound, 0);
   admission = 'factor';
   assert.equal((await request({ token: 'ok' })).code, 403);
   admission = 'limit';

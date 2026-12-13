@@ -1,6 +1,6 @@
 {
   "hosting": {
-    "public": "build/academic-review-source/build/web",
+    "public": "build/academic-review-current/build/web",
     "ignore": [
       "firebase.json",
       "**/.*",

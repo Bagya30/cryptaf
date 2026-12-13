@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cryptaf/services/firestore_service.dart';
+import 'package:cryptaf/services/provider_staging.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -266,7 +267,9 @@ class EmergencyScreenState extends State<EmergencyScreen> {
                                   ),
                                 ),
                               DropdownButton<String>(
-                                value: _durationHours == 24
+                                value: isAcademicReview && _durationHours == 1
+                                    ? '1 Hour (Review)'
+                                    : _durationHours == 24
                                     ? '24 Hours'
                                     : _durationHours == 48
                                         ? '48 Hours'
@@ -283,6 +286,7 @@ class EmergencyScreenState extends State<EmergencyScreen> {
                                 icon: const Icon(Icons.arrow_drop_down,
                                     color: Color(0xFFC9A84C)),
                                 items: [
+                                  if (isAcademicReview) '1 Hour (Review)',
                                   '24 Hours',
                                   '48 Hours',
                                   '72 Hours',
@@ -296,6 +300,9 @@ class EmergencyScreenState extends State<EmergencyScreen> {
                                     ? null
                                     : (val) async {
                                         int newHours = 168;
+                                        if (isAcademicReview && val == '1 Hour (Review)') {
+                                          newHours = 1;
+                                        }
                                         if (val == '24 Hours') newHours = 24;
                                         if (val == '48 Hours') newHours = 48;
                                         if (val == '72 Hours') newHours = 72;

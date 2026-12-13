@@ -81,8 +81,9 @@ class AssistantService {
 
     if (isProviderStaging || configured.isNotEmpty) {
       final user = FirebaseAuth.instance.currentUser;
-      if (user == null)
+      if (user == null) {
         throw StateError('An authenticated session is required.');
+      }
       final token = await user.getIdToken();
       if (token == null || FirebaseAuth.instance.currentUser?.uid != user.uid) {
         throw StateError('The Firebase session changed.');

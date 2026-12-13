@@ -43,6 +43,9 @@ function createAssistantHandler({ verifyUser, reserveRequest, generate, environm
 
     try {
       const admission = await reserveRequest(user, MAX_REQUESTS_PER_MINUTE);
+      if (admission === 'denied') {
+        return res.status(403).send({ error: 'Account is outside this review' });
+      }
       if (admission === 'factor') {
         return res.status(403).send({ error: 'Authenticator verification required' });
       }

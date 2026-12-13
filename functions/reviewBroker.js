@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { firebaseAssistant } = require('./assistantProvider');
 const { getFirestore } = require('firebase-admin/firestore');
 const { createVaultHttpHandler } = require('./vaultHttpHandler');
 const { VaultError } = require('./vaultBroker');
@@ -92,6 +94,18 @@ async function start() {
     readEnrollment: async uid => (await getFirestore().collection('internalReviewEnrollments').doc(uid).get()).data(),
   }) });
 
+  const assistant = firebaseAssistant({
+    async verifyUser(token) {
+      const user = await getAuth().verifyIdToken(token, true);
+      await verifyRules();
+      return user;
+    },
+    async authorize(transaction, db, uid) {
+      const enrollment = (await transaction.get(db.collection('internalReviewEnrollments').doc(uid))).data();
+      return enrollment?.active === true && enrollment.runId === config.prefix;
+    },
+  });
+
   const server = http.createServer(async (request, response) => {
     const res = {
       status(code) { response.statusCode = code; return this; },
@@ -102,7 +116,9 @@ async function start() {
         response.end(JSON.stringify(data));
       },
     };
-    if (request.url !== '/vaultAssets') return res.status(404).send({ error: 'Not found' });
+    const route = request.url === '/vaultAssets' ? handler :
+      request.url === '/askGemini' ? assistant : null;
+    if (!route) return res.status(404).send({ error: 'Not found' });
     try {
       if (request.method === 'POST') {
         const chunks = [];
@@ -117,7 +133,8 @@ async function start() {
         }
         request.body = JSON.parse(Buffer.concat(chunks).toString());
       }
-      await handler(request, res);
+      res.set('Cache-Control', 'no-store');
+      await route(request, res);
     } catch {
       if (!response.headersSent) res.status(400).send({ error: 'Invalid request' });
     }

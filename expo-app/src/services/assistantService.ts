@@ -1,6 +1,6 @@
 declare var process: { env: Record<string, string | undefined> };
 
-import { IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
+import { IS_ACADEMIC_REVIEW, IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
 
 const PRODUCTION_GEMINI_ORIGIN = 'https://us-central1-cryptaf-36296.cloudfunctions.net';
 const MAX_MESSAGE_LENGTH = 4000;
@@ -16,7 +16,12 @@ function validateAssistantEndpoint(value: string): URL {
   if (url.username || url.password || url.hash || url.search) {
     throw new Error('Invalid AI Assistant endpoint.');
   }
-  if (IS_PROVIDER_STAGING) {
+  if (IS_ACADEMIC_REVIEW) {
+    const broker = new URL(process.env.EXPO_PUBLIC_CRYPTAF_REVIEW_BROKER_URL || '');
+    if (broker.protocol === 'https:' && !broker.username && !broker.password &&
+        !broker.search && !broker.hash && !broker.port && broker.pathname === '/vaultAssets' &&
+        url.origin === broker.origin && url.pathname === '/askGemini') return url;
+  } else if (IS_PROVIDER_STAGING) {
     const origin = `https://us-central1-${stagingProjectId()}.cloudfunctions.net`;
     if (url.origin === origin && url.pathname === '/askGemini') return url;
   } else if (USE_FIREBASE_EMULATOR) {
@@ -45,7 +50,10 @@ export async function askCryptafAssistant(params: {
   const message = params.message.trim();
   if (!message) throw new Error('Message cannot be empty.');
 
-  const endpoint = validateAssistantEndpoint(params.endpointUrl || process.env.EXPO_PUBLIC_ASK_GEMINI_URL || '');
+  const configured = IS_ACADEMIC_REVIEW
+    ? new URL('/askGemini', process.env.EXPO_PUBLIC_CRYPTAF_REVIEW_BROKER_URL || '').href
+    : process.env.EXPO_PUBLIC_ASK_GEMINI_URL || '';
+  const endpoint = validateAssistantEndpoint(params.endpointUrl || configured);
   if (!params.fetchImpl && process.env.EXPO_PUBLIC_USE_RN_FETCH === '1') {
     throw new Error('The AI Assistant requires the standard Expo fetch implementation.');
   }

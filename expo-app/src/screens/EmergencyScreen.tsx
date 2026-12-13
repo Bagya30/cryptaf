@@ -17,6 +17,7 @@ import {
   enableOrResetEmergencySwitch,
   fetchEmergencySettings,
 } from '../services/emergencyNomineeService';
+import { IS_ACADEMIC_REVIEW } from '../config/firebase';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
@@ -25,6 +26,7 @@ interface Props {
 }
 
 const DURATION_OPTIONS = [
+  ...(IS_ACADEMIC_REVIEW ? [{ label: '1 Hour (Review)', hours: 1 }] : []),
   { label: '24 Hours', hours: 24 },
   { label: '72 Hours', hours: 72 },
   { label: '7 Days', hours: 168 },
