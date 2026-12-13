@@ -40,6 +40,23 @@ export const EmergencyScreen: React.FC<Props> = ({ uid, onBack }) => {
   });
   const [selectedHours, setSelectedHours] = useState(72);
   const [busy, setBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const formatCountdown = (deadline: Date | null): string => {
+    if (!state.emergencyEnabled || !deadline) return 'Not armed';
+    const diffMs = deadline.getTime() - nowMs;
+    if (diffMs <= 0) return 'EXPIRED — Inheritance Eligible';
+    const totalMins = Math.floor(diffMs / 60_000);
+    const days = Math.floor(totalMins / (60 * 24));
+    const hours = Math.floor((totalMins % (60 * 24)) / 60);
+    const mins = totalMins % 60;
+    return `${days}d ${hours}h ${mins}m remaining`;
+  };
 
   const load = useCallback(async () => {
     try {
@@ -109,6 +126,9 @@ export const EmergencyScreen: React.FC<Props> = ({ uid, onBack }) => {
             {state.effectiveDeadline
               ? state.effectiveDeadline.toISOString()
               : 'Not armed'}
+          </Text>
+          <Text style={[styles.metaText, { color: CryptafColors.gold }]}>
+            Countdown: {formatCountdown(state.effectiveDeadline)}
           </Text>
         </GlassContainer>
 
