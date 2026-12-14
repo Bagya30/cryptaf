@@ -1,6 +1,6 @@
 const { hashShareToken, newShareCapability, permitsExternalDelivery } = require('./externalShareAuthorization');
 
-const MAX_BYTES = 25 * 1024 * 1024;
+const MAX_BYTES = 10_000_000; // Cloudinary Free raw ciphertext limit.
 const HOUR = 60 * 60 * 1000;
 const ID = /^[a-zA-Z0-9_-]{16,80}$/;
 
@@ -212,7 +212,7 @@ function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, no
       if (ownerKeyMode !== undefined && ownerKeyMode !== 'password-v1') {
         throw new VaultError(400, 'Invalid encryption envelope');
       }
-      if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_BYTES) {
+      if (!Number.isSafeInteger(bytes) || bytes <= 16 || bytes > MAX_BYTES) {
         throw new VaultError(400, 'Invalid encrypted size');
       }
       const intent = await withAsset((tx, current, account, active, trash) => {

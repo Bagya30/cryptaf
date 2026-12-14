@@ -56,3 +56,16 @@ test('staging verifies its project and never sends a token to the production ass
     delete require.cache[assistantId];
   }
 });
+
+test('unified broker configuration accepts only canonical HTTPS Vercel endpoints', () => {
+  const { parseUnifiedVaultEndpoint, BROKER_MAX_PLAINTEXT_BYTES } =
+    require('../.test-dist/services/vaultBrokerConfig');
+  const valid = 'https://cryptaf-vault.vercel.app/vaultAssets';
+  assert.equal(parseUnifiedVaultEndpoint(valid).href, valid);
+  for (const invalid of [
+    '', 'http://cryptaf-vault.vercel.app/vaultAssets', 'https://cryptaf-vault.vercel.app:443/vaultAssets',
+    'https://cryptaf-vault.vercel.app.evil.test/vaultAssets', 'https://user@cryptaf-vault.vercel.app/vaultAssets',
+    valid + '?q=1', valid + '#fragment', 'https://cryptaf-vault.vercel.app/api/vault-assets',
+  ]) assert.throws(() => parseUnifiedVaultEndpoint(invalid));
+  assert.equal(BROKER_MAX_PLAINTEXT_BYTES, 9_999_984);
+});

@@ -1,7 +1,8 @@
 import { UploadFailure } from './uploadFailure';
+import { BROKER_MAX_CIPHERTEXT_BYTES, parseUnifiedVaultEndpoint } from './vaultBrokerConfig';
 declare var process: { env: Record<string, string | undefined> };
 
-import { IS_ACADEMIC_REVIEW, IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
+import { IS_ACADEMIC_REVIEW, IS_PROVIDER_STAGING, IS_UNIFIED_VAULT, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
 import { bytesToBase64, CryptoService } from './cryptoService';
 import { secureRandomBytes } from './secureRandom';
 import {
@@ -150,18 +151,21 @@ export async function callVaultBroker(uid: string, body: Record<string, unknown>
   const auth = getFirebaseServices().auth;
   const user = auth?.currentUser;
   if (!user || user.uid !== uid) throw new Error('Vault session changed.');
-  const token = await user.getIdToken().catch(() => {
-    throw new UploadFailure('Firebase authentication', 'Could not obtain a session token. Sign in again.');
-  });
-  if (auth?.currentUser !== user) throw new Error('Vault session changed.');
   const project = stagingProjectId();
+  if (IS_UNIFIED_VAULT && IS_ACADEMIC_REVIEW) throw new Error('Conflicting vault broker modes.');
   const endpoint = IS_ACADEMIC_REVIEW
     ? new URL(process.env.EXPO_PUBLIC_CRYPTAF_REVIEW_BROKER_URL || '')
-    : new URL('https://us-central1-' + project + '.cloudfunctions.net/vaultAssets');
+    : IS_UNIFIED_VAULT
+      ? parseUnifiedVaultEndpoint(process.env.EXPO_PUBLIC_CRYPTAF_UNIFIED_BROKER_URL || '')
+      : new URL('https://us-central1-' + project + '.cloudfunctions.net/vaultAssets');
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password ||
       endpoint.pathname !== '/vaultAssets' || endpoint.port || endpoint.search || endpoint.hash) {
     throw new Error('The review broker needs an explicit HTTPS endpoint.');
   }
+  const token = await user.getIdToken().catch(() => {
+    throw new UploadFailure('Firebase authentication', 'Could not obtain a session token. Sign in again.');
+  });
+  if (auth?.currentUser !== user) throw new Error('Vault session changed.');
   const stage = ['begin', 'password-upload-capability'].includes(String(body.action)) ? 'Broker authorization' :
     body.action === 'finalize' ? 'Firestore finalization' : 'Vault broker';
   let response: Response;
@@ -169,7 +173,7 @@ export async function callVaultBroker(uid: string, body: Record<string, unknown>
     response = await brokerFetch(endpoint.href, {
       method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, true);
   } catch {
     throw new UploadFailure(stage, 'The HTTPS request could not be completed.', undefined, body.action === 'finalize');
   }
@@ -192,13 +196,16 @@ export async function callVaultBroker(uid: string, body: Record<string, unknown>
   return response.json();
 }
 
-async function brokerFetch(url: string, init: RequestInit) {
+async function brokerFetch(url: string, init: RequestInit, authenticated = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25_000);
   try {
-    const response = await fetch(url, {
+    const options: RequestInit = {
       ...init, redirect: 'error', credentials: 'omit', signal: controller.signal,
-    });
+    };
+    const response = authenticated && globalThis.navigator?.product === 'ReactNative'
+      ? await (await import('expo/fetch')).fetch(url, options)
+      : await fetch(url, options);
     if (response.redirected) throw new Error('Unexpected vault redirect.');
     return response;
   } finally {
@@ -235,6 +242,9 @@ export class BrokerStorageAdapter implements StorageAdapter {
       if (capability.ownerKeyMode !== ownerKeyMode) {
         throw new UploadFailure('Broker authorization', 'The broker needs the password upload update.');
       }
+    }
+    if (encrypted.length <= 16 || encrypted.length > BROKER_MAX_CIPHERTEXT_BYTES) {
+      throw new UploadFailure('File size', 'Encrypted files must be between 17 bytes and 10 MB.');
     }
     const result = await callVaultBroker(uid, { action: 'begin', id, bytes: encrypted.length, ownerKeyMode });
     const endpoint = brokerCloudinaryUrl(result.upload.url, 'raw/upload');

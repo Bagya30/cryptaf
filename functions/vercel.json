@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "rewrites": [
+    { "source": "/vaultAssets", "destination": "/api/vault-assets" },
+    { "source": "/healthz", "destination": "/api/health" }
+  ],
+  "functions": { "api/*.js": { "maxDuration": 45 } }
+}

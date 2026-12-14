@@ -1,14 +1,15 @@
 const axios = require('axios');
-const { getAuth } = require('firebase-admin/auth');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getAuth: defaultGetAuth } = require('firebase-admin/auth');
+const { getFirestore: defaultGetFirestore } = require('firebase-admin/firestore');
 const { createCloudinaryAuthorization } = require('./cloudinaryAuthorization');
 const { createVaultBroker, VaultError } = require('./vaultBroker');
 
-function createVaultHttpHandler({ reviewGuard } = {}) {
+function createVaultHttpHandler({ reviewGuard, getAuth = defaultGetAuth, getFirestore = defaultGetFirestore,
+  rulesCredential, env = process.env, requireExplicitWriteEnable = false } = {}) {
   return async (req, res) => {
     const origin = req.headers.origin;
     if (origin) {
-      const allowed = (process.env.CRYPTAF_WEB_ORIGINS || '').split(',').map(value => value.trim());
+      const allowed = (env.CRYPTAF_WEB_ORIGINS || '').split(',').map(value => value.trim());
       if (!allowed.includes(origin)) return res.status(403).send({ error: 'Origin is not allowed' });
       res.set('Access-Control-Allow-Origin', origin);
       res.set('Vary', 'Origin');
@@ -43,9 +44,9 @@ function createVaultHttpHandler({ reviewGuard } = {}) {
       if (policy.get('enforceProviderMfa') === true && user.firebase?.sign_in_second_factor !== 'totp') {
         return res.status(403).send({ error: 'Authenticator verification required' });
       }
-      const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-      const apiKey = process.env.CLOUDINARY_API_KEY;
-      const apiSecret = process.env.CLOUDINARY_API_SECRET;
+      const cloudName = env.CLOUDINARY_CLOUD_NAME;
+      const apiKey = env.CLOUDINARY_API_KEY;
+      const apiSecret = env.CLOUDINARY_API_SECRET;
       if (!cloudName || !apiKey || !apiSecret) {
         return res.status(503).send({ error: 'Authorized vault storage is unavailable' });
       }
@@ -74,25 +75,26 @@ function createVaultHttpHandler({ reviewGuard } = {}) {
             Math.floor(Date.now() / 1000) - user.auth_time > 300)) {
         return res.status(403).send({ error: 'Recent sign-in required to delete an asset' });
       }
-      const allowUnifiedVault = process.env.CRYPTAF_UNIFIED_VAULT_APPROVED === 'yes';
+      const allowUnifiedVault = env.CRYPTAF_UNIFIED_VAULT_APPROVED === 'yes';
       if (!reviewGuard && !allowUnifiedVault &&
           (req.body?.action === 'password-upload-capability' || req.body?.ownerKeyMode === 'password-v1')) {
         return res.status(503).send({ error: 'Unified vault access is not enabled' });
       }
       if (allowUnifiedVault && !reviewGuard &&
-          process.env.CRYPTAF_UNIFIED_WRITES_PAUSED === 'yes' &&
+          (env.CRYPTAF_UNIFIED_WRITES_PAUSED === 'yes' ||
+            (requireExplicitWriteEnable && env.CRYPTAF_UNIFIED_WRITES_PAUSED !== 'no')) &&
           ['begin', 'password-upload-capability'].includes(req.body?.action)) {
         return res.status(503).send({ error: 'New vault uploads are temporarily paused' });
       }
       if (allowUnifiedVault && !reviewGuard) {
-        const expected = process.env.CRYPTAF_UNIFIED_RULES_SHA256;
-        if (process.env.GCLOUD_PROJECT !== 'cryptaf-36296' ||
+        const expected = env.CRYPTAF_UNIFIED_RULES_SHA256;
+        if (env.GCLOUD_PROJECT !== 'cryptaf-36296' ||
             !/^[a-f0-9]{64}$/.test(expected || '')) {
           return res.status(503).send({ error: 'Unified vault rules could not be verified' });
         }
         const { applicationDefault } = require('firebase-admin/app');
         const { rulesVerifier } = require('./reviewBroker');
-        await rulesVerifier(applicationDefault(), expected)();
+        await rulesVerifier(rulesCredential ?? applicationDefault(), expected)();
       }
       const execute = createVaultBroker({ db, signing, provider, allowUnifiedVault });
       return res.status(200).send(await execute(user.uid, req.body, user));

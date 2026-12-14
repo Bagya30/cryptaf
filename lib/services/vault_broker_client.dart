@@ -11,6 +11,8 @@ import 'provider_staging.dart';
 class VaultBrokerClient {
   static const locatorPrefix = 'cryptaf-asset:';
   static const _timeout = Duration(seconds: 25);
+  static const maxUploadCiphertextBytes = 10000000;
+  static const maxUploadPlaintextBytes = maxUploadCiphertextBytes - 16;
   static const _limit = 25 * 1024 * 1024;
 
   void _checkSession(String uid) {
@@ -25,12 +27,12 @@ class VaultBrokerClient {
       throw StateError('Trusted provider storage is unavailable.');
     }
     _checkSession(uid);
-    final token = await FirebaseAuth.instance.currentUser!.getIdToken();
-    _checkSession(uid);
-    if (token == null) throw StateError('Sign in to use trusted storage.');
     final project = Firebase.app().options.projectId;
     if (project != const String.fromEnvironment('CRYPTAF_STAGING_PROJECT')) {
       throw StateError('Unexpected Firebase storage project.');
+    }
+    if (isUnifiedVault && isAcademicReview) {
+      throw StateError('Conflicting vault broker modes.');
     }
     final Uri uri;
     if (isAcademicReview) {
@@ -42,9 +44,15 @@ class VaultBrokerClient {
         throw StateError('The review broker needs an explicit HTTPS endpoint.');
       }
       uri = configured;
+    } else if (isUnifiedVault) {
+      uri = parseUnifiedVaultEndpoint(
+          const String.fromEnvironment('CRYPTAF_UNIFIED_BROKER_URL'));
     } else {
       uri = Uri.https('us-central1-$project.cloudfunctions.net', '/vaultAssets');
     }
+    final token = await FirebaseAuth.instance.currentUser!.getIdToken();
+    _checkSession(uid);
+    if (token == null) throw StateError('Sign in to use trusted storage.');
     final client = http.Client();
     try {
       final request = http.Request('POST', uri)
@@ -84,6 +92,9 @@ class VaultBrokerClient {
 
   Future<void> upload(
       String uid, Uint8List bytes, Map<String, dynamic> record) async {
+    if (bytes.length <= 16 || bytes.length > maxUploadCiphertextBytes) {
+      throw ArgumentError('Encrypted files must be between 17 bytes and 10 MB.');
+    }
     const reviewPrefix = String.fromEnvironment('CRYPTAF_REVIEW_RUN_ID');
     if (isAcademicReview && !RegExp(r'^review_[a-z0-9]{8,24}_$').hasMatch(reviewPrefix)) {
       throw StateError('A review run ID is required.');
@@ -172,4 +183,14 @@ class VaultBrokerClient {
       client.close();
     }
   }
+}
+
+Uri parseUnifiedVaultEndpoint(String value) {
+  final uri = Uri.tryParse(value);
+  final host = RegExp(r'^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$');
+  if (uri == null || !host.hasMatch(uri.host) ||
+      value != 'https://${uri.host}/vaultAssets') {
+    throw StateError('Configure the exact HTTPS Vercel vault endpoint.');
+  }
+  return uri;
 }

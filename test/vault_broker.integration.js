@@ -43,6 +43,10 @@ async function main() {
     const user = 'owner-' + randomUUID();
     const other = 'other-' + randomUUID();
     const id = randomUUID();
+    await assert.rejects(execute(user, { action: 'begin', id, bytes: 16 }), { status: 400 });
+    const limitId = randomUUID();
+    await assert.rejects(execute(user, { action: 'begin', id: limitId, bytes: 10000001 }), { status: 400 });
+    await execute(user, { action: 'begin', id: limitId, bytes: 10000000 });
     const begin = await execute(user, { action: 'begin', id, bytes: 26 });
     assert.deepEqual(await execute(user, { action: 'begin', id, bytes: 26 }), begin);
     await assert.rejects(execute(user, { action: 'begin', id, bytes: 27 }), { status: 409 });

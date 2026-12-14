@@ -226,6 +226,10 @@ class VaultUploadService {
         : null;
 
     final trustedUpload = isProviderStaging || _brokerUpload != null;
+    if (trustedUpload &&
+        (fileBytes.isEmpty || fileBytes.length > VaultBrokerClient.maxUploadPlaintextBytes)) {
+      throw ArgumentError('Select a non-empty file up to 9,999,984 bytes.');
+    }
     final passwordMode = trustedUpload && ownerRootDEKBase64 == null;
     if (passwordMode && (!isEncrypted || ownerUid == null || ownerUid.isEmpty ||
         vaultPassword.length < 12 || vaultPassword.length > 256 || vaultPassword.trim().isEmpty)) {

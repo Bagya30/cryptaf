@@ -2,7 +2,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { randomUUID } from 'expo-crypto';
 import { base64ToBytes } from './cryptoService';
 
-const maxUploadBytes = 25 * 1024 * 1024;
+import { BROKER_MAX_PLAINTEXT_BYTES } from './vaultBrokerConfig';
+import { IS_PROVIDER_STAGING } from '../config/firebase';
+
+const maxUploadBytes = IS_PROVIDER_STAGING ? BROKER_MAX_PLAINTEXT_BYTES : 25 * 1024 * 1024;
 
 export async function readUploadBytes(uri: string): Promise<Uint8Array> {
   // Keep the picker URI intact. Decoding or rebuilding it can break Android's grant.
@@ -23,7 +26,9 @@ export async function readUploadBytes(uri: string): Promise<Uint8Array> {
       throw new Error('The selected file is missing. Select it again.');
     }
     if (info.size <= 0 || info.size > maxUploadBytes) {
-      throw new Error('Select a non-empty file up to 25 MB.');
+      throw new Error(IS_PROVIDER_STAGING
+        ? 'Select a non-empty file up to 9,999,984 bytes.'
+        : 'Select a non-empty file up to 25 MB.');
     }
     const encoded = await FileSystem.readAsStringAsync(readableUri, { encoding: FileSystem.EncodingType.Base64 });
     const bytes = base64ToBytes(encoded);

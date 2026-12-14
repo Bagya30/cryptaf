@@ -15,7 +15,7 @@ import { collection, getDocs, query, where } from 'firebase/firestore';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
 import { GradientButton } from '../components/GradientButton';
-import { getFirebaseServices } from '../config/firebase';
+import { getFirebaseServices, IS_PROVIDER_STAGING } from '../config/firebase';
 import { fetchUserSecurityState } from '../services/authService';
 import {
   EmergencySettingsState,
@@ -765,7 +765,7 @@ export const DashboardScreen: React.FC<Props> = ({
                 <View style={styles.setupHeader}>
                   <Text style={styles.cardSubHeading}>Storage Status</Text>
                   <Text style={styles.storageQuota}>
-                    {usedMb.toFixed(2)} MB stored · 25 MB/file cap
+                    {usedMb.toFixed(2)} MB stored · {IS_PROVIDER_STAGING ? '10 MB encrypted file cap' : '25 MB/file cap'}
                   </Text>
                 </View>
                 <View style={styles.progressTrack}>
