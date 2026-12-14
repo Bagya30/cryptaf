@@ -1,13 +1,10 @@
 const { TextDecoder } = require('node:util');
+const { createSyntheticScope, SYNTHETIC_ACTIONS } = require('./syntheticVaultScope');
 
 const PROJECT = 'cryptaf-36296';
 const CLOUD = 'dbkwa74hv';
 const MAX_JSON = 16 * 1024;
-const ACTIONS = new Set([
-  'password-upload-capability', 'begin', 'reconcile', 'finalize', 'trash',
-  'restore', 'delete', 'download', 'share', 'revoke', 'redeem', 'nominee-list',
-  'nominee-file', 'nominee-download',
-]);
+
 
 function readConfig(env) {
   const origins = (env.CRYPTAF_WEB_ORIGINS ?? '').split(',').map(value => value.trim());
@@ -32,7 +29,7 @@ function readConfig(env) {
       env.FIRESTORE_EMULATOR_HOST !== undefined || env.FIREBASE_AUTH_EMULATOR_HOST !== undefined) {
     throw new Error('Broker configuration is incomplete');
   }
-  return { origins: new Set(origins) };
+  return { origins: new Set(origins), scope: createSyntheticScope(env) };
 }
 
 function createWifAuth(env, fromJSON, getSubjectToken) {
@@ -62,13 +59,14 @@ function createWifAuth(env, fromJSON, getSubjectToken) {
   return { auth, credential };
 }
 
-function createRuntime(env) {
+function createRuntime(env, syntheticScope) {
   const { getVercelOidcTokenSync } = require('@vercel/oidc');
   const { ExternalAccountClient } = require('google-auth-library');
   const { Firestore } = require('@google-cloud/firestore');
   const { initializeApp } = require('firebase-admin/app');
   const { getAuth } = require('firebase-admin/auth');
   const { createVaultHttpHandler } = require('./vaultHttpHandler');
+  const { rulesVerifier } = require('./reviewBroker');
   const { auth, credential } = createWifAuth(env, ExternalAccountClient.fromJSON, () => getVercelOidcTokenSync());
   const app = initializeApp({ projectId: PROJECT, credential }, 'cryptaf-vercel');
   // Firebase Admin Firestore only accepts ADC or private-key credentials.
@@ -76,7 +74,8 @@ function createRuntime(env) {
   const db = new Firestore({ projectId: PROJECT, preferRest: true, auth });
   return createVaultHttpHandler({
     getAuth: () => getAuth(app), getFirestore: () => db, rulesCredential: credential,
-    env, requireExplicitWriteEnable: true,
+    env, requireExplicitWriteEnable: true, syntheticScope,
+    verifySyntheticRules: rulesVerifier(credential, env.CRYPTAF_UNIFIED_RULES_SHA256),
   });
 }
 
@@ -115,7 +114,7 @@ async function readBody(req) {
     }
     if (length !== undefined && Number(length) !== size) throw new Error('Length mismatch');
     const body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-    if (!body || Array.isArray(body) || typeof body !== 'object' || !ACTIONS.has(body.action)) {
+    if (!body || Array.isArray(body) || typeof body !== 'object' || !SYNTHETIC_ACTIONS.has(body.action)) {
       throw new Error('Invalid action');
     }
     return { body };
@@ -164,7 +163,7 @@ function createVercelBroker({ env = process.env, initialize = createRuntime } = 
     const payload = await readBody(req);
     if (!payload.body) return respond(res, payload.status, { error: payload.error });
     try {
-      handler ??= initialize(env);
+      handler ??= initialize(env, config.scope);
       return await handler({ method: req.method, headers: req.headers, body: payload.body }, {
         status(status) { res.statusCode = status; return this; },
         set(key, value) { res.setHeader(key, value); return this; },

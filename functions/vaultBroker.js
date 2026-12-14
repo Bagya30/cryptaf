@@ -83,10 +83,16 @@ function deadlinePassed(info, nowMs) {
   return BigInt(nowMs) * 1000000n >= end;
 }
 
-function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, now = Date.now }) {
+function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, syntheticScope, now = Date.now }) {
+  function controlFor(uid) {
+    const owner = db.collection('internalVaultOwners').doc(uid);
+    return syntheticScope ? owner.collection('syntheticRuns').doc(syntheticScope.prefix) : owner;
+  }
+
   return async function execute(uid, body, claims = {}) {
     const { action, id } = body ?? {};
-    const owner = db.collection('internalVaultOwners').doc(uid);
+    if (syntheticScope) syntheticScope.assertRequest(uid, claims, body);
+    const owner = controlFor(uid);
     if (!allowUnifiedVault && ['nominee-list', 'nominee-file'].includes(action)) {
       throw new VaultError(503, 'Unified vault access is not enabled');
     }
@@ -103,7 +109,7 @@ function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, no
           (action !== 'nominee-list' && !safeId(id)) ||
           (action === 'nominee-list' && body.cursor !== undefined && !safeId(body.cursor))) return deny();
       const profile = db.collection('users').doc(ownerUid);
-      const vault = db.collection('internalVaultOwners').doc(ownerUid);
+      const vault = controlFor(ownerUid);
       const files = profile.collection('files');
 
       const result = await db.runTransaction(async tx => {
@@ -120,9 +126,11 @@ function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, no
               (await tx.get(profile.collection('trash').doc(fileId))).exists) return null;
           const url = active.downloadUrl;
           const assetRef = !!active.brokerAssetId || (typeof url === 'string' && url.startsWith('cryptaf-asset:'));
+          if (syntheticScope && (!syntheticScope.permitsId(fileId) || !assetRef)) return null;
           let assetId;
           if (assetRef) {
             const asset = (await tx.get(vault.collection('assets').doc(fileId))).data();
+            if (syntheticScope) syntheticScope.assertAsset(asset, ownerUid, fileId);
             if (!ownerAccount || asset?.ownerId !== ownerUid || asset.state !== 'active' ||
                 active.deleted !== false || !matchesRecord(active, asset)) return null;
             assetId = asset.assetId;
@@ -149,16 +157,28 @@ function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, no
         };
 
         if (action === 'nominee-list') {
-          let query = files.where('isInheritable', '==', true).orderBy('__name__');
+          let query = syntheticScope
+            ? vault.collection('assets').orderBy('__name__')
+            : files.where('isInheritable', '==', true).orderBy('__name__');
           if (body.cursor) query = query.startAfter(body.cursor);
           const pageSize = 25;
           const rows = (await tx.get(query.limit(pageSize + 1))).docs;
           const items = [];
           for (const row of rows.slice(0, pageSize)) {
-            const item = await metadata(row.id, row.data(), false);
+            if (syntheticScope) {
+              syntheticScope.assertAsset(row.data(), ownerUid, row.id);
+              if (!syntheticScope.permitsId(row.id) || row.data().state !== 'active') continue;
+            }
+            const active = syntheticScope ? (await tx.get(files.doc(row.id))).data() : row.data();
+            const item = await metadata(row.id, active, false);
             if (item) items.push(item);
           }
           return { files: items, nextCursor: rows.length > pageSize ? rows[pageSize - 1].id : null };
+        }
+        if (syntheticScope) {
+          const runAsset = (await tx.get(vault.collection('assets').doc(id))).data();
+          if (runAsset?.state !== 'active') return null;
+          syntheticScope.assertAsset(runAsset, ownerUid, id);
         }
         return metadata(id, (await tx.get(files.doc(id))).data(), true);
       });
@@ -199,6 +219,10 @@ function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, no
         const account = (await transaction.get(owner)).data();
         if (account && account.state !== 'active') throw new VaultError(403, 'Vault unavailable');
         const asset = (await transaction.get(ref)).data();
+        if (syntheticScope) {
+          if (!asset && action !== 'begin') throw new VaultError(404, 'Asset is unavailable');
+          syntheticScope.assertAsset(asset, uid, id);
+        }
         const active = (await transaction.get(activeRef)).data();
         const trash = (await transaction.get(trashRef)).data();
         return callback(transaction, asset, account, active, trash);
@@ -224,7 +248,8 @@ function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, no
           return current;
         }
         const intent = { id, ownerId: uid, bytes, ...(ownerKeyMode ? { ownerKeyMode } : {}), publicId: signing.newPublicId(),
-          state: 'pending', issuedAt: Math.floor(now() / 1000), expiresAtMs: now() + HOUR };
+          state: 'pending', issuedAt: Math.floor(now() / 1000), expiresAtMs: now() + HOUR,
+          ...(syntheticScope ? { syntheticRun: syntheticScope.prefix } : {}) };
         const minute = Math.floor(now() / 60000);
         const count = account?.uploadMinute === minute ? account.uploadCount : 0;
         if (count >= 8) throw new VaultError(429, 'Too many new upload intents');
@@ -295,7 +320,7 @@ function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, no
         }
         tx.create(activeRef, canonicalMetadata(body.record, asset, found.asset_id, new Date(now())));
         tx.update(ref, { state: 'active', assetId: found.asset_id, accessEpoch: 0 });
-        if (allowUnifiedVault) tx.set(owner, { brokerNomineeAccess: true }, { merge: true });
+        if (allowUnifiedVault && !syntheticScope) tx.set(owner, { brokerNomineeAccess: true }, { merge: true });
         return { id, state: 'active' };
       });
     }

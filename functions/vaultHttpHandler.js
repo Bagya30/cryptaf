@@ -5,7 +5,7 @@ const { createCloudinaryAuthorization } = require('./cloudinaryAuthorization');
 const { createVaultBroker, VaultError } = require('./vaultBroker');
 
 function createVaultHttpHandler({ reviewGuard, getAuth = defaultGetAuth, getFirestore = defaultGetFirestore,
-  rulesCredential, env = process.env, requireExplicitWriteEnable = false } = {}) {
+  rulesCredential, env = process.env, requireExplicitWriteEnable = false, syntheticScope, verifySyntheticRules } = {}) {
   return async (req, res) => {
     const origin = req.headers.origin;
     if (origin) {
@@ -28,6 +28,11 @@ function createVaultHttpHandler({ reviewGuard, getAuth = defaultGetAuth, getFire
     }
     if (!user?.email_verified) return res.status(403).send({ error: 'Verified sign-in required' });
     try {
+      if (syntheticScope) {
+        syntheticScope.assertRequest(user.uid, user, req.body);
+        if (!verifySyntheticRules) throw new VaultError(503, 'Deployed Firestore rules could not be verified');
+        await verifySyntheticRules();
+      }
       if (reviewGuard) {
         await reviewGuard(user, req.body);
         try {
@@ -40,6 +45,7 @@ function createVaultHttpHandler({ reviewGuard, getAuth = defaultGetAuth, getFire
         }
       }
       const db = getFirestore();
+      if (syntheticScope) await syntheticScope.assertEnrollment(db);
       const policy = await db.doc('users/' + user.uid + '/privateInheritanceKeys/cutoverPolicy').get();
       if (policy.get('enforceProviderMfa') === true && user.firebase?.sign_in_second_factor !== 'totp') {
         return res.status(403).send({ error: 'Authenticator verification required' });
@@ -50,7 +56,7 @@ function createVaultHttpHandler({ reviewGuard, getAuth = defaultGetAuth, getFire
       if (!cloudName || !apiKey || !apiSecret) {
         return res.status(503).send({ error: 'Authorized vault storage is unavailable' });
       }
-      const signing = createCloudinaryAuthorization({ cloudName, apiKey, apiSecret });
+      const signing = createCloudinaryAuthorization({ cloudName, apiKey, apiSecret, syntheticScope });
       const http = { timeout: 12000, maxRedirects: 0, maxContentLength: 128 * 1024 };
       const provider = {
         async lookup(publicId) {
@@ -86,7 +92,7 @@ function createVaultHttpHandler({ reviewGuard, getAuth = defaultGetAuth, getFire
           ['begin', 'password-upload-capability'].includes(req.body?.action)) {
         return res.status(503).send({ error: 'New vault uploads are temporarily paused' });
       }
-      if (allowUnifiedVault && !reviewGuard) {
+      if (allowUnifiedVault && !reviewGuard && !syntheticScope) {
         const expected = env.CRYPTAF_UNIFIED_RULES_SHA256;
         if (env.GCLOUD_PROJECT !== 'cryptaf-36296' ||
             !/^[a-f0-9]{64}$/.test(expected || '')) {
@@ -96,7 +102,7 @@ function createVaultHttpHandler({ reviewGuard, getAuth = defaultGetAuth, getFire
         const { rulesVerifier } = require('./reviewBroker');
         await rulesVerifier(rulesCredential ?? applicationDefault(), expected)();
       }
-      const execute = createVaultBroker({ db, signing, provider, allowUnifiedVault });
+      const execute = createVaultBroker({ db, signing, provider, allowUnifiedVault, syntheticScope });
       return res.status(200).send(await execute(user.uid, req.body, user));
     } catch (error) {
       if (error instanceof VaultError) return res.status(error.status).send({ error: error.message });

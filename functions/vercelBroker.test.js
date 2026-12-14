@@ -4,12 +4,15 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createVercelBroker, createWifAuth, healthResponse, MAX_JSON } = require('./vercelBroker');
 
+const { createSyntheticScope, REVIEW_RULES_SHA256 } = require('./syntheticVaultScope');
 const origin = 'https://cryptaf-36296.web.app';
 const env = {
   GCLOUD_PROJECT: 'cryptaf-36296', CLOUDINARY_CLOUD_NAME: 'dbkwa74hv',
   CLOUDINARY_API_KEY: '123', CLOUDINARY_API_SECRET: 'fixture',
   CRYPTAF_WEB_ORIGINS: origin, CRYPTAF_UNIFIED_VAULT_APPROVED: 'yes',
-  CRYPTAF_UNIFIED_RULES_SHA256: 'a'.repeat(64), GCP_PROJECT_NUMBER: '123456789012',
+  CRYPTAF_UNIFIED_RULES_SHA256: REVIEW_RULES_SHA256, GCP_PROJECT_NUMBER: '123456789012',
+  CRYPTAF_SYNTHETIC_ONLY: 'yes', CRYPTAF_REVIEW_RUN_ID: 'review_12345678_',
+  CRYPTAF_SYNTHETIC_OWNER_UID: 'synthetic-owner', CRYPTAF_SYNTHETIC_NOMINEE_UID: 'synthetic-nominee',
   GCP_WORKLOAD_IDENTITY_POOL_ID: 'cryptaf-vercel',
   GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID: 'cryptaf-hobby',
   GCP_SERVICE_ACCOUNT_EMAIL: 'cryptaf-broker@cryptaf-36296.iam.gserviceaccount.com',
@@ -138,4 +141,71 @@ test('shared handler verifies revocation and hosted writes default to paused', a
   assert.equal(checks, 1);
   assert.equal(res.statusCode, 503);
   assert.match(res.data.error, /temporarily paused/);
+});
+
+test('synthetic runtime requires both identities, exact prefix and reviewed rules digest', () => {
+  const { hashRules } = require('./reviewBroker');
+  const rules = require('node:fs').readFileSync(require('node:path').join(__dirname,
+    '../review-rules/proposed.firestore.rules'), 'utf8');
+  assert.equal(REVIEW_RULES_SHA256, hashRules(rules));
+  for (const diff of [
+    { CRYPTAF_SYNTHETIC_ONLY: undefined },
+    { CRYPTAF_SYNTHETIC_OWNER_UID: undefined },
+    { CRYPTAF_SYNTHETIC_NOMINEE_UID: env.CRYPTAF_SYNTHETIC_OWNER_UID },
+    { CRYPTAF_SYNTHETIC_NOMINEE_UID: 'one,two' },
+    { CRYPTAF_REVIEW_RUN_ID: 'review_short_' },
+    { CRYPTAF_REVIEW_RUN_ID: 'review_12345678_/' },
+    { CRYPTAF_UNIFIED_RULES_SHA256: 'a'.repeat(64) },
+  ]) assert.throws(() => createSyntheticScope({ ...env, ...diff }));
+});
+
+test('revoked and unapproved tokens, missing rules and stale enrollment fail before provider use', async () => {
+  const { createVaultHttpHandler } = require('./vaultHttpHandler');
+  const { VaultError } = require('./vaultBroker');
+  const scope = createSyntheticScope(env);
+  const uid = scope.ownerUid;
+  const cases = [
+    { uid, revoked: true, status: 401 },
+    { uid: 'existing-account', status: 403 },
+    { uid, verified: false, status: 403 },
+    { uid, id: 'regular-production-asset-id', status: 403 },
+    { uid, missingVerifier: true, status: 503 },
+    { uid, mismatch: true, status: 503, rules: 1 },
+    { uid, staleEnrollment: true, status: 403, rules: 1, db: 1 },
+    { uid, staleFactor: true, status: 403, rules: 1, db: 1 },
+  ];
+  for (const expected of cases) {
+    let checks = 0, rules = 0, reads = 0;
+    const handler = createVaultHttpHandler({
+      env, syntheticScope: scope, requireExplicitWriteEnable: true,
+      getAuth: () => ({ async verifyIdToken(token, revoke) {
+        checks++;
+        assert.equal(revoke, true);
+        if (expected.revoked) throw new Error('revoked');
+        return { uid: expected.uid, email_verified: expected.verified !== false };
+      } }),
+      verifySyntheticRules: expected.missingVerifier ? undefined : async () => {
+        rules++;
+        if (expected.mismatch) throw new VaultError(503, 'Deployed Firestore rules could not be verified');
+      },
+      getFirestore: () => {
+        reads++;
+        return {
+          collection: () => ({ doc: () => ({ get: async () => ({
+            data: () => ({ active: !expected.staleEnrollment, runId: scope.prefix }),
+          }) }) }),
+          doc: () => ({ get: async () => ({ get: () => expected.staleFactor === true }) }),
+        };
+      },
+    });
+    const res = { statusCode: 0, status(code) { this.statusCode = code; return this; },
+      set() { return this; }, send(data) { this.data = data; } };
+    await handler({ method: 'POST', headers: { authorization: 'Bearer fixture' },
+      body: { action: 'download', id: expected.id ?? scope.prefix + 'abcdefgh12345678' } }, res);
+    assert.equal(res.statusCode, expected.status);
+    assert.equal(checks, 1);
+    assert.equal(rules, expected.rules ?? 0);
+    assert.equal(reads, expected.db ?? 0);
+    assert.equal(res.data.url, undefined);
+  }
 });

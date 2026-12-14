@@ -2,7 +2,7 @@ const { createHash, randomUUID } = require('node:crypto');
 
 const opaqueId = /^cryptaf_[a-f0-9-]{36}$/;
 
-function createCloudinaryAuthorization({ cloudName, apiKey, apiSecret }) {
+function createCloudinaryAuthorization({ cloudName, apiKey, apiSecret, syntheticScope }) {
   if (!/^[a-z0-9_-]+$/.test(cloudName || '') || !/^\d+$/.test(apiKey || '') || !apiSecret) {
     throw new Error('Dedicated Cloudinary credentials are required');
   }
@@ -14,7 +14,8 @@ function createCloudinaryAuthorization({ cloudName, apiKey, apiSecret }) {
   }
 
   function asset(publicId) {
-    if (typeof publicId !== 'string' || !opaqueId.test(publicId)) {
+    if (typeof publicId !== 'string' ||
+        !(syntheticScope ? syntheticScope.permitsPublicId(publicId) : opaqueId.test(publicId))) {
       throw new Error('An opaque Cryptaf asset ID is required');
     }
     return { public_id: publicId, type: 'authenticated' };
@@ -26,7 +27,7 @@ function createCloudinaryAuthorization({ cloudName, apiKey, apiSecret }) {
   return {
     cloudName,
     // Call only after persisting an owner-bound upload intent.
-    newPublicId: () => 'cryptaf_' + randomUUID(),
+    newPublicId: syntheticScope ? syntheticScope.newPublicId : () => 'cryptaf_' + randomUUID(),
     upload(publicId, issuedAt = timestamp()) {
       return { url: endpoint + 'upload', fields: signed({
         ...asset(publicId), overwrite: false, timestamp: issuedAt,
