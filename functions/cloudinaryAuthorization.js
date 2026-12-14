@@ -24,6 +24,7 @@ function createCloudinaryAuthorization({ cloudName, apiKey, apiSecret }) {
   const timestamp = () => Math.floor(Date.now() / 1000);
 
   return {
+    cloudName,
     // Call only after persisting an owner-bound upload intent.
     newPublicId: () => 'cryptaf_' + randomUUID(),
     upload(publicId, issuedAt = timestamp()) {

@@ -27,14 +27,20 @@ function reviewConfig(env) {
 
 function createReviewGuard({ prefix, verifyRules, readEnrollment }) {
   return async (user, body) => {
+    const nominee = ['nominee-list', 'nominee-file', 'nominee-download'].includes(body?.action);
     if (typeof user.uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(user.uid) ||
-        !['begin', 'finalize', 'download', 'password-upload-capability'].includes(body?.action) ||
-        typeof body.id !== 'string' || !body.id.startsWith(prefix)) {
+        (nominee
+          ? process.env.CRYPTAF_UNIFIED_VAULT_APPROVED !== 'yes' ||
+            !/^[A-Za-z0-9_-]{1,128}$/.test(body.ownerUid || '')
+          : !['begin', 'finalize', 'download', 'password-upload-capability'].includes(body?.action) ||
+            typeof body.id !== 'string' || !body.id.startsWith(prefix))) {
       throw new VaultError(403, 'Operation is outside this review');
     }
     await verifyRules();
     const enrollment = await readEnrollment(user.uid);
-    if (enrollment?.active !== true || enrollment.runId !== prefix) {
+    const ownerEnrollment = nominee ? await readEnrollment(body.ownerUid) : enrollment;
+    if (enrollment?.active !== true || enrollment.runId !== prefix ||
+        ownerEnrollment?.active !== true || ownerEnrollment.runId !== prefix) {
       throw new VaultError(403, 'Account is outside this review');
     }
   };

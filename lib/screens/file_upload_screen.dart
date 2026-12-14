@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/provider_staging.dart';
 import 'package:cryptaf/services/vault_upload_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
@@ -61,6 +62,14 @@ class FileUploadScreen extends StatefulWidget {
 class FileUploadScreenState extends State<FileUploadScreen> {
   late final CryptoService _crypto;
   late final VaultUploadService _vaultUploadService;
+  final _uploadPassword = TextEditingController();
+  bool _obscurePassword = true;
+
+  @override
+  void dispose() {
+    _uploadPassword.dispose();
+    super.dispose();
+  }
 
   List<_UploadBatchItem> _batchItems = [];
 
@@ -215,13 +224,24 @@ class FileUploadScreenState extends State<FileUploadScreen> {
     // Initialize or reuse immutable batch config across retries
     _ActiveBatchConfig batch = _activeBatch ??
         _ActiveBatchConfig(
-          isEncrypted: isEncrypted,
+          isEncrypted: isUnifiedVault || isEncrypted,
           isInheritable: isEncrypted && isInheritable,
           category: selectedCategory,
         );
 
     ({String uid, String key})? credentials;
-    if (batch.isEncrypted) {
+    final uploadPassword = isUnifiedVault ? _uploadPassword.text : '';
+    if (isUnifiedVault) {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null || (batch.ownerUid != null && batch.ownerUid != user.uid)) return;
+      if (uploadPassword.length < 12 || uploadPassword.length > 256 || uploadPassword.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter a strong Vault Encryption Password of at least 12 characters.')),
+        );
+        return;
+      }
+      batch.ownerUid = user.uid;
+    } else if (batch.isEncrypted) {
       setState(() => _isUnlockingVault = true);
       try {
         credentials = await (widget.unlockRootKey?.call() ??
@@ -315,7 +335,8 @@ class FileUploadScreenState extends State<FileUploadScreen> {
             originalFileName: item.file.name,
             isEncrypted: batch.isEncrypted,
             category: batch.category,
-            ownerUid: credentials?.uid,
+            ownerUid: batch.ownerUid ?? credentials?.uid,
+            vaultPassword: uploadPassword,
             ownerRootDEKBase64: credentials?.key,
             isInheritable: batch.isInheritable,
             batchOfflineNomineeKey:
@@ -648,15 +669,15 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         activeColor: teal,
-                        title: const Text('Client-Side File Encryption',
+                        title: const Text(isUnifiedVault ? 'Zero Knowledge Encrypted' : 'Client-Side File Encryption',
                             style: TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.bold)),
                         subtitle: const Text(
-                            'Encrypts files on this device using your vault key',
+                            'Encrypts files on this device',
                             style: TextStyle(color: Colors.white54)),
-                        value: isEncrypted,
-                        onChanged: _settingsLocked
+                        value: isUnifiedVault || isEncrypted,
+                        onChanged: (_settingsLocked || isUnifiedVault)
                             ? null
                             : (bool value) {
                                 setState(() {
@@ -690,8 +711,36 @@ class FileUploadScreenState extends State<FileUploadScreen> {
                       const SizedBox(height: 40),
 
                       // Upload Button
+                      if (isUnifiedVault) ...[
+                        const Text('Vault Encryption Password',
+                            style: TextStyle(color: Colors.white)),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _uploadPassword,
+                          enabled: !_settingsLocked,
+                          obscureText: _obscurePassword,
+                          maxLength: 256,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          style: const TextStyle(color: Colors.white),
+                          decoration: InputDecoration(
+                            hintText: 'Enter your vault password',
+                            hintStyle: const TextStyle(color: Colors.white54),
+                            counterText: '',
+                            filled: true,
+                            fillColor: const Color(0x0DFFFFFF),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            suffixIcon: IconButton(
+                              tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                              icon: Icon(_obscurePassword ? Icons.visibility : Icons.visibility_off),
+                              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       GradientButton(
-                        text: isEncrypted ? 'Encrypt & Upload' : 'Upload File',
+                        text: (isUnifiedVault || isEncrypted) ? 'Encrypt & Upload' : 'Upload File',
                         isLoading: busy,
                         onPressed: (_batchItems.isEmpty || busy)
                             ? null

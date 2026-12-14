@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:cryptaf/services/nominee_file_crypto.dart';
 import 'package:cryptaf/services/vault_broker_client.dart';
+import 'package:cryptaf/services/provider_staging.dart';
 import 'package:cryptaf/services/firestore_service.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
@@ -46,7 +47,7 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
 
   List<Map<String, dynamic>> _authorizedVaults = [];
   Map<String, dynamic>? _selectedVault;
-  List<DocumentSnapshot> _vaultFiles = [];
+  List<Map<String, dynamic>> _vaultFiles = [];
   bool _isLoadingVault = false;
 
   static const _gold = Color(0xFFC9A84C);
@@ -353,19 +354,37 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
     }
 
     try {
-      final filesSnap = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(vault['uid'])
-          .collection('files')
-          .where('isInheritable', isEqualTo: true)
-          .orderBy('uploadedAt', descending: true)
-          .get();
-
-      if (!mounted) return;
-      setState(() {
-        _vaultFiles =
-            filesSnap.docs.where((file) => file.data()['deleted'] != true).toList();
-      });
+      final owner = vault['uid'] as String;
+      final signedIn = FirebaseAuth.instance.currentUser;
+      if (signedIn == null) return;
+      final List<Map<String, dynamic>> files = [];
+      if (isProviderStaging) {
+        String? cursor;
+        for (var page = 0; page < 40; page++) {
+          final result = await VaultBrokerClient().call(signedIn.uid, {
+            'action': 'nominee-list', 'ownerUid': owner,
+            if (cursor != null) 'cursor': cursor,
+          });
+          final rows = result['files'] as List;
+          files.addAll(rows.cast<Map<String, dynamic>>());
+          final next = result['nextCursor'];
+          if (next == null) break;
+          if (next is! String || next == cursor || page == 39) {
+            throw StateError('Nominee listing could not be completed.');
+          }
+          cursor = next;
+        }
+      } else {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('users').doc(owner).collection('files')
+            .where('isInheritable', isEqualTo: true)
+            .orderBy('uploadedAt', descending: true).get();
+        files.addAll(snapshot.docs.where((doc) => doc.data()['deleted'] != true)
+            .map((doc) => {...doc.data(), 'id': doc.id}));
+      }
+      if (!mounted || _selectedVault?['uid'] != owner ||
+          FirebaseAuth.instance.currentUser?.uid != signedIn.uid) return;
+      setState(() => _vaultFiles = files);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -379,8 +398,10 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
   }
 
   // Decrypt and view file
-  Future<void> _decryptFile(DocumentSnapshot doc) async {
-    final data = doc.data() as Map<String, dynamic>;
+  Future<void> _decryptFile(Map<String, dynamic> data) async {
+    final owner = _selectedVault?['uid'];
+    final id = data['id'];
+    if (owner is! String || id is! String) return;
     final name = (data['fileName'] ?? data['name'] ?? 'file').toString();
     if (data['deleted'] == true) return;
 
@@ -458,24 +479,27 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
                   );
 
                   try {
-                    final latest = await doc.reference.get(
-                      const GetOptions(source: Source.server),
-                    );
-                    final current = latest.data() as Map<String, dynamic>?;
-                    if (current == null || current['deleted'] == true ||
-                        current['isInheritable'] != true) {
-                      throw StateError('Nominee file is unavailable.');
-                    }
                     final signedIn = FirebaseAuth.instance.currentUser;
                     if (signedIn == null) throw StateError('Nominee session ended.');
+                    final current = isProviderStaging
+                        ? await VaultBrokerClient().call(signedIn.uid, {
+                            'action': 'nominee-file', 'ownerUid': owner, 'id': id,
+                          })
+                        : (await FirebaseFirestore.instance.doc('users/$owner/files/$id')
+                            .get(const GetOptions(source: Source.server))).data();
+                    if (current == null || current['deleted'] == true ||
+                        current['isInheritable'] != true ||
+                        FirebaseAuth.instance.currentUser?.uid != signedIn.uid) {
+                      throw StateError('Nominee file is unavailable.');
+                    }
                     final locator = current['downloadUrl'] as String? ?? '';
                     final Uint8List encrypted;
                     if (locator.startsWith(VaultBrokerClient.locatorPrefix)) {
-                      final owner = doc.reference.parent.parent?.id;
-                      if (owner == null) throw StateError('Vault owner is unavailable.');
                       encrypted = await VaultBrokerClient().download(
                         signedIn.uid, locator, ownerUid: owner,
                       );
+                    } else if (isProviderStaging) {
+                      encrypted = await VaultBrokerClient().downloadLegacy(signedIn.uid, locator);
                     } else {
                       final uri = Uri.tryParse(locator);
                       if (uri == null || uri.scheme != 'https' ||
@@ -771,10 +795,9 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
                               separatorBuilder: (context, index) =>
                                   const SizedBox(height: 12),
                               itemBuilder: (context, index) {
-                                final doc = _vaultFiles[index];
-                                final data = doc.data() as Map<String, dynamic>;
+                                final data = _vaultFiles[index];
                                 final name = (data['fileName'] ?? data['name'] ?? 'file').toString();
-                                final type = data['type'] ?? 'bin';
+                                final type = (data['fileType'] ?? data['type'] ?? 'bin').toString();
                                 final category = data['category'] ?? 'General';
                                 final encrypted = data['isEncrypted'] ?? data['encrypted'] ?? true;
 
@@ -808,7 +831,7 @@ class _NomineePortalScreenState extends State<NomineePortalScreen> {
                                             : Icons.download_outlined,
                                         color: _gold,
                                       ),
-                                      onPressed: () => _decryptFile(doc),
+                                      onPressed: () => _decryptFile(data),
                                     ),
                                   ),
                                 );

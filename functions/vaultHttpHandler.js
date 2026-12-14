@@ -74,7 +74,27 @@ function createVaultHttpHandler({ reviewGuard } = {}) {
             Math.floor(Date.now() / 1000) - user.auth_time > 300)) {
         return res.status(403).send({ error: 'Recent sign-in required to delete an asset' });
       }
-      const execute = createVaultBroker({ db, signing, provider });
+      const allowUnifiedVault = process.env.CRYPTAF_UNIFIED_VAULT_APPROVED === 'yes';
+      if (!reviewGuard && !allowUnifiedVault &&
+          (req.body?.action === 'password-upload-capability' || req.body?.ownerKeyMode === 'password-v1')) {
+        return res.status(503).send({ error: 'Unified vault access is not enabled' });
+      }
+      if (allowUnifiedVault && !reviewGuard &&
+          process.env.CRYPTAF_UNIFIED_WRITES_PAUSED === 'yes' &&
+          ['begin', 'password-upload-capability'].includes(req.body?.action)) {
+        return res.status(503).send({ error: 'New vault uploads are temporarily paused' });
+      }
+      if (allowUnifiedVault && !reviewGuard) {
+        const expected = process.env.CRYPTAF_UNIFIED_RULES_SHA256;
+        if (process.env.GCLOUD_PROJECT !== 'cryptaf-36296' ||
+            !/^[a-f0-9]{64}$/.test(expected || '')) {
+          return res.status(503).send({ error: 'Unified vault rules could not be verified' });
+        }
+        const { applicationDefault } = require('firebase-admin/app');
+        const { rulesVerifier } = require('./reviewBroker');
+        await rulesVerifier(applicationDefault(), expected)();
+      }
+      const execute = createVaultBroker({ db, signing, provider, allowUnifiedVault });
       return res.status(200).send(await execute(user.uid, req.body, user));
     } catch (error) {
       if (error instanceof VaultError) return res.status(error.status).send({ error: error.message });

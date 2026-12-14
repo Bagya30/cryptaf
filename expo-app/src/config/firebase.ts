@@ -20,7 +20,8 @@ export const USE_FIREBASE_EMULATOR =
   process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATOR === 'true';
 
 export const IS_ACADEMIC_REVIEW = process.env.EXPO_PUBLIC_CRYPTAF_ACADEMIC_REVIEW === 'true';
-export const IS_PROVIDER_STAGING = IS_ACADEMIC_REVIEW || process.env.EXPO_PUBLIC_CRYPTAF_PROVIDER_STAGING === 'true';
+export const IS_UNIFIED_VAULT = process.env.EXPO_PUBLIC_CRYPTAF_UNIFIED_VAULT === 'true';
+export const IS_PROVIDER_STAGING = IS_UNIFIED_VAULT || IS_ACADEMIC_REVIEW || process.env.EXPO_PUBLIC_CRYPTAF_PROVIDER_STAGING === 'true';
 
 const EMULATOR_HOST = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST || '127.0.0.1';
 const EMULATOR_PROJECT = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_PROJECT || 'demo-cryptaf';
@@ -64,7 +65,7 @@ export function stagingProjectId(): string {
   const { projectId, apiKey, appId, messagingSenderId, authDomain, storageBucket } = firebaseConfig;
   if (USE_FIREBASE_EMULATOR || projectId !== process.env.EXPO_PUBLIC_CRYPTAF_STAGING_PROJECT ||
       !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId) ||
-      (IS_ACADEMIC_REVIEW ? projectId !== 'cryptaf-36296' : projectId === 'cryptaf-36296') || projectId.startsWith('demo-') ||
+      ((IS_ACADEMIC_REVIEW || IS_UNIFIED_VAULT) ? projectId !== 'cryptaf-36296' : projectId === 'cryptaf-36296') || projectId.startsWith('demo-') ||
       !/^AIza[A-Za-z0-9_-]{20,}$/.test(apiKey) ||
       !/^[0-9]+$/.test(messagingSenderId) ||
       !new RegExp(`^1:${messagingSenderId}:web:[0-9a-f]+$`).test(appId) ||

@@ -13,9 +13,9 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { getFirebaseServices } from '../config/firebase';
+import { getFirebaseServices, IS_PROVIDER_STAGING } from '../config/firebase';
 import { decryptVaultFileForNominee, VaultFileRecord } from './vaultService';
-import { BrokerStorageAdapter, getActiveStorageAdapter } from './cloudinaryService';
+import { BrokerStorageAdapter, callVaultBroker, getActiveStorageAdapter } from './cloudinaryService';
 
 export interface NomineeRecord {
   id: string;
@@ -276,6 +276,23 @@ export async function loadNomineePortalFiles(params: {
     throw new Error(check.reason || 'Nominee access denied.');
   }
 
+  if (IS_PROVIDER_STAGING) {
+    const files: VaultFileRecord[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 40; page++) {
+      const result = await callVaultBroker(params.nomineeUid, {
+        action: 'nominee-list', ownerUid: params.ownerUid, ...(cursor ? { cursor } : {}),
+      });
+      if (!Array.isArray(result.files)) throw new Error('Nominee files are unavailable.');
+      files.push(...result.files);
+      if (result.nextCursor === null) return files;
+      if (typeof result.nextCursor !== 'string' || result.nextCursor === cursor) {
+        throw new Error('Nominee files are unavailable.');
+      }
+      cursor = result.nextCursor;
+    }
+    throw new Error('This vault exceeds the supported nominee listing size.');
+  }
   const filesSnap = await getDocs(
     query(
       collection(db, 'users', params.ownerUid, 'files'),
@@ -307,13 +324,17 @@ export async function openNomineePortalFile(params: {
   if (!db || signedIn?.uid !== params.nomineeUid) {
     throw new Error('Sign in as the authorized nominee.');
   }
-  const snapshot = await getDocFromServer(
-    doc(db, 'users', params.ownerUid, 'files', params.fileId)
-  );
-  if (!snapshot.exists() || auth?.currentUser !== signedIn) {
-    throw new Error('Nominee file is unavailable.');
+  let record: VaultFileRecord;
+  if (IS_PROVIDER_STAGING) {
+    record = await callVaultBroker(params.nomineeUid, {
+      action: 'nominee-file', ownerUid: params.ownerUid, id: params.fileId,
+    }) as VaultFileRecord;
+  } else {
+    const snapshot = await getDocFromServer(doc(db, 'users', params.ownerUid, 'files', params.fileId));
+    if (!snapshot.exists()) throw new Error('Nominee file is unavailable.');
+    record = snapshot.data() as VaultFileRecord;
   }
-  const record = snapshot.data() as VaultFileRecord;
+  if (auth?.currentUser !== signedIn) throw new Error('Nominee file is unavailable.');
   const storage = getActiveStorageAdapter();
   const plaintext = await decryptVaultFileForNominee({
     record,

@@ -74,6 +74,7 @@ class FileViewScreenState extends State<FileViewScreen> {
   }
 
   bool get _requiresLegacyPassword =>
+      widget.encryption == OwnerFileEncryption.passwordV2 ||
       widget.encryption == OwnerFileEncryption.legacyGcm ||
       widget.encryption == OwnerFileEncryption.legacyPasswordCbc;
 
@@ -106,7 +107,8 @@ class FileViewScreenState extends State<FileViewScreen> {
         throw StateError('File is no longer available in your vault.');
       }
       final mode = ownerFileEncryption(data);
-      final legacy = mode == OwnerFileEncryption.legacyGcm ||
+      final legacy = mode == OwnerFileEncryption.passwordV2 ||
+          mode == OwnerFileEncryption.legacyGcm ||
           mode == OwnerFileEncryption.legacyPasswordCbc;
       final legacyPassword = _passwordController.text;
       if (legacy && legacyPassword.isEmpty) {
@@ -127,6 +129,8 @@ class FileViewScreenState extends State<FileViewScreen> {
       final Uint8List encrypted;
       if (url.startsWith(VaultBrokerClient.locatorPrefix)) {
         encrypted = await VaultBrokerClient().download(uid, url);
+      } else if (isProviderStaging) {
+        encrypted = await VaultBrokerClient().downloadLegacy(uid, url);
       } else {
         final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
         if (response.statusCode != 200) {
@@ -134,7 +138,9 @@ class FileViewScreenState extends State<FileViewScreen> {
         }
         encrypted = response.bodyBytes;
       }
-      final decryptedBytes = decryptOwnerFile(
+      final decryptedBytes = mode == OwnerFileEncryption.passwordV2
+          ? await decryptPasswordProtectedFile(record: data, ciphertext: encrypted, password: legacyPassword)
+          : decryptOwnerFile(
         record: data,
         ciphertext: encrypted,
         rootKey: rootKey,

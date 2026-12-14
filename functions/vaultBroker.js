@@ -83,40 +83,90 @@ function deadlinePassed(info, nowMs) {
   return BigInt(nowMs) * 1000000n >= end;
 }
 
-function createVaultBroker({ db, signing, provider, now = Date.now }) {
+function createVaultBroker({ db, signing, provider, allowUnifiedVault = true, now = Date.now }) {
   return async function execute(uid, body, claims = {}) {
     const { action, id } = body ?? {};
     const owner = db.collection('internalVaultOwners').doc(uid);
-    if (action === 'nominee-download') {
-      requireId(id);
+    if (!allowUnifiedVault && ['nominee-list', 'nominee-file'].includes(action)) {
+      throw new VaultError(503, 'Unified vault access is not enabled');
+    }
+    if (['nominee-list', 'nominee-file', 'nominee-download'].includes(action)) {
       const email = claims.email;
       const ownerUid = body.ownerUid;
       const deny = () => { throw new VaultError(404, 'Nominee file unavailable'); };
+      const safeId = value => typeof value === 'string' &&
+        value.length > 0 && value.length <= 128 && /^[A-Za-z0-9_-]+$/.test(value);
       if (claims.uid !== uid || claims.email_verified !== true ||
           typeof email !== 'string' || email !== email.toLowerCase() ||
           !/^[^/@\s]+@[^/@\s]+$/.test(email) ||
-          typeof ownerUid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(ownerUid) ||
-          ownerUid === uid) return deny();
+          !safeId(ownerUid) || ownerUid === uid ||
+          (action !== 'nominee-list' && !safeId(id)) ||
+          (action === 'nominee-list' && body.cursor !== undefined && !safeId(body.cursor))) return deny();
+      const profile = db.collection('users').doc(ownerUid);
+      const vault = db.collection('internalVaultOwners').doc(ownerUid);
+      const files = profile.collection('files');
 
-      const authorized = await db.runTransaction(async tx => {
-        const profile = db.collection('users').doc(ownerUid);
-        const vault = db.collection('internalVaultOwners').doc(ownerUid);
-        const account = (await tx.get(vault)).data();
+      const result = await db.runTransaction(async tx => {
+        const ownerAccount = (await tx.get(vault)).data();
         const invite = (await tx.get(profile.collection('nominees').doc(email))).data();
         const info = (await tx.get(profile.collection('publicMeta').doc('info'))).data();
-        const asset = (await tx.get(vault.collection('assets').doc(id))).data();
-        const active = (await tx.get(profile.collection('files').doc(id))).data();
-        const trash = (await tx.get(profile.collection('trash').doc(id))).exists;
-        if (account?.id !== ownerUid || account.state !== 'active' ||
+        if ((ownerAccount && (ownerAccount.id !== ownerUid || ownerAccount.state !== 'active')) ||
             invite?.uid !== uid || invite.migratedToCanonical === true ||
-            invite.revoked === true || !deadlinePassed(info, now()) ||
-            asset?.ownerId !== ownerUid || asset.state !== 'active' ||
-            trash || active?.deleted !== false || active.isInheritable !== true ||
-            !matchesRecord(active, asset)) return null;
-        return asset.assetId;
+            invite.revoked === true || !deadlinePassed(info, now())) return null;
+
+        const metadata = async (fileId, active, envelope) => {
+          if (!safeId(fileId) || !active || active.deleted === true || active.isInheritable !== true ||
+              !active.nomineeWrappedDEK ||
+              (await tx.get(profile.collection('trash').doc(fileId))).exists) return null;
+          const url = active.downloadUrl;
+          const assetRef = !!active.brokerAssetId || (typeof url === 'string' && url.startsWith('cryptaf-asset:'));
+          let assetId;
+          if (assetRef) {
+            const asset = (await tx.get(vault.collection('assets').doc(fileId))).data();
+            if (!ownerAccount || asset?.ownerId !== ownerUid || asset.state !== 'active' ||
+                active.deleted !== false || !matchesRecord(active, asset)) return null;
+            assetId = asset.assetId;
+          } else {
+            let legacy;
+            try { legacy = new URL(url); } catch { return null; }
+            if (legacy.origin !== 'https://res.cloudinary.com' || legacy.username ||
+                legacy.password || legacy.hash || !signing.cloudName) return null;
+            const [, cloud, resource, delivery, ...path] = legacy.pathname.split('/');
+            if (cloud !== signing.cloudName || !['raw', 'image', 'video'].includes(resource) ||
+                !['upload', 'authenticated', 'private'].includes(delivery) || !path.some(Boolean)) return null;
+          }
+          const record = {
+            id: fileId, fileName: String(active.fileName ?? active.name ?? 'File').slice(0, 255),
+            fileType: String(active.fileType ?? active.type ?? 'Unknown').slice(0, 127),
+            category: String(active.category ?? 'Documents').slice(0, 80),
+          };
+          if (!envelope) return record;
+          const result = { ...record, isInheritable: true, downloadUrl: url };
+          for (const key of ['iv','salt','encrypted','isEncrypted','encryptionVersion','nomineeWrappedDEK','nomineeWrapIv','nomineeSalt']) {
+            if (active[key] !== undefined) result[key] = active[key];
+          }
+          return { record: result, assetId };
+        };
+
+        if (action === 'nominee-list') {
+          let query = files.where('isInheritable', '==', true).orderBy('__name__');
+          if (body.cursor) query = query.startAfter(body.cursor);
+          const pageSize = 25;
+          const rows = (await tx.get(query.limit(pageSize + 1))).docs;
+          const items = [];
+          for (const row of rows.slice(0, pageSize)) {
+            const item = await metadata(row.id, row.data(), false);
+            if (item) items.push(item);
+          }
+          return { files: items, nextCursor: rows.length > pageSize ? rows[pageSize - 1].id : null };
+        }
+        return metadata(id, (await tx.get(files.doc(id))).data(), true);
       });
-      if (!authorized) return deny();
-      return { url: signing.downloadByAssetId(authorized) };
+      if (!result) return deny();
+      if (action === 'nominee-list') return result;
+      if (action === 'nominee-file') return result.record;
+      if (!result.assetId) return deny();
+      return { url: signing.downloadByAssetId(result.assetId) };
     }
     if (action === 'redeem') {
       let hash;
@@ -245,6 +295,7 @@ function createVaultBroker({ db, signing, provider, now = Date.now }) {
         }
         tx.create(activeRef, canonicalMetadata(body.record, asset, found.asset_id, new Date(now())));
         tx.update(ref, { state: 'active', assetId: found.asset_id, accessEpoch: 0 });
+        if (allowUnifiedVault) tx.set(owner, { brokerNomineeAccess: true }, { merge: true });
         return { id, state: 'active' };
       });
     }

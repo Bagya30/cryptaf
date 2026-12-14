@@ -118,6 +118,26 @@ async function run() {
   await assert.rejects(openPasswordFile({ ...passwordRecord, ownerKeyMode: 'unknown' }, uploadPassword));
   await assert.rejects(openPasswordFile({ ...passwordRecord, ownerPasswordSalt: undefined }, uploadPassword));
 
+  if (process.env.CRYPTAF_EXPO_PASSWORD_FIXTURE_OUT) {
+    writeFileSync(process.env.CRYPTAF_EXPO_PASSWORD_FIXTURE_OUT, JSON.stringify({
+      record: passwordRecord, password: uploadPassword,
+      ciphertext: Buffer.from(await passwordStorage.downloadEncryptedBytes(passwordRecord.downloadUrl)).toString('base64'),
+      plaintext: items[0].bytes.toString('base64'),
+    }));
+  }
+  if (process.env.CRYPTAF_FLUTTER_PASSWORD_FIXTURE_IN) {
+    const fixture = JSON.parse(readFileSync(process.env.CRYPTAF_FLUTTER_PASSWORD_FIXTURE_IN, 'utf8'));
+    const storage = { downloadEncryptedBytes: async () => Buffer.from(fixture.ciphertext, 'base64') };
+    const plain = await decryptVaultFileForOwner({
+      record: fixture.record, legacyVaultPassword: fixture.password, storage,
+    });
+    assert.equal(Buffer.from(plain).toString('base64'), fixture.plaintext);
+    assert.equal(Buffer.from(await decryptVaultFileForNominee({
+      record: fixture.record, nomineeOfflineKey: fixture.nomineeKey, storage,
+    })).toString('base64'), fixture.plaintext);
+    console.log('Expo opened Flutter password and nominee envelopes.');
+  }
+
   // Verify owner decryption
   const doc1 = storedRecords.get('doc_1');
   const ownerPlain = await decryptVaultFileForOwner({

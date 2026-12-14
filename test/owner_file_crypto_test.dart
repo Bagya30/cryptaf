@@ -88,6 +88,49 @@ void main() {
     }
   });
 
+  test('Flutter sends password-encrypted bytes to the broker without a root key', () async {
+    late Map<String, dynamic> record;
+    late Uint8List encrypted;
+    final firestore = FirestoreService(
+      db: FakeFirebaseFirestore(),
+      auth: MockFirebaseAuth(mockUser: MockUser(uid: 'owner'), signedIn: true),
+    );
+    final service = VaultUploadService(
+      firestore: firestore,
+      brokerUpload: (uid, bytes, metadata) async {
+        expect(uid, 'owner');
+        record = metadata;
+        encrypted = bytes;
+      },
+    );
+    await service.processAndUploadFile(
+      fileBytes: plain, originalFileName: 'password.txt', isEncrypted: true,
+      category: 'Personal', ownerUid: 'owner', vaultPassword: password,
+      isInheritable: true, batchOfflineNomineeKey: nominee,
+    );
+    expect(ownerFileEncryption(record), OwnerFileEncryption.passwordV2);
+    expect(await decryptPasswordProtectedFile(record: record, ciphertext: encrypted, password: password), plain);
+    await expectLater(decryptPasswordProtectedFile(record: record, ciphertext: encrypted, password: 'wrong'), throwsA(anything));
+    expect(await decryptNomineeFile(record, encrypted, nominee), plain);
+    final output = Platform.environment['CRYPTAF_FLUTTER_PASSWORD_FIXTURE_OUT'];
+    if (output != null) {
+      await File(output).writeAsString(jsonEncode({
+        'record': record, 'ciphertext': base64Encode(encrypted), 'password': password,
+        'nomineeKey': nominee, 'plaintext': base64Encode(plain),
+      }));
+    }
+  });
+
+  test('Flutter opens Expo password upload fixture', () async {
+    final input = Platform.environment['CRYPTAF_EXPO_PASSWORD_FIXTURE_IN'];
+    if (input == null) return;
+    final fixture = jsonDecode(await File(input).readAsString()) as Map<String, dynamic>;
+    final record = fixture['record'] as Map<String, dynamic>;
+    final encrypted = base64Decode(fixture['ciphertext'] as String);
+    expect(await decryptPasswordProtectedFile(record: record, ciphertext: encrypted,
+        password: fixture['password'] as String), base64Decode(fixture['plaintext'] as String));
+  }, skip: Platform.environment['CRYPTAF_EXPO_PASSWORD_FIXTURE_IN'] == null);
+
   test('owner opens Flutter legacy CBC and password-wrapped inheritance maps',
       () {
     final salt = crypto.generateSalt();

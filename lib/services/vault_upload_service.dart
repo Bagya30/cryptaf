@@ -38,6 +38,7 @@ class VaultUploadService {
   };
 
   final CryptoService _crypto;
+  final Future<void> Function(String, Uint8List, Map<String, dynamic>)? _brokerUpload;
   final Future<String?> Function(
       String fileName, Uint8List bytes, String resourceType) _uploadBlob;
   final Future<void> Function({
@@ -60,6 +61,7 @@ class VaultUploadService {
 
   VaultUploadService({
     CryptoService? crypto,
+    Future<void> Function(String, Uint8List, Map<String, dynamic>)? brokerUpload,
     CloudinaryService? cloudinary,
     FirestoreService? firestore,
     Future<String?> Function(
@@ -82,7 +84,8 @@ class VaultUploadService {
         saveRootMetadata,
     Future<void> Function(String downloadUrl)? onOrphanedUpload,
     Duration firestoreTimeout = const Duration(minutes: 10),
-  })  : _crypto = crypto ?? CryptoService(),
+  })  : _brokerUpload = brokerUpload,
+        _crypto = crypto ?? CryptoService(),
         _uploadBlob = uploadBlob ??
             ((fileName, bytes, resourceType) => (cloudinary ?? CloudinaryService())
                 .uploadFile(fileName, bytes, resourceType: resourceType)),
@@ -222,6 +225,12 @@ class VaultUploadService {
         ? validateOfflineNomineeKey(batchOfflineNomineeKey)
         : null;
 
+    final trustedUpload = isProviderStaging || _brokerUpload != null;
+    final passwordMode = trustedUpload && ownerRootDEKBase64 == null;
+    if (passwordMode && (!isEncrypted || ownerUid == null || ownerUid.isEmpty ||
+        vaultPassword.length < 12 || vaultPassword.length > 256 || vaultPassword.trim().isEmpty)) {
+      throw ArgumentError('Sign in and enter a strong file password of 12–256 characters.');
+    }
     onProgress?.call("Encrypting...");
 
     Uint8List bytesToUpload = fileBytes;
@@ -231,13 +240,16 @@ class VaultUploadService {
     Map<String, dynamic>? ownerWrappedDEK;
 
     Map<String, dynamic>? rootMetadata;
-    if (ownerRootDEKBase64 != null) {
-      final rootKey = decodeFileBase64(ownerRootDEKBase64, 32);
+    if (ownerRootDEKBase64 != null || passwordMode) {
+      final passwordSalt = passwordMode ? _crypto.generateSalt() : null;
+      final ownerKey = passwordSalt == null
+          ? base64Encode(decodeFileBase64(ownerRootDEKBase64, 32))
+          : await _crypto.deriveKeyV2(vaultPassword, passwordSalt, iterations: 600000);
       final fileKey = _crypto.generateDEK();
       final fileKeyBytes = base64Decode(fileKey);
       final payload = _crypto.encryptFileGCM(fileBytes, fileKey);
       final ownerWrap =
-          _crypto.encryptFileGCM(fileKeyBytes, base64Encode(rootKey));
+          _crypto.encryptFileGCM(fileKeyBytes, ownerKey);
       bytesToUpload = payload.ciphertext;
       rootMetadata = {
         'isEncrypted': true,
@@ -246,6 +258,8 @@ class VaultUploadService {
         'iv': payload.ivBase64,
         'ownerWrappedDEK': base64Encode(ownerWrap.ciphertext),
         'ownerWrapIv': ownerWrap.ivBase64,
+        if (passwordSalt != null) 'ownerKeyMode': 'password-v1',
+        if (passwordSalt != null) 'ownerPasswordSalt': passwordSalt,
         'isInheritable': isInheritable,
         'deleted': false,
       };
@@ -297,11 +311,11 @@ class VaultUploadService {
 
     onProgress?.call("Uploading...");
 
-    if (isProviderStaging) {
+    if (trustedUpload) {
       if (rootMetadata == null || ownerUid == null) {
-        throw StateError('Unlock the vault root key to upload an encrypted file.');
+        throw StateError('A signed-in encrypted upload is required.');
       }
-      await VaultBrokerClient().upload(ownerUid, bytesToUpload, {
+      await (_brokerUpload ?? VaultBrokerClient().upload)(ownerUid, bytesToUpload, {
         ...rootMetadata,
         'fileName': originalFileName,
         'fileType': fileTypeOverride ?? originalFileName.split('.').last.toUpperCase(),

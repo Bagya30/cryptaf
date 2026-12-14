@@ -70,6 +70,20 @@ async function main() {
       action: 'nominee-download', id, ownerUid: user,
     }, identity);
     await invite.set({ uid: other, email });
+    const list = (identity = claims) => execute(other, { action: 'nominee-list', ownerUid: user }, identity);
+    const nomineeFile = (fileId, identity = claims) =>
+      execute(other, { action: 'nominee-file', ownerUid: user, id: fileId }, identity);
+    const legacy = 'legacyFixture';
+    const legacyUrl = 'https://res.cloudinary.com/fixture/raw/upload/legacy.enc';
+    await db.doc('users/' + user + '/files/' + legacy).set({
+      name: 'legacy.txt', encrypted: true, isInheritable: true, downloadUrl: legacyUrl,
+      iv: record.iv, salt: 'fixture-salt', nomineeWrappedDEK: { v: 1, iv: record.nomineeWrapIv, ciphertext: record.nomineeWrappedDEK },
+    });
+    await db.doc('users/' + user + '/files/trashedFixture').set({
+      name: 'trashed.txt', encrypted: true, isInheritable: true, deleted: true,
+      downloadUrl: legacyUrl, nomineeWrappedDEK: { v: 1 },
+    });
+    await assert.rejects(list(), { status: 404 });
     const futureDeadline = {
       emergencyEnabled: true, emergencyDeadline: Timestamp.fromMillis(clock + 1),
     };
@@ -80,6 +94,16 @@ async function main() {
     await assert.rejects(nominee({ ...claims, email_verified: false }), { status: 404 });
     await assert.rejects(nominee({ ...claims, email: 'stale@example.test' }), { status: 404 });
     assert.match((await nominee()).url, /asset\/download/);
+    const page = await list();
+    assert(page.files.some(file => file.id === id));
+    assert(page.files.some(file => file.id === legacy));
+    assert(!page.files.some(file => file.id === 'trashedFixture'));
+    assert(page.files.every(file => !file.downloadUrl && !file.nomineeWrappedDEK));
+    assert.equal((await nomineeFile(legacy)).downloadUrl, legacyUrl);
+    assert.equal((await nomineeFile(id)).downloadUrl, 'cryptaf-asset:' + id);
+    assert.equal((await nomineeFile(id)).ownerWrappedDEK, undefined);
+    await assert.rejects(list({ ...claims, email_verified: false }), { status: 404 });
+    await assert.rejects(nomineeFile('trashedFixture'), { status: 404 });
     const subMillisecondFuture = new Timestamp(
       Math.floor(clock / 1000), (clock % 1000) * 1000000 + 1000
     );
@@ -96,6 +120,8 @@ async function main() {
     await assert.rejects(nominee(), { status: 404 });
     await timer.set({ ...futureDeadline, emergencyDeadline: Timestamp.fromMillis(clock) });
     await invite.update({ revoked: true });
+    await assert.rejects(list(), { status: 404 });
+    await assert.rejects(nomineeFile(legacy), { status: 404 });
     await assert.rejects(nominee(), { status: 404 });
     await invite.update({ revoked: false });
 

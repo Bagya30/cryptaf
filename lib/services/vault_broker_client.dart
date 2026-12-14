@@ -27,6 +27,7 @@ class VaultBrokerClient {
     _checkSession(uid);
     final token = await FirebaseAuth.instance.currentUser!.getIdToken();
     _checkSession(uid);
+    if (token == null) throw StateError('Sign in to use trusted storage.');
     final project = Firebase.app().options.projectId;
     if (project != const String.fromEnvironment('CRYPTAF_STAGING_PROJECT')) {
       throw StateError('Unexpected Firebase storage project.');
@@ -89,8 +90,17 @@ class VaultBrokerClient {
     }
     final id = (isAcademicReview ? reviewPrefix : '') +
         CryptoService().generateDEK().replaceAll(RegExp(r'[+/=]'), '_');
-    final begin =
-        await call(uid, {'action': 'begin', 'id': id, 'bytes': bytes.length});
+    final mode = record['ownerKeyMode'];
+    if (mode != null) {
+      final capability = await call(uid, {'action': 'password-upload-capability', 'id': id});
+      if (capability['ownerKeyMode'] != mode) {
+        throw StateError('The broker does not support password uploads.');
+      }
+    }
+    final begin = await call(uid, {
+      'action': 'begin', 'id': id, 'bytes': bytes.length,
+      if (mode != null) 'ownerKeyMode': mode,
+    });
     final upload = begin['upload'] as Map<String, dynamic>;
     final request = http.MultipartRequest(
         'POST', _providerUrl(upload['url'] as String, 'raw/upload'))
@@ -117,17 +127,33 @@ class VaultBrokerClient {
     }
   }
 
+  Future<Uint8List> downloadLegacy(String uid, String locator) async {
+    final url = Uri.tryParse(locator);
+    const cloud = String.fromEnvironment('CRYPTAF_STAGING_CLOUDINARY_CLOUD_NAME');
+    if (url == null || url.origin != 'https://res.cloudinary.com' ||
+        url.userInfo.isNotEmpty || url.hasFragment ||
+        url.pathSegments.length < 4 || url.pathSegments.first != cloud ||
+        !['raw', 'image', 'video'].contains(url.pathSegments[1]) ||
+        !['upload', 'authenticated', 'private'].contains(url.pathSegments[2])) {
+      throw const FormatException('Untrusted legacy storage URL.');
+    }
+    return _readProviderBytes(uid, url);
+  }
+
   Future<Uint8List> download(String uid, String locator, {String? ownerUid}) async {
     final result = await call(uid, {
       'action': ownerUid == null ? 'download' : 'nominee-download',
       'id': locator.substring(locatorPrefix.length),
       if (ownerUid != null) 'ownerUid': ownerUid,
     });
+    return _readProviderBytes(uid, _providerUrl(result['url'] as String, 'asset/download'));
+  }
+
+  Future<Uint8List> _readProviderBytes(String uid, Uri url) async {
+    _checkSession(uid);
     final client = http.Client();
     try {
-      final request = http.Request(
-          'GET', _providerUrl(result['url'] as String, 'asset/download'))
-        ..followRedirects = false;
+      final request = http.Request('GET', url)..followRedirects = false;
       final response = await client.send(request).timeout(_timeout);
       if (response.statusCode != 200) {
         throw StateError('Encrypted asset download failed.');

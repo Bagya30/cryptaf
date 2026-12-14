@@ -5,6 +5,7 @@ import 'crypto_service.dart';
 
 enum OwnerFileEncryption {
   v2,
+  passwordV2,
   legacyGcm,
   legacyPasswordCbc,
   legacyRootCbc,
@@ -25,6 +26,13 @@ OwnerFileEncryption ownerFileEncryption(Map<String, dynamic> record) {
   final owner = record['ownerWrappedDEK'];
   if (encrypted != null && isEncrypted != null && encrypted != isEncrypted) {
     throw const FormatException('Conflicting file encryption markers.');
+  }
+  if (record.containsKey('ownerKeyMode') || record.containsKey('ownerPasswordSalt')) {
+    if (version != 2 || isEncrypted != true || record['ownerKeyMode'] != 'password-v1') {
+      throw const FormatException('Unsupported password encryption metadata.');
+    }
+    decodeFileBase64(record['ownerPasswordSalt'], 16);
+    return OwnerFileEncryption.passwordV2;
   }
   if (version == 2 && isEncrypted == true) return OwnerFileEncryption.v2;
   if (version != null && version != 1) {
@@ -82,6 +90,26 @@ Uint8List decodeFileBase64(Object? value, int length) {
   return bytes;
 }
 
+Future<Uint8List> decryptPasswordProtectedFile({
+  required Map<String, dynamic> record,
+  required Uint8List ciphertext,
+  required String password,
+  CryptoService? cryptoService,
+}) async {
+  if (ownerFileEncryption(record) != OwnerFileEncryption.passwordV2 ||
+      record['deleted'] == true || password.isEmpty || ciphertext.length < 16) {
+    throw const FormatException('Password-protected file is unavailable.');
+  }
+  final crypto = cryptoService ?? CryptoService();
+  final salt = record['ownerPasswordSalt'] as String;
+  final iv = base64Encode(decodeFileBase64(record['iv'], 12));
+  final wrapIv = base64Encode(decodeFileBase64(record['ownerWrapIv'], 12));
+  final wrap = decodeFileBase64(record['ownerWrappedDEK'], 48);
+  final key = await crypto.deriveKeyV2(password, salt, iterations: 600000);
+  final dek = crypto.decryptFileGCM(wrap, key, ivBase64: wrapIv);
+  return crypto.decryptFileGCM(ciphertext, base64Encode(dek), ivBase64: iv);
+}
+
 Uint8List decryptOwnerFile({
   required Map<String, dynamic> record,
   required Uint8List ciphertext,
@@ -95,6 +123,9 @@ Uint8List decryptOwnerFile({
   final mode = ownerFileEncryption(record);
   final crypto = cryptoService ?? CryptoService();
   if (mode == OwnerFileEncryption.plaintext) return ciphertext;
+  if (mode == OwnerFileEncryption.passwordV2) {
+    throw StateError('Use the authenticated password envelope reader.');
+  }
 
   final requiresRoot = mode == OwnerFileEncryption.v2 ||
       mode == OwnerFileEncryption.legacyRootCbc;

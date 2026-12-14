@@ -13,7 +13,7 @@ before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-cryptaf-academic-rules',
     firestore: { host: '127.0.0.1', port: Number(process.env.CRYPTAF_REVIEW_EMULATOR_PORT || 19843),
-      rules: fs.readFileSync(path.join(__dirname, 'proposed.firestore.rules'), 'utf8') },
+      rules: fs.readFileSync(path.join(__dirname, process.env.CRYPTAF_TEST_UNIFIED_RULES === 'yes' ? 'unified.firestore.rules' : 'proposed.firestore.rules'), 'utf8') },
   });
   await env.withSecurityRulesDisabled(async ctx => {
     const db = ctx.firestore();
@@ -101,4 +101,19 @@ test('new and legacy auth accounts can read only their own security documents', 
   await assertSucceeds(getDoc(legacyProfile));
   await assertFails(getDoc(doc(newUser, 'users/legacy-login')));
   await assertFails(getDoc(doc(newUser, 'users/legacy-login/privateInheritanceKeys/cutoverPolicy')));
+});
+
+test('unified cutover preserves owner reads and requires broker access for nominees', {
+  skip: process.env.CRYPTAF_TEST_UNIFIED_RULES !== 'yes',
+}, async () => {
+  const nominee = env.authenticatedContext('nominee', { email: 'nominee@example.test', email_verified: true }).firestore();
+  const legacyOwner = env.authenticatedContext('legacyOwner').firestore();
+  const file = 'users/legacyOwner/files/legacy';
+  const marker = 'internalVaultOwners/legacyOwner';
+  await assertSucceeds(getDoc(doc(nominee, file)));
+  await assertFails(setDoc(doc(legacyOwner, marker), { brokerNomineeAccess: true }));
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), marker), { brokerNomineeAccess: true }));
+  await assertSucceeds(getDoc(doc(legacyOwner, file)));
+  await assertFails(getDoc(doc(nominee, file)));
+  await assertFails(deleteDoc(doc(legacyOwner, marker)));
 });
