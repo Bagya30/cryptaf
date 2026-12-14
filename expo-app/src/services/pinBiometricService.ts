@@ -1,4 +1,4 @@
-import * as Crypto from 'expo-crypto';
+import { secureRandomBytes } from './secureRandom';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -52,7 +52,7 @@ export async function setVaultPin(uid: string, pin: string): Promise<void> {
   if (!/^[0-9]{4,6}$/.test(pin)) {
     throw new Error('PIN must be 4 to 6 digits.');
   }
-  const saltHex = bytesToHex(Crypto.getRandomBytes(16));
+  const saltHex = bytesToHex(secureRandomBytes(16));
   const hashHex = derivePinHashHex(pin, saltHex);
   await SecureStore.setItemAsync(pinKey(uid), `pbkdf2_sha256:${saltHex}:${hashHex}`);
   await SecureStore.deleteItemAsync(attemptsKey(uid));

@@ -2,6 +2,7 @@ declare var process: { env: Record<string, string | undefined> };
 
 import { IS_ACADEMIC_REVIEW, IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
 import { bytesToBase64, CryptoService } from './cryptoService';
+import { secureRandomBytes } from './secureRandom';
 import {
   PersistentExpoFileStorageAdapter,
   StorageAdapter,
@@ -70,7 +71,7 @@ export class CloudinaryStorageAdapter implements StorageAdapter {
     if (encryptedBytes.length > MAX_CLOUDINARY_UPLOAD_BYTES) {
       throw new Error('Encrypted file exceeds 25 MB upload limit.');
     }
-    const random = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const random = secureRandomBytes(16);
     const assetId = Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('') + '.enc';
     const endpoint = 'https://api.cloudinary.com/v1_1/' + this.cloudName + '/raw/upload';
     const formData = new FormData();

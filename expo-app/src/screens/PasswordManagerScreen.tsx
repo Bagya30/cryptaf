@@ -20,30 +20,13 @@ import {
   deletePasswordEntry,
   fetchPasswords,
 } from '../services/personalSecurityService';
+import { generateStrongPassword } from '../services/passwordGenerator';
 import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   uid: string;
   ownerRootDEKBase64: string | null;
   onRequireKeyUnlock: () => void;
-}
-
-function generateStrongPassword(opts: {
-  length: number;
-  upper: boolean;
-  lower: boolean;
-  digits: boolean;
-  symbols: boolean;
-}): string {
-  let charset = '';
-  if (opts.upper) charset += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  if (opts.lower) charset += 'abcdefghijklmnopqrstuvwxyz';
-  if (opts.digits) charset += '0123456789';
-  if (opts.symbols) charset += '!@#$%^&*()-_=+[]{}';
-  if (!charset) charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  const buf = new Uint32Array(opts.length);
-  globalThis.crypto.getRandomValues(buf);
-  return Array.from(buf, (n) => charset[n % charset.length]).join('');
 }
 
 export const PasswordManagerScreen: React.FC<Props> = ({
@@ -63,9 +46,20 @@ export const PasswordManagerScreen: React.FC<Props> = ({
   const [genLower, setGenLower] = useState(true);
   const [genDigits, setGenDigits] = useState(true);
   const [genSymbols, setGenSymbols] = useState(true);
-  const [generated, setGenerated] = useState(() =>
-    generateStrongPassword({ length: 16, upper: true, lower: true, digits: true, symbols: true })
-  );
+  const [generated, setGenerated] = useState('');
+
+  const regenerate = () => {
+    try {
+      setGenerated(generateStrongPassword({
+        length: genLen, upper: genUpper, lower: genLower, digits: genDigits, symbols: genSymbols,
+      }));
+      return true;
+    } catch {
+      setGenerated('');
+      Alert.alert('Password generator unavailable', 'Secure randomness is unavailable. Try reloading Expo Go.');
+      return false;
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -179,8 +173,7 @@ export const PasswordManagerScreen: React.FC<Props> = ({
         <TouchableOpacity
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}
           onPress={() => {
-            setGenerated(generateStrongPassword({ length: genLen, upper: genUpper, lower: genLower, digits: genDigits, symbols: genSymbols }));
-            setShowGen(true);
+            if (regenerate()) setShowGen(true);
           }}
         >
           <Ionicons name="key-outline" size={16} color={CryptafColors.gold} />
@@ -232,13 +225,14 @@ export const PasswordManagerScreen: React.FC<Props> = ({
             ))}
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
               <TouchableOpacity
-                onPress={() => setGenerated(generateStrongPassword({ length: genLen, upper: genUpper, lower: genLower, digits: genDigits, symbols: genSymbols }))}
+                onPress={regenerate}
                 style={{ flex: 1, borderWidth: 1, borderColor: CryptafColors.goldBorder, borderRadius: 10, padding: 12, alignItems: 'center' }}
               >
                 <Text style={{ color: CryptafColors.gold, fontFamily: CryptafFonts.bold, fontSize: 13 }}>Regenerate</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
+                  if (!generated) return;
                   setPassword(generated);
                   setShowGen(false);
                 }}

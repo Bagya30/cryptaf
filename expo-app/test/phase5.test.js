@@ -186,6 +186,14 @@ async function run() {
   };
   await assert.rejects(() => restoreEncryptedBackup(tamperedBackup, 'BackupStrongPass!'));
 
+  const { generateStrongPassword } = require('../.test-dist/services/passwordGenerator');
+  const digits = { length: 3, upper: false, lower: false, digits: true, symbols: false };
+  const batches = [Uint8Array.of(255, 11, 10), Uint8Array.of(29)];
+  assert.equal(generateStrongPassword(digits, () => batches.shift()), '109');
+  assert.match(generateStrongPassword({ ...digits, length: 32 }), /^[0-9]{32}$/);
+  assert.throws(() => generateStrongPassword(digits, () => { throw Error('Secure RNG unavailable'); }),
+    /Secure RNG unavailable/);
+
   // 4. CloudinaryStorageAdapter upload/download (mocked fetch, no API secret)
   let capturedUrl = '';
   let capturedPublicId = '';

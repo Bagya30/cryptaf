@@ -1,3 +1,4 @@
+import { secureRandomBytes } from './secureRandom';
 import { cbc, gcm } from '@noble/ciphers/aes.js';
 import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -53,15 +54,6 @@ export class GCMEnvelope {
   }
 }
 
-function getRandomBytes(length: number): Uint8Array {
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    const out = new Uint8Array(length);
-    globalThis.crypto.getRandomValues(out);
-    return out;
-  }
-  throw new Error('Cryptographically secure random generator unavailable.');
-}
-
 const B64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -101,7 +93,7 @@ const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 export class CryptoService {
-  constructor(private readonly secureRandomBytes = getRandomBytes) {}
+  constructor(private readonly randomBytes = secureRandomBytes) {}
 
   /**
    * Matches Flutter CryptoService.deriveKey: PBKDF2-HMAC-SHA256, 10,000 iterations,
@@ -146,7 +138,7 @@ export class CryptoService {
     if (key.length !== 32) {
       throw new Error('AES-256 key must be 32 bytes.');
     }
-    const iv = ivBase64 ? base64ToBytes(ivBase64) : this.secureRandomBytes(16);
+    const iv = ivBase64 ? base64ToBytes(ivBase64) : this.randomBytes(16);
     if (iv.length !== 16) {
       throw new Error('AES-CBC IV must be 16 bytes.');
     }
@@ -187,7 +179,7 @@ export class CryptoService {
     if (key.length !== 32) {
       throw new Error('AES-256-GCM key must be 32 bytes.');
     }
-    const iv = ivBase64 ? base64ToBytes(ivBase64) : this.secureRandomBytes(12);
+    const iv = ivBase64 ? base64ToBytes(ivBase64) : this.randomBytes(12);
     if (iv.length !== 12) {
       throw new Error('AES-GCM nonce must be 12 bytes.');
     }
@@ -226,17 +218,17 @@ export class CryptoService {
   }
 
   generateDEK(): string {
-    return bytesToBase64(this.secureRandomBytes(32));
+    return bytesToBase64(this.randomBytes(32));
   }
 
   generateSalt(): string {
-    return bytesToBase64(this.secureRandomBytes(16));
+    return bytesToBase64(this.randomBytes(16));
   }
 
   generateOfflineNomineeKey(): string {
     const chars =
       'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#%^&*';
-    const bytes = this.secureRandomBytes(12);
+    const bytes = this.randomBytes(12);
     let out = '';
     for (let i = 0; i < 12; i++) {
       out += chars[bytes[i] % chars.length];
