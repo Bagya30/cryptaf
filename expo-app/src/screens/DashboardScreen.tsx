@@ -185,6 +185,7 @@ export const DashboardScreen: React.FC<Props> = ({
     | 'search'
     | 'trash'
     | 'wizard'
+    | 'wizardUpload'
     | 'keyGate'
     | 'fileKeyGate'
     | 'addNominee'
@@ -203,6 +204,11 @@ export const DashboardScreen: React.FC<Props> = ({
     | 'notifications'
     | 'legal'
   >(null);
+  const [wizardDestination, setWizardDestination] = useState<null | "wizardUpload" | "addNominee" | "securitySettings" | "notes">(null);
+  const finishWizardDestination = () => {
+    setSubScreen(wizardDestination ? 'wizard' : null);
+    setWizardDestination(null);
+  };
   const [legalTopic, setLegalTopic] = useState<LegalTopic>('info');
   const [selectedFile, setSelectedFile] = useState<VaultFileRecord | null>(null);
 
@@ -327,7 +333,7 @@ export const DashboardScreen: React.FC<Props> = ({
 
   if (subScreen === 'keyGate' || subScreen === 'fileKeyGate') {
     const openingFile = subScreen === 'fileKeyGate';
-    const returnScreen = openingFile ? 'view' : null;
+    const returnScreen = openingFile ? 'view' : wizardDestination;
     if (openingFile && keyBundleStatus.state === 'absent') {
       return (
         <SafeAreaView style={styles.pendingTabWrap}>
@@ -416,15 +422,27 @@ export const DashboardScreen: React.FC<Props> = ({
     return <TrashScreen uid={uid} onBack={() => setSubScreen(null)} />;
   }
   const boundNominees = nominees.filter(hasCanonicalNomineeBinding).length;
+  if (subScreen === 'wizardUpload') {
+    return (
+      <SafeAreaView style={{ flex: 1 }}>
+        <GradientButton text="Back" onPressed={finishWizardDestination} />
+        <FileUploadScreen
+          uid={uid}
+          ownerRootDEKBase64={ownerRootDEK}
+          onRequireKeyUnlock={() => setSubScreen('keyGate')}
+          onUploadComplete={finishWizardDestination}
+        />
+      </SafeAreaView>
+    );
+  }
   if (subScreen === 'wizard') {
     return (
       <SetupWizardScreen
         uid={uid}
-        pinConfigured={pinConfigured}
-        onUploadFile={() => setSubScreen('files')}
-        onAddNominee={() => setSubScreen('addNominee')}
-        onOpenSecurity={() => setSubScreen('securitySettings')}
-        onWriteNote={() => setSubScreen('notes')}
+        onUploadFile={() => { setWizardDestination('wizardUpload'); setSubScreen('wizardUpload'); }}
+        onAddNominee={() => { setWizardDestination('addNominee'); setSubScreen('addNominee'); }}
+        onOpenSecurity={() => { setWizardDestination('securitySettings'); setSubScreen('securitySettings'); }}
+        onWriteNote={() => { setWizardDestination('notes'); setSubScreen('notes'); }}
         onBack={() => setSubScreen(null)}
       />
     );
@@ -433,8 +451,8 @@ export const DashboardScreen: React.FC<Props> = ({
     return (
       <AddNomineeScreen
         uid={uid}
-        onAdded={() => setSubScreen(null)}
-        onBack={() => setSubScreen(null)}
+        onAdded={finishWizardDestination}
+        onBack={finishWizardDestination}
       />
     );
   }
@@ -457,7 +475,7 @@ export const DashboardScreen: React.FC<Props> = ({
         uid={uid}
         ownerRootDEKBase64={ownerRootDEK}
         onRequireKeyUnlock={() => setSubScreen('keyGate')}
-        onBack={() => setSubScreen(null)}
+        onBack={finishWizardDestination}
       />
     );
   }
@@ -489,7 +507,7 @@ export const DashboardScreen: React.FC<Props> = ({
         uid={uid}
         keyBundle={keyBundle}
         onBundleUpdated={(bundle) => setKeyBundleStatus({ state: 'ready', bundle })}
-        onBack={() => setSubScreen(null)}
+        onBack={finishWizardDestination}
       />
     );
   }
@@ -584,8 +602,10 @@ export const DashboardScreen: React.FC<Props> = ({
       <SafeAreaView style={styles.container}>
         {/* Original Flutter AppBar */}
         <View style={styles.appBar}>
-          <View style={styles.appBarLeftSpacer} />
           <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            ellipsizeMode="tail"
             style={[
               styles.appBarTitle,
               activeTab === 'vault' && { color: CryptafColors.gold },
@@ -596,12 +616,14 @@ export const DashboardScreen: React.FC<Props> = ({
           <View style={styles.appBarActions}>
             <TouchableOpacity
               style={styles.iconAction}
+              accessibilityRole="button" accessibilityLabel="Search"
               onPress={() => setSubScreen('search')}
             >
               <Ionicons name="search" size={22} color={CryptafColors.textSecondary} />
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.iconAction}
+              accessibilityRole="button" accessibilityLabel="Notifications"
               onPress={() => setSubScreen('notifications')}
             >
               <Ionicons
@@ -617,7 +639,7 @@ export const DashboardScreen: React.FC<Props> = ({
                 </View>
               ) : null}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.iconAction} onPress={confirmSignOut}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Sign out" style={styles.iconAction} onPress={confirmSignOut}>
               <MaterialIcons
                 name="logout"
                 size={22}
@@ -627,7 +649,7 @@ export const DashboardScreen: React.FC<Props> = ({
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent}>
           {activeTab === 'vault' ? (
             <>
               {/* 1. Setup Wizard Progress Card (auto-hides at 100%) */}
@@ -1061,25 +1083,27 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     backgroundColor: 'rgba(10, 10, 10, 0.72)',
   },
-  appBarLeftSpacer: {
-    width: 84,
-  },
   appBarTitle: {
     color: CryptafColors.white,
     fontFamily: CryptafFonts.bold,
     fontSize: 20,
     letterSpacing: 0.4,
-    textAlign: 'center',
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   appBarActions: {
-    width: 84,
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 10,
+    gap: 2,
   },
   iconAction: {
-    padding: 4,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statusStrip: {
     backgroundColor: 'rgba(201, 168, 76, 0.1)',
@@ -1374,8 +1398,8 @@ const styles = StyleSheet.create({
   },
   unreadBadge: {
     position: 'absolute',
-    top: -1,
-    right: -2,
+    top: 2,
+    right: 1,
     minWidth: 15,
     height: 15,
     borderRadius: 8,

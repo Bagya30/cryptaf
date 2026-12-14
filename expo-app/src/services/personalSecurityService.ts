@@ -3,9 +3,11 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   runTransaction,
@@ -271,62 +273,44 @@ export async function saveDigitalWill(
   return { content: next, revision: { canonical: willRecordRevision(record), legacy: loaded.revision.legacy } };
 }
 
-// --- Setup Progress (shared with Flutter users/{uid}/publicMeta/info.setupProgress) ---
+// The deployed Web wizard uses the owner profile's sticky milestones.
 export interface SetupProgressMap {
   uploadFirstFile: boolean;
   addNominee: boolean;
   enable2FA: boolean;
-  setVaultPin: boolean;
   writeSecureNote: boolean;
 }
 
-export async function fetchAndSyncSetupProgress(
-  uid: string,
-  pinConfigured: boolean
-): Promise<SetupProgressMap> {
-  const { db } = getFirebaseServices();
-  if (!db) {
-    return {
-      uploadFirstFile: false,
-      addNominee: false,
-      enable2FA: false,
-      setVaultPin: pinConfigured,
-      writeSecureNote: false,
-    };
-  }
+export async function fetchAndSyncSetupProgress(uid: string): Promise<SetupProgressMap> {
+  const { db, auth } = getFirebaseServices();
+  const user = auth?.currentUser;
+  if (!db || user?.uid !== uid) throw new Error('Sign in to check setup progress.');
 
-  const infoRef = doc(db, 'users', uid, 'publicMeta', 'info');
-  const userRef = doc(db, 'users', uid);
-
-  const [infoSnap, userSnap, filesSnap, nomineesSnap, notesSnap] = await Promise.all([
-    getDoc(infoRef),
-    getDoc(userRef),
-    getDocs(collection(db, 'users', uid, 'files')),
-    getDocs(collection(db, 'users', uid, 'nominees')),
-    getDocs(collection(db, 'users', uid, 'notes')),
+  const profile = doc(db, 'users', uid);
+  const data = (await getDocFromServer(profile)).data();
+  const stored = data?.setupProgress as Partial<SetupProgressMap> | undefined;
+  const [hasFile, hasNominee, hasNote] = await Promise.all([
+    stored?.uploadFirstFile === true || getDocsFromServer(collection(profile, 'files'))
+      .then(snap => snap.docs.some(file => file.data().deleted !== true)),
+    stored?.addNominee === true || getDocsFromServer(query(collection(profile, 'nominees'), limit(1)))
+      .then(snap => !snap.empty),
+    stored?.writeSecureNote === true || getDocsFromServer(query(collection(profile, 'notes'), limit(1)))
+      .then(snap => !snap.empty),
   ]);
-
-  const stored = (infoSnap.data()?.setupProgress ?? {}) as Partial<SetupProgressMap>;
-  const twoFactorEnabled = userSnap.data()?.twoFactorEnabled === true;
+  if (auth?.currentUser !== user) throw new Error('The signed-in account changed.');
 
   const progress: SetupProgressMap = {
-    uploadFirstFile: stored.uploadFirstFile === true || !filesSnap.empty,
-    addNominee: stored.addNominee === true || !nomineesSnap.empty,
-    enable2FA: stored.enable2FA === true || twoFactorEnabled,
-    setVaultPin: stored.setVaultPin === true || pinConfigured,
-    writeSecureNote: stored.writeSecureNote === true || !notesSnap.empty,
+    uploadFirstFile: hasFile,
+    addNominee: hasNominee,
+    enable2FA: stored?.enable2FA === true || data?.twoFactorEnabled === true,
+    writeSecureNote: hasNote,
   };
-
-  if (
-    stored.uploadFirstFile !== progress.uploadFirstFile ||
-    stored.addNominee !== progress.addNominee ||
-    stored.enable2FA !== progress.enable2FA ||
-    stored.setVaultPin !== progress.setVaultPin ||
-    stored.writeSecureNote !== progress.writeSecureNote
-  ) {
-    await setDoc(infoRef, { setupProgress: progress }, { merge: true }).catch(() => {});
+  const confirmed = Object.fromEntries(
+    Object.entries(progress).filter(([key, done]) => done && stored?.[key as keyof SetupProgressMap] !== true)
+  );
+  if (Object.keys(confirmed).length > 0) {
+    await setDoc(profile, { setupProgress: confirmed }, { merge: true });
   }
-
   return progress;
 }
 

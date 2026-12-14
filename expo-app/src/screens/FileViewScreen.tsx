@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,9 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { IS_ACADEMIC_REVIEW } from '../config/firebase';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
-import { GradientButton } from '../components/GradientButton';
 import { CryptoService, bytesToBase64 } from '../services/cryptoService';
 import { shareDecryptedFile } from '../services/decryptedFileExport';
 import { getActiveStorageAdapter } from '../services/cloudinaryService';
@@ -22,8 +23,11 @@ import {
   decryptVaultFileForOwner,
   fetchActiveVaultFile,
   ownerFileEncryption,
+  updateVaultFileDetails,
+  softDeleteVaultFile,
+  FileDetailsChange,
 } from '../services/vaultService';
-import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
+import { CryptafCategories, CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   uid: string;
@@ -34,6 +38,7 @@ interface Props {
 }
 
 const crypto = new CryptoService();
+const showBenchmark = __DEV__ && process.env.EXPO_PUBLIC_ENABLE_CRYPTO_BENCHMARK === 'true';
 
 function detectMimeType(fileName: string, fileType?: string): string {
   if (fileType && fileType.includes('/')) return fileType;
@@ -51,11 +56,15 @@ function detectMimeType(fileName: string, fileType?: string): string {
 
 export const FileViewScreen: React.FC<Props> = ({
   uid,
-  file,
+  file: initialFile,
   ownerRootDEKBase64,
   onRequireKeyUnlock,
   onBack,
 }) => {
+  const [file, setFile] = useState(initialFile);
+  const [dialog, setDialog] = useState<'rename' | 'move' | null>(null);
+  const [newName, setNewName] = useState('');
+  const [changing, setChanging] = useState(false);
   const [legacyVaultPassword, setLegacyVaultPassword] = useState('');
   const [decryptedBytes, setDecryptedBytes] = useState<Uint8Array | null>(null);
   const [decryptedText, setDecryptedText] = useState<string | null>(null);
@@ -88,8 +97,8 @@ export const FileViewScreen: React.FC<Props> = ({
   } catch {
     // Invalid metadata can be reported after reloading the document.
   }
-  const requiresLegacyPassword = encryption === 'legacyGcm' || encryption === 'legacyPasswordCbc';
-  const cipherLabel = encryption === 'v2' || encryption === 'legacyGcm' ? 'AES-256-GCM' :
+  const requiresLegacyPassword = encryption === 'passwordV2' || encryption === 'legacyGcm' || encryption === 'legacyPasswordCbc';
+  const cipherLabel = encryption === 'v2' || encryption === 'passwordV2' || encryption === 'legacyGcm' ? 'AES-256-GCM' :
     encryption === 'plaintext' ? 'Unencrypted' : encryption ? 'Legacy CBC' : 'Unavailable';
   const mime = detectMimeType(file.fileName, file.fileType);
   const isImage = mime.startsWith('image/');
@@ -97,7 +106,7 @@ export const FileViewScreen: React.FC<Props> = ({
     mime.startsWith('text/') || mime === 'application/json';
 
   const handleDecrypt = async () => {
-    if (busy || sharing.current) return;
+    if (busy || changing || sharing.current) return;
     setBusy(true);
     setError('');
     setPreviewBytes(null);
@@ -167,6 +176,42 @@ export const FileViewScreen: React.FC<Props> = ({
     );
   };
 
+  const brokerManaged = !!file.brokerAssetId || file.downloadUrl.startsWith('cryptaf-asset:');
+  const canDelete = !brokerManaged || !IS_ACADEMIC_REVIEW;
+  const actionsBusy = busy || changing;
+
+  const changeDetails = async (change: FileDetailsChange) => {
+    if (actionsBusy) return;
+    setChanging(true);
+    try {
+      const updated = await updateVaultFileDetails(uid, file.id, change);
+      if (mounted.current) {
+        setFile(updated);
+        setDialog(null);
+      }
+    } catch (err) {
+      if (mounted.current) Alert.alert('File update failed', err instanceof Error ? err.message : 'Try again.');
+    } finally {
+      if (mounted.current) setChanging(false);
+    }
+  };
+
+  const confirmDelete = () => Alert.alert('Delete File', 'Move this file to Trash?', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Delete', style: 'destructive', onPress: async () => {
+      if (actionsBusy || sharing.current) return;
+      setChanging(true);
+      try {
+        await softDeleteVaultFile(uid, file.id, true);
+        if (mounted.current) onBack();
+      } catch (err) {
+        if (mounted.current) Alert.alert('Could not move file to Trash', err instanceof Error ? err.message : 'Try again.');
+      } finally {
+        if (mounted.current) setChanging(false);
+      }
+    } },
+  ]);
+
   const handleHermesBenchmark = async () => {
     const t0 = Date.now();
     await crypto.deriveKeyV2('HermesBenchPass!', 'HermesSalt');
@@ -211,9 +256,12 @@ export const FileViewScreen: React.FC<Props> = ({
           </Text>
 
           {requiresLegacyPassword ? (
-            <TextInput
-              accessibilityLabel="Original file password"
-              placeholder="Original file password"
+            <View style={styles.passwordSection}>
+              <Text style={styles.previewTitle}>Vault Decryption Password</Text>
+              <Text style={styles.metaLine}>Enter your vault password to decrypt this file locally.</Text>
+              <TextInput
+              accessibilityLabel="Vault Decryption Password"
+              placeholder="Enter your vault password"
               placeholderTextColor={CryptafColors.textSecondary}
               secureTextEntry
               autoCapitalize="none"
@@ -222,16 +270,35 @@ export const FileViewScreen: React.FC<Props> = ({
               style={styles.passwordInput}
               value={legacyVaultPassword}
               onChangeText={setLegacyVaultPassword}
-            />
+              />
+            </View>
           ) : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
           <View style={{ height: 14 }} />
-          <GradientButton
-            text={encryption === 'plaintext' ? 'View File' : 'Decrypt & View File'}
-            isLoading={busy}
-            onPressed={handleDecrypt}
-          />
+          <TouchableOpacity style={styles.decryptButton} disabled={actionsBusy} onPress={handleDecrypt}>
+            <Text style={styles.decryptLabel}>
+              {busy ? 'Opening…' : encryption === 'plaintext' ? 'View File' : 'Decrypt & View'}
+            </Text>
+          </TouchableOpacity>
+        </GlassContainer>
+
+        <GlassContainer style={{ marginBottom: 16 }}>
+          <View style={styles.actions}>
+            <TouchableOpacity disabled={actionsBusy || brokerManaged} onPress={() => { setNewName(file.fileName); setDialog('rename'); }}>
+              <Text style={styles.actionLabel}>Rename</Text>
+            </TouchableOpacity>
+            <TouchableOpacity disabled={actionsBusy || brokerManaged} onPress={() => setDialog('move')}>
+              <Text style={styles.actionLabel}>Move</Text>
+            </TouchableOpacity>
+            <TouchableOpacity disabled={actionsBusy || !canDelete} onPress={confirmDelete}>
+              <Text style={[styles.actionLabel, { color: CryptafColors.danger }]}>Delete</Text>
+            </TouchableOpacity>
+            <TouchableOpacity disabled={actionsBusy || brokerManaged} onPress={() => void changeDetails({ kind: 'favorite' })}>
+              <Text style={styles.actionLabel}>{file.favorite ? 'Remove Favourite' : 'Favourite'}</Text>
+            </TouchableOpacity>
+          </View>
+          {brokerManaged ? <Text style={styles.metaLine}>This broker does not support Rename, Move or Favourite for this file. {!canDelete ? 'Delete is also unavailable in review mode.' : null}</Text> : null}
         </GlassContainer>
 
         {decryptedBytes !== null ? (
@@ -259,7 +326,7 @@ export const FileViewScreen: React.FC<Props> = ({
           </GlassContainer>
         ) : null}
 
-        <GlassContainer>
+        {showBenchmark ? <GlassContainer>
           <Text style={styles.previewTitle}>On-Device Hermes Benchmark</Text>
           <TouchableOpacity
             style={styles.benchBtn}
@@ -270,8 +337,30 @@ export const FileViewScreen: React.FC<Props> = ({
           {benchResult ? (
             <Text style={styles.benchResult}>{benchResult}</Text>
           ) : null}
-        </GlassContainer>
+        </GlassContainer> : null}
       </ScrollView>
+      <Modal visible={dialog !== null} transparent animationType="fade" onRequestClose={() => { if (!changing) setDialog(null); }}>
+        <View style={styles.dialogBackdrop}>
+          <GlassContainer>
+            <Text style={styles.previewTitle}>{dialog === 'rename' ? 'Rename File' : 'Move File'}</Text>
+            {dialog === 'rename' ? (
+              <>
+                <TextInput accessibilityLabel="New file name" style={styles.passwordInput} value={newName} onChangeText={setNewName} maxLength={255} />
+                <TouchableOpacity disabled={changing || !newName.trim()} onPress={() => void changeDetails({ kind: 'rename', name: newName })}>
+                  <Text style={styles.actionLabel}>Save</Text>
+                </TouchableOpacity>
+              </>
+            ) : CryptafCategories.map(category => (
+              <TouchableOpacity disabled={changing || category === file.category} key={category} onPress={() => void changeDetails({ kind: 'move', category })}>
+                <Text style={styles.actionLabel}>{category}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity disabled={changing} onPress={() => setDialog(null)}>
+              <Text style={styles.actionLabel}>Cancel</Text>
+            </TouchableOpacity>
+          </GlassContainer>
+        </View>
+      </Modal>
     </SafeAreaView>
     </AnimatedBackground>
   );
@@ -300,6 +389,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginBottom: 6,
   },
+  passwordSection: { marginTop: 14, borderWidth: 1, borderColor: CryptafColors.borderSubtle, borderRadius: 12, padding: 12 },
+  decryptButton: { backgroundColor: CryptafColors.cyan, borderRadius: 12, padding: 13, alignItems: 'center' },
+  decryptLabel: { color: CryptafColors.background, fontFamily: CryptafFonts.bold },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  actionLabel: { color: CryptafColors.gold, fontFamily: CryptafFonts.semiBold, paddingVertical: 8 },
+  dialogBackdrop: { flex: 1, justifyContent: 'center', padding: 22, backgroundColor: 'rgba(0,0,0,0.75)' },
   passwordInput: {
     color: CryptafColors.white,
     borderColor: CryptafColors.borderSubtle,

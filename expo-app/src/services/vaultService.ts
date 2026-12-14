@@ -1,3 +1,4 @@
+import { UploadFailure } from './uploadFailure';
 declare var require: (id: string) => any;
 
 import {
@@ -29,8 +30,10 @@ export interface StorageAdapter {
   uploadEncryptedBytes(
     fileId: string,
     encryptedBytes: Uint8Array,
-    fileName: string
+    fileName: string,
+    ownerKeyMode?: 'password-v1',
   ): Promise<StorageUploadResult>;
+  supportsPasswordUploads?: boolean;
   downloadEncryptedBytes(downloadUrl: string): Promise<Uint8Array>;
   deleteOrphanedBlob?(publicId: string): Promise<void>;
   commitEncryptedRecord?(uid: string, id: string, record: Record<string, unknown>): Promise<string>;
@@ -135,11 +138,15 @@ export interface VaultFileRecord {
   salt?: string;
   ownerWrappedDEK?: string | LegacyFileEnvelope;
   ownerWrapIv?: string;
+  ownerKeyMode?: 'password-v1';
+  ownerPasswordSalt?: string;
   nomineeWrappedDEK?: string | LegacyFileEnvelope;
   nomineeWrapIv?: string;
   nomineeSalt?: string;
   isInheritable: boolean;
   deleted?: boolean;
+  favorite?: boolean;
+  brokerAssetId?: string;
 }
 
 export interface BatchUploadItem {
@@ -153,6 +160,7 @@ export interface BatchUploadOutcome {
   succeededIds: string[];
   definiteFailedIds: string[];
   uncertainIds: string[];
+  failures: { itemNumber: number; message: string }[];
 }
 
 const crypto = new CryptoService();
@@ -161,7 +169,8 @@ export async function prepareAndUploadEncryptedFile(params: {
   uid: string;
   item: BatchUploadItem;
   category: CryptafCategory;
-  ownerRootDEKBase64: string;
+  ownerRootDEKBase64?: string;
+  uploadPassword?: string;
   isInheritable: boolean;
   nomineeOfflineKey?: string;
   storage: StorageAdapter;
@@ -172,13 +181,17 @@ export async function prepareAndUploadEncryptedFile(params: {
     item,
     category,
     ownerRootDEKBase64,
+    uploadPassword,
     isInheritable,
     nomineeOfflineKey,
     storage,
     writeRecord,
   } = params;
 
-  if (!ownerRootDEKBase64) {
+  if (uploadPassword !== undefined && (!storage.supportsPasswordUploads || uploadPassword.length < 12 || uploadPassword.length > 256 || !uploadPassword.trim())) {
+    throw new UploadFailure('Password protection', 'Use a supported broker and a password of 12–256 characters.');
+  }
+  if (uploadPassword === undefined && !ownerRootDEKBase64) {
     throw new Error('Vault key must be unlocked before uploading encrypted files.');
   }
   if (isInheritable && (!nomineeOfflineKey || /\s/.test(nomineeOfflineKey) ||
@@ -193,9 +206,12 @@ export async function prepareAndUploadEncryptedFile(params: {
   const fileDEKBytes = base64ToBytes(fileDEK);
   const fileEnv = crypto.encryptFileGCM(item.bytes, fileDEK);
 
-  // 2. Wrap DEK for owner using ownerRootDEK
-  const ownerRoot = bytesToBase64(decodeFileBase64(ownerRootDEKBase64, 32));
-  const ownerWrapEnv = crypto.encryptFileGCM(fileDEKBytes, ownerRoot);
+  // Keep password-protected files independent of the account's root key.
+  const ownerPasswordSalt = uploadPassword === undefined ? undefined : crypto.generateSalt();
+  const ownerWrappingKey = ownerPasswordSalt === undefined
+    ? bytesToBase64(decodeFileBase64(ownerRootDEKBase64, 32))
+    : await crypto.deriveKeyV2(uploadPassword!, ownerPasswordSalt, 600_000);
+  const ownerWrapEnv = crypto.encryptFileGCM(fileDEKBytes, ownerWrappingKey);
 
   // 3. Optionally wrap DEK for nominee using PBKDF2 v2 + AES-GCM
   let nomineeWrappedDEK: string | undefined;
@@ -218,7 +234,8 @@ export async function prepareAndUploadEncryptedFile(params: {
   const uploaded = await storage.uploadEncryptedBytes(
     item.localId,
     fileEnv.ciphertext,
-    item.fileName
+    item.fileName,
+    ownerPasswordSalt === undefined ? undefined : 'password-v1',
   );
 
   // 5. Commit Firestore metadata (distinguish definite rejection vs uncertain timeout)
@@ -235,6 +252,7 @@ export async function prepareAndUploadEncryptedFile(params: {
     iv: fileEnv.ivBase64,
     ownerWrappedDEK: bytesToBase64(ownerWrapEnv.ciphertext),
     ownerWrapIv: ownerWrapEnv.ivBase64,
+    ...(ownerPasswordSalt === undefined ? {} : { ownerKeyMode: 'password-v1', ownerPasswordSalt }),
     ...(isInheritable
       ? {
           nomineeWrappedDEK,
@@ -269,9 +287,10 @@ export async function prepareAndUploadEncryptedFile(params: {
     if (isDefiniteRejection && storage.deleteOrphanedBlob) {
       await storage.deleteOrphanedBlob(uploaded.publicId);
     }
-    const tagged = new Error(err?.message || 'Firestore record write failed.');
-    (tagged as any).isUncertain = !isDefiniteRejection;
-    throw tagged;
+    if (err instanceof UploadFailure) throw err;
+    throw new UploadFailure('Firestore finalization',
+      isDefiniteRejection ? 'The metadata write was rejected.' : 'The metadata write could not be confirmed.',
+      undefined, !isDefiniteRejection);
   }
 }
 
@@ -279,8 +298,10 @@ export async function executeBatchEncryptedUpload(params: {
   uid: string;
   items: BatchUploadItem[];
   alreadySucceededIds: Set<string>;
+  alreadyUncertainIds?: Set<string>;
   category: CryptafCategory;
-  ownerRootDEKBase64: string;
+  ownerRootDEKBase64?: string;
+  uploadPassword?: string;
   isInheritable: boolean;
   nomineeOfflineKey?: string;
   storage: StorageAdapter;
@@ -289,8 +310,13 @@ export async function executeBatchEncryptedUpload(params: {
   const succeededIds: string[] = [];
   const definiteFailedIds: string[] = [];
   const uncertainIds: string[] = [];
+  const failures: BatchUploadOutcome['failures'] = [];
 
-  for (const item of params.items) {
+  for (const [index, item] of params.items.entries()) {
+    if (params.alreadyUncertainIds?.has(item.localId)) {
+      uncertainIds.push(item.localId);
+      continue;
+    }
     if (params.alreadySucceededIds.has(item.localId)) {
       succeededIds.push(item.localId);
       continue;
@@ -301,6 +327,7 @@ export async function executeBatchEncryptedUpload(params: {
         item,
         category: params.category,
         ownerRootDEKBase64: params.ownerRootDEKBase64,
+        uploadPassword: params.uploadPassword,
         isInheritable: params.isInheritable,
         nomineeOfflineKey: params.nomineeOfflineKey,
         storage: params.storage,
@@ -308,6 +335,8 @@ export async function executeBatchEncryptedUpload(params: {
       });
       succeededIds.push(item.localId);
     } catch (err: any) {
+      const message = err instanceof UploadFailure ? err.message : 'Upload preparation failed. Check that the vault is unlocked and try again.';
+      failures.push({ itemNumber: index + 1, message });
       if (err?.isUncertain) {
         uncertainIds.push(item.localId);
       } else {
@@ -316,18 +345,25 @@ export async function executeBatchEncryptedUpload(params: {
     }
   }
 
-  return { succeededIds, definiteFailedIds, uncertainIds };
+  return { succeededIds, definiteFailedIds, uncertainIds, failures };
 }
 
 type OwnerEncryptionMetadata = Pick<VaultFileRecord,
   'isEncrypted' | 'encrypted' | 'encryptionVersion' | 'iv' | 'salt' |
   'ownerWrappedDEK' | 'ownerWrapIv' | 'isInheritable' | 'nomineeWrappedDEK' |
-  'nomineeWrapIv' | 'nomineeSalt'>;
+  'nomineeWrapIv' | 'nomineeSalt' | 'ownerKeyMode' | 'ownerPasswordSalt'>;
 
 export function ownerFileEncryption(record: OwnerEncryptionMetadata) {
   const { encryptionVersion: version, encrypted, isEncrypted, ownerWrappedDEK } = record;
   if (encrypted !== undefined && isEncrypted !== undefined && encrypted !== isEncrypted) {
     throw new Error('Conflicting file encryption markers.');
+  }
+  if (record.ownerKeyMode !== undefined || record.ownerPasswordSalt !== undefined) {
+    if (version !== 2 || isEncrypted !== true || record.ownerKeyMode !== 'password-v1') {
+      throw new Error('Unsupported password encryption metadata.');
+    }
+    decodeFileBase64(record.ownerPasswordSalt, 16);
+    return 'passwordV2';
   }
   if (version === 2 && isEncrypted === true) return 'v2';
   if (version !== undefined && version !== 1) {
@@ -370,9 +406,9 @@ export async function decryptVaultFileForOwner(params: {
   const mode = ownerFileEncryption(record);
   let fileDEK: string;
   let iv = record.iv;
-  if (mode === 'v2' || mode === 'legacyGcm') {
+  if (mode === 'v2' || mode === 'passwordV2' || mode === 'legacyGcm') {
     if (mode === 'v2' && !ownerRootDEKBase64) throw new Error('Unlock your vault to open this file.');
-    if (mode === 'legacyGcm' && !legacyVaultPassword) throw new Error('Enter the password originally used for this file.');
+    if ((mode === 'legacyGcm' || mode === 'passwordV2') && !legacyVaultPassword) throw new Error('Enter the password originally used for this file.');
     decodeFileBase64(iv, 12);
     let wrapped = record.ownerWrappedDEK;
     let wrapIv = record.ownerWrapIv;
@@ -380,6 +416,7 @@ export async function decryptVaultFileForOwner(params: {
     if (mode === 'v2' && typeof wrapped === 'string' && wrapped.startsWith('{') && wrapIv === undefined) {
       wrapped = JSON.parse(wrapped) as LegacyFileEnvelope;
     }
+    if (mode === 'passwordV2' && typeof wrapped !== 'string') throw new Error('Malformed password envelope.');
     if (wrapped && typeof wrapped === 'object') {
       if (wrapIv !== undefined || (wrapped.v !== undefined && wrapped.v !== 1) ||
           (mode === 'legacyGcm' && wrapped.salt !== undefined && wrapped.salt !== record.salt)) {
@@ -389,12 +426,14 @@ export async function decryptVaultFileForOwner(params: {
       wrapped = wrapped.ciphertext;
     }
     decodeFileBase64(wrapIv, 12);
-    const wrapperBytes = decodeFileBase64(wrapped, mode === 'v2' ? 48 : 60);
+    const wrapperBytes = decodeFileBase64(wrapped, mode === 'legacyGcm' ? 60 : 48);
     const wrappingKey = mode === 'v2'
       ? bytesToBase64(decodeFileBase64(ownerRootDEKBase64, 32))
-      : crypto.deriveKey(legacyVaultPassword!, record.salt!);
+      : mode === 'passwordV2'
+        ? await crypto.deriveKeyV2(legacyVaultPassword!, record.ownerPasswordSalt!, 600_000)
+        : crypto.deriveKey(legacyVaultPassword!, record.salt!);
     const opened = crypto.decryptFileGCM(wrapperBytes, wrappingKey, wrapIv!);
-    fileDEK = mode === 'v2' ? bytesToBase64(opened) : new TextDecoder('utf-8', { fatal: true }).decode(opened);
+    fileDEK = mode !== 'legacyGcm' ? bytesToBase64(opened) : new TextDecoder('utf-8', { fatal: true }).decode(opened);
     decodeFileBase64(fileDEK, 32);
     return crypto.decryptFileGCM(await storage.downloadEncryptedBytes(record.downloadUrl), fileDEK, iv!);
   }
@@ -482,6 +521,40 @@ export async function fetchActiveVaultFile(uid: string, id: string): Promise<Vau
   if (auth.currentUser?.uid !== uid) throw new Error('Vault session changed.');
   if (!data || data.deleted === true) throw new Error('File is no longer available in your vault.');
   return readFileRecord(id, data);
+}
+
+export type FileDetailsChange =
+  | { kind: 'rename'; name: string }
+  | { kind: 'move'; category: CryptafCategory }
+  | { kind: 'favorite' };
+
+export async function updateVaultFileDetails(
+  uid: string, id: string, change: FileDetailsChange,
+): Promise<VaultFileRecord> {
+  const { auth, db } = getFirebaseServices();
+  const user = auth?.currentUser;
+  if (!db || user?.uid !== uid) throw new Error('Vault session changed.');
+  const ref = doc(db, 'users', uid, 'files', id);
+  return runTransaction(db, async tx => {
+    const current = (await tx.get(ref)).data();
+    if (auth?.currentUser !== user) throw new Error('Vault session changed.');
+    if (!current || current.deleted === true) throw new Error('File is no longer available.');
+    if ('brokerAssetId' in current || readFileRecord(id, current).downloadUrl.startsWith('cryptaf-asset:')) {
+      throw new Error('This file requires broker support for metadata changes.');
+    }
+    let patch: Record<string, string | boolean>;
+    if (change.kind === 'rename') {
+      const name = change.name.trim();
+      if (!name || name.length > 255 || /[\\/]/.test(name)) throw new Error('Enter a valid file name.');
+      patch = { name, fileName: name };
+    } else if (change.kind === 'move') {
+      patch = { category: change.category };
+    } else {
+      patch = { favorite: current.favorite !== true };
+    }
+    tx.update(ref, patch);
+    return readFileRecord(id, { ...current, ...patch });
+  });
 }
 
 export async function fetchUserVaultFiles(

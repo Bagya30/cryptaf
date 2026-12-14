@@ -20,7 +20,6 @@ import { CryptafColors, CryptafFonts } from '../theme/cryptafTheme';
 
 interface Props {
   uid: string;
-  pinConfigured: boolean;
   onUploadFile: () => void;
   onAddNominee: () => void;
   onOpenSecurity: () => void;
@@ -30,7 +29,6 @@ interface Props {
 
 export const SetupWizardScreen: React.FC<Props> = ({
   uid,
-  pinConfigured,
   onUploadFile,
   onAddNominee,
   onOpenSecurity,
@@ -38,23 +36,26 @@ export const SetupWizardScreen: React.FC<Props> = ({
   onBack,
 }) => {
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [progress, setProgress] = useState<SetupProgressMap>({
     uploadFirstFile: false,
     addNominee: false,
     enable2FA: false,
-    setVaultPin: pinConfigured,
     writeSecureNote: false,
   });
 
   const loadProgress = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
-      const next = await fetchAndSyncSetupProgress(uid, pinConfigured);
+      const next = await fetchAndSyncSetupProgress(uid);
       setProgress(next);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [uid, pinConfigured]);
+  }, [uid]);
 
   useEffect(() => {
     loadProgress();
@@ -86,14 +87,6 @@ export const SetupWizardScreen: React.FC<Props> = ({
       action: onOpenSecurity,
     },
     {
-      key: 'setVaultPin',
-      title: 'Set vault PIN',
-      subtitle: 'Create a fast 4-digit PIN for quick app unlocking.',
-      icon: 'keypad-outline' as const,
-      done: progress.setVaultPin,
-      action: onOpenSecurity,
-    },
-    {
       key: 'writeSecureNote',
       title: 'Write a secure note',
       subtitle: 'Encrypt private logins, recovery words, or secret keys.',
@@ -121,6 +114,8 @@ export const SetupWizardScreen: React.FC<Props> = ({
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
             <ActivityIndicator size="large" color={CryptafColors.gold} />
           </View>
+        ) : loadFailed ? (
+          <GradientButton text="Retry loading setup progress" onPressed={loadProgress} />
         ) : (
         <ScrollView contentContainerStyle={styles.content}>
           <GlassContainer style={styles.heroCard}>
@@ -148,14 +143,11 @@ export const SetupWizardScreen: React.FC<Props> = ({
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${pct}%` }]} />
             </View>
-            <Text style={styles.progressSub}>
-              {completedCount} of {steps.length} security steps completed
-            </Text>
           </GlassContainer>
 
-          {steps.map((s, idx) => (
+          {steps.map((s) => (
             <TouchableOpacity
-              key={idx}
+              key={s.key}
               disabled={!s.action}
               onPress={s.action}
               activeOpacity={0.75}

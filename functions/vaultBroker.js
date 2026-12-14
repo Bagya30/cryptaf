@@ -39,7 +39,15 @@ function canonicalMetadata(input, asset, assetId, uploadedAt) {
   };
   if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 0 ||
       input.sizeBytes + 16 !== asset.bytes) throw new VaultError(400, 'Invalid file size');
+  if (input.ownerKeyMode !== asset.ownerKeyMode ||
+      (input.ownerKeyMode === undefined && input.ownerPasswordSalt !== undefined) ||
+      (input.ownerKeyMode !== undefined && input.ownerKeyMode !== 'password-v1')) {
+    throw new VaultError(400, 'Invalid encryption envelope');
+  }
   return {
+    ...(input.ownerKeyMode === 'password-v1' ? {
+      ownerKeyMode: input.ownerKeyMode, ownerPasswordSalt: envelope('ownerPasswordSalt', 16),
+    } : {}),
     fileName: text('fileName', 255), fileType: text('fileType', 127),
     category: text('category', 80), sizeBytes: input.sizeBytes,
     downloadUrl: 'cryptaf-asset:' + asset.id, brokerAssetId: assetId,
@@ -57,7 +65,7 @@ function canonicalMetadata(input, asset, assetId, uploadedAt) {
 
 function confirmReplay(record, request, asset) {
   const expected = canonicalMetadata(request, asset, asset.assetId, record.uploadedAt);
-  if (Object.keys(expected).some(key => key !== 'uploadedAt' && expected[key] !== record[key])) {
+  if (record.ownerKeyMode !== expected.ownerKeyMode || Object.keys(expected).some(key => key !== 'uploadedAt' && expected[key] !== record[key])) {
     throw new VaultError(409, 'Finalized file metadata differs');
   }
 }
@@ -147,20 +155,25 @@ function createVaultBroker({ db, signing, provider, now = Date.now }) {
       });
     }
 
+    if (action === 'password-upload-capability') return { ownerKeyMode: 'password-v1' };
+
     if (action === 'begin') {
-      const { bytes } = body;
+      const { bytes, ownerKeyMode } = body;
+      if (ownerKeyMode !== undefined && ownerKeyMode !== 'password-v1') {
+        throw new VaultError(400, 'Invalid encryption envelope');
+      }
       if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_BYTES) {
         throw new VaultError(400, 'Invalid encrypted size');
       }
       const intent = await withAsset((tx, current, account, active, trash) => {
         if (active || trash) throw new VaultError(409, 'File identifier already in use');
         if (current) {
-          if (current.state !== 'pending' || current.bytes !== bytes || now() >= current.expiresAtMs) {
+          if (current.state !== 'pending' || current.bytes !== bytes || current.ownerKeyMode !== ownerKeyMode || now() >= current.expiresAtMs) {
             throw new VaultError(409, 'Upload intent unavailable');
           }
           return current;
         }
-        const intent = { id, ownerId: uid, bytes, publicId: signing.newPublicId(),
+        const intent = { id, ownerId: uid, bytes, ...(ownerKeyMode ? { ownerKeyMode } : {}), publicId: signing.newPublicId(),
           state: 'pending', issuedAt: Math.floor(now() / 1000), expiresAtMs: now() + HOUR };
         const minute = Math.floor(now() / 60000);
         const count = account?.uploadMinute === minute ? account.uploadCount : 0;

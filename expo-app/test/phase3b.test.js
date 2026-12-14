@@ -64,6 +64,20 @@ async function run() {
   assert.deepStrictEqual(partialOutcome.succeededIds, ['f1']);
   assert.deepStrictEqual(partialOutcome.uncertainIds, ['f2']);
   assert.deepStrictEqual(partialOutcome.definiteFailedIds, []);
+  assert.deepStrictEqual(partialOutcome.failures, [{
+    itemNumber: 2, message: 'Firestore finalization: The metadata write could not be confirmed.',
+  }]);
+  const blockedRetry = await executeBatchEncryptedUpload({
+    uid: 'user_3b', items,
+    alreadySucceededIds: new Set(partialOutcome.succeededIds),
+    alreadyUncertainIds: new Set(partialOutcome.uncertainIds),
+    category: 'Legal', ownerRootDEKBase64: rootDEKBase64, isInheritable: false, storage,
+    writeRecord: async () => { writeCount++; throw Error('Unexpected retry'); },
+  });
+  assert.deepStrictEqual(blockedRetry.uncertainIds, ['f2']);
+  assert.deepStrictEqual(blockedRetry.succeededIds, ['f1']);
+  assert.equal(writeCount, 2);
+
 
   // Retry remaining f2 with same batchKey (f1 is skipped)
   const retryOutcome = await executeBatchEncryptedUpload({
@@ -82,6 +96,27 @@ async function run() {
     },
   });
   assert.deepStrictEqual(retryOutcome.succeededIds, ['f1', 'f2']);
+
+  const passwordStorage = new SyntheticMemoryStorageAdapter();
+  passwordStorage.supportsPasswordUploads = true;
+  let passwordRecord;
+  const uploadPassword = 'review-file-passphrase!';
+  const passwordBatch = await executeBatchEncryptedUpload({
+    uid: 'user_3b', items: [items[0]], alreadySucceededIds: new Set(),
+    category: 'Legal', uploadPassword, isInheritable: false, storage: passwordStorage,
+    writeRecord: async record => { passwordRecord = record; return 'password-file'; },
+  });
+  assert.deepStrictEqual(passwordBatch.succeededIds, ['f1']);
+  assert.equal(passwordRecord.ownerKeyMode, 'password-v1');
+  assert.equal(Buffer.from(passwordRecord.ownerPasswordSalt, 'base64').length, 16);
+  assert(!JSON.stringify(passwordRecord).includes(uploadPassword));
+  const openPasswordFile = (record, legacyVaultPassword) => decryptVaultFileForOwner({
+    record, legacyVaultPassword, storage: passwordStorage,
+  });
+  assert.equal(Buffer.from(await openPasswordFile(passwordRecord, uploadPassword)).toString(), 'PASSPORT_DATA');
+  await assert.rejects(openPasswordFile(passwordRecord, 'wrong-file-passphrase'));
+  await assert.rejects(openPasswordFile({ ...passwordRecord, ownerKeyMode: 'unknown' }, uploadPassword));
+  await assert.rejects(openPasswordFile({ ...passwordRecord, ownerPasswordSalt: undefined }, uploadPassword));
 
   // Verify owner decryption
   const doc1 = storedRecords.get('doc_1');

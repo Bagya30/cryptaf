@@ -53,6 +53,15 @@ async function main() {
     assert.equal((await execute(user, { action: 'finalize', id, record })).state, 'active');
     await assert.rejects(execute(user, { action: 'finalize', id, record: { ...record, fileName: 'replacement' } }), { status: 409 });
     const db = getFirestore(app);
+    const passwordId = randomUUID();
+    assert.deepEqual(await execute(user, { action: 'password-upload-capability', id: passwordId }), { ownerKeyMode: 'password-v1' });
+    const passwordRecord = { ...record, ownerKeyMode: 'password-v1', ownerPasswordSalt: Buffer.alloc(16).toString('base64') };
+    await execute(user, { action: 'begin', id: passwordId, bytes: 26, ownerKeyMode: 'password-v1' });
+    await assert.rejects(execute(user, { action: 'begin', id: passwordId, bytes: 26 }), { status: 409 });
+    await assert.rejects(execute(user, { action: 'finalize', id: passwordId, record }), { status: 400 });
+    await assert.rejects(execute(user, { action: 'finalize', id: passwordId, record: { ...passwordRecord, ownerPasswordSalt: 'wrong' } }), { status: 400 });
+    await execute(user, { action: 'finalize', id: passwordId, record: passwordRecord });
+    assert.equal((await db.doc('users/' + user + '/files/' + passwordId).get()).data().ownerPasswordSalt, passwordRecord.ownerPasswordSalt);
     const email = 'nominee@example.test';
     const invite = db.doc('users/' + user + '/nominees/' + email);
     const timer = db.doc('users/' + user + '/publicMeta/info');

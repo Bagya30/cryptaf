@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImageManipulator from 'expo-image-manipulator';
-import { File as ExpoFile } from 'expo-file-system';
+import { readUploadBytes, removeOwnedUploadCacheFile } from '../services/uploadFileReader';
 import { Ionicons } from '@expo/vector-icons';
 import { AnimatedBackground } from '../components/AnimatedBackground';
 import { GlassContainer } from '../components/GlassContainer';
@@ -41,21 +41,29 @@ export const ScanScreen: React.FC<Props> = ({
   const [category, setCategory] = useState<(typeof CryptafCategories)[number]>('Documents');
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => () => {
+    if (capturedUri) void removeOwnedUploadCacheFile(capturedUri);
+  }, [capturedUri]);
+
   const handleCapture = async () => {
     if (!cameraRef.current || busy) return;
     setBusy(true);
+    let originalUri: string | undefined;
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.85 });
       if (!photo?.uri) throw new Error('Failed to capture image.');
+      originalUri = photo.uri;
       const processed = await ImageManipulator.manipulateAsync(
         photo.uri,
         [{ resize: { width: 1600 } }],
         { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
       );
+      if (processed.uri === originalUri) originalUri = undefined;
       setCapturedUri(processed.uri);
     } catch (err: any) {
       Alert.alert('Capture Error', err?.message || 'Unable to capture image.');
     } finally {
+      if (originalUri) await removeOwnedUploadCacheFile(originalUri);
       setBusy(false);
     }
   };
@@ -67,9 +75,9 @@ export const ScanScreen: React.FC<Props> = ({
     }
     if (!capturedUri || busy) return;
     setBusy(true);
+    let bytes: Uint8Array | undefined;
     try {
-      const fileHandle = new ExpoFile(capturedUri);
-      const bytes = new Uint8Array(await fileHandle.bytes());
+      bytes = await readUploadBytes(capturedUri);
       await prepareAndUploadEncryptedFile({
         uid,
         item: {
@@ -84,10 +92,12 @@ export const ScanScreen: React.FC<Props> = ({
         storage: getActiveStorageAdapter(),
       });
       Alert.alert('Scan Encrypted', `Scanned document saved to ${category}.`);
+      setCapturedUri(null);
       onScanUploaded();
     } catch (err: any) {
       Alert.alert('Upload Error', err?.message || 'Unable to encrypt and upload scan.');
     } finally {
+      bytes?.fill(0);
       setBusy(false);
     }
   };

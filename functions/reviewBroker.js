@@ -28,7 +28,7 @@ function reviewConfig(env) {
 function createReviewGuard({ prefix, verifyRules, readEnrollment }) {
   return async (user, body) => {
     if (typeof user.uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(user.uid) ||
-        !['begin', 'finalize', 'download'].includes(body?.action) ||
+        !['begin', 'finalize', 'download', 'password-upload-capability'].includes(body?.action) ||
         typeof body.id !== 'string' || !body.id.startsWith(prefix)) {
       throw new VaultError(403, 'Operation is outside this review');
     }

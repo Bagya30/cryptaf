@@ -1,3 +1,4 @@
+import { UploadFailure } from './uploadFailure';
 declare var process: { env: Record<string, string | undefined> };
 
 import { IS_ACADEMIC_REVIEW, IS_PROVIDER_STAGING, USE_FIREBASE_EMULATOR, getFirebaseServices, stagingProjectId } from '../config/firebase';
@@ -149,7 +150,9 @@ export async function callVaultBroker(uid: string, body: Record<string, unknown>
   const auth = getFirebaseServices().auth;
   const user = auth?.currentUser;
   if (!user || user.uid !== uid) throw new Error('Vault session changed.');
-  const token = await user.getIdToken();
+  const token = await user.getIdToken().catch(() => {
+    throw new UploadFailure('Firebase authentication', 'Could not obtain a session token. Sign in again.');
+  });
   if (auth?.currentUser !== user) throw new Error('Vault session changed.');
   const project = stagingProjectId();
   const endpoint = IS_ACADEMIC_REVIEW
@@ -159,12 +162,33 @@ export async function callVaultBroker(uid: string, body: Record<string, unknown>
       endpoint.pathname !== '/vaultAssets' || endpoint.port || endpoint.search || endpoint.hash) {
     throw new Error('The review broker needs an explicit HTTPS endpoint.');
   }
-  const response = await brokerFetch(endpoint.href, {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (auth?.currentUser !== user) throw new Error('Vault session changed.');
-  if (!response.ok) throw new Error('Trusted vault operation failed (' + response.status + ').');
+  const stage = ['begin', 'password-upload-capability'].includes(String(body.action)) ? 'Broker authorization' :
+    body.action === 'finalize' ? 'Firestore finalization' : 'Vault broker';
+  let response: Response;
+  try {
+    response = await brokerFetch(endpoint.href, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new UploadFailure(stage, 'The HTTPS request could not be completed.', undefined, body.action === 'finalize');
+  }
+  if (auth?.currentUser !== user) throw new UploadFailure(stage, 'The vault session changed.');
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    const allowed = [
+      'Account is outside this review', 'Operation is outside this review',
+      'Verified sign-in required', 'Sign-in required', 'Authenticator verification required',
+      'Deployed Firestore rules could not be verified', 'Authorized vault storage is unavailable',
+      'Too many new upload intents', 'Invalid encrypted size', 'Invalid operation identifier',
+      'File identifier already in use', 'Invalid file metadata', 'Invalid encryption envelope',
+      'Invalid file size', 'Upload intent unavailable', 'Upload unavailable',
+      'Provider asset does not match the upload intent', 'Vault provider operation could not be confirmed',
+      'Request too large', 'Unsupported vault operation',
+    ];
+    const reason = allowed.includes(data?.error) ? data.error : 'The request was rejected or could not be confirmed.';
+    throw new UploadFailure(stage, reason, response.status, body.action === 'finalize');
+  }
   return response.json();
 }
 
@@ -194,7 +218,11 @@ function brokerCloudinaryUrl(value: string, operation: 'raw/upload' | 'asset/dow
 }
 
 export class BrokerStorageAdapter implements StorageAdapter {
-  async uploadEncryptedBytes(_fileId: string, encrypted: Uint8Array): Promise<StorageUploadResult> {
+  readonly supportsPasswordUploads = true;
+
+  async uploadEncryptedBytes(
+    _fileId: string, encrypted: Uint8Array, _fileName: string, ownerKeyMode?: 'password-v1',
+  ): Promise<StorageUploadResult> {
     const uid = getFirebaseServices().auth?.currentUser?.uid;
     if (!uid) throw new Error('Sign in to upload encrypted files.');
     const prefix = IS_ACADEMIC_REVIEW ? process.env.EXPO_PUBLIC_CRYPTAF_REVIEW_RUN_ID || '' : '';
@@ -202,14 +230,36 @@ export class BrokerStorageAdapter implements StorageAdapter {
       throw new Error('A review run ID is required.');
     }
     const id = prefix + new CryptoService().generateDEK().replace(/[+/=]/g, '_');
-    const result = await callVaultBroker(uid, { action: 'begin', id, bytes: encrypted.length });
+    if (ownerKeyMode) {
+      const capability = await callVaultBroker(uid, { action: 'password-upload-capability', id });
+      if (capability.ownerKeyMode !== ownerKeyMode) {
+        throw new UploadFailure('Broker authorization', 'The broker needs the password upload update.');
+      }
+    }
+    const result = await callVaultBroker(uid, { action: 'begin', id, bytes: encrypted.length, ownerKeyMode });
     const endpoint = brokerCloudinaryUrl(result.upload.url, 'raw/upload');
     const form = new FormData();
     for (const [key, value] of Object.entries(result.upload.fields)) form.append(key, String(value));
     form.append('file', 'data:application/octet-stream;base64,' + bytesToBase64(encrypted));
-    const response = await brokerFetch(endpoint.href, { method: 'POST', body: form });
-    if (!response.ok) throw new Error('Encrypted transfer failed (' + response.status + ').');
-    if (getFirebaseServices().auth?.currentUser?.uid !== uid) throw new Error('Vault session changed.');
+    let response: Response;
+    try {
+      response = await brokerFetch(endpoint.href, { method: 'POST', body: form });
+    } catch {
+      throw new UploadFailure('Cloudinary transfer', 'No provider response was received. Check the vault before retrying.', undefined, true);
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      const message = typeof data?.error?.message === 'string' ? data.error.message : '';
+      const reason = /^Invalid Signature/i.test(message) ? 'Cloudinary rejected the upload signature.' :
+        /^(Unknown API key|Invalid api_key|Invalid API key)/i.test(message) ? 'Cloudinary rejected the configured API key.' :
+        /^(Missing required parameter.*file|Invalid data URI|Invalid file)/i.test(message) ? 'Cloudinary rejected the file payload.' :
+        'Cloudinary did not confirm the encrypted upload.';
+      throw new UploadFailure('Cloudinary transfer', reason, response.status,
+        response.status >= 500 || [408, 409, 429].includes(response.status));
+    }
+    if (getFirebaseServices().auth?.currentUser?.uid !== uid) {
+      throw new UploadFailure('Cloudinary transfer', 'The account changed after the provider accepted the upload.', response.status, true);
+    }
     return { publicId: id, downloadUrl: 'cryptaf-asset:' + id };
   }
 
