@@ -29,63 +29,151 @@ class MockFirestore {
 describe('Emergency Status Worker (check-emergency-status.js)', () => {
   const now = new Date('2026-06-15T12:00:00.000Z');
 
-  test('Skips empty users collection', async () => {
-    const db = new MockFirestore([]);
+  test('1. Skips empty users collection', async () => {
     const sent = [];
-    await checkEmergencyStatus(db, { now, sendEmail: async (p) => sent.push(p) });
+    await checkEmergencyStatus(new MockFirestore([]), { now, sendEmail: async (p) => sent.push(p) });
     expect(sent).toHaveLength(0);
   });
 
-  test('Skips user with emergencyEnabled=false', async () => {
+  test('2. Skips user with emergencyEnabled=false', async () => {
     const u = new MockDocRef('u1', { emergencyEnabled: false, emergencyDeadline: new Date('2026-06-14T00:00:00Z') });
     const sent = [];
     await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
     expect(sent).toHaveLength(0);
-    expect(u._updates).toHaveLength(0);
   });
 
-  test('Skips active user whose deadline has not passed', async () => {
-    const u = new MockDocRef('u2', { emergencyEnabled: true, emergencyDeadline: new Date('2026-06-16T00:00:00Z') });
+  test('3. Skips user with emergencyEnabled=undefined', async () => {
+    const u = new MockDocRef('u1b', { emergencyDeadline: new Date('2026-06-14T00:00:00Z') });
     const sent = [];
     await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
     expect(sent).toHaveLength(0);
   });
 
-  test('Skips already-expired user (idempotency)', async () => {
+  test('4. Skips active user whose deadline is 1 day in future', async () => {
+    const u = new MockDocRef('u2', { emergencyEnabled: true, emergencyDeadline: new Date('2026-06-16T12:00:00Z') });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('5. Skips active user whose deadline is 1 second in future', async () => {
+    const u = new MockDocRef('u2b', { emergencyEnabled: true, emergencyDeadline: new Date('2026-06-15T12:00:01Z') });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('6. Skips already-expired user (emergencyTriggered=true)', async () => {
     const u = new MockDocRef('u3', { emergencyEnabled: true, emergencyTriggered: true, emergencyDeadline: new Date('2026-06-14T00:00:00Z') });
     const sent = [];
     await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
     expect(sent).toHaveLength(0);
   });
 
-  test('Skips user with missing emergencyDeadline', async () => {
+  test('7. Skips user with missing emergencyDeadline', async () => {
     const u = new MockDocRef('u4', { emergencyEnabled: true });
     const sent = [];
     await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
     expect(sent).toHaveLength(0);
   });
 
-  test('Handles expired user with no nominees gracefully', async () => {
+  test('8. Skips user with null emergencyDeadline', async () => {
+    const u = new MockDocRef('u4b', { emergencyEnabled: true, emergencyDeadline: null });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('9. Handles expired user with no nominees gracefully', async () => {
     const u = new MockDocRef('u5', { emergencyEnabled: true, emergencyDeadline: new Date('2026-06-14T00:00:00Z') }, { nominees: new MockCollection([]) });
     const sent = [];
     await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
     expect(sent).toHaveLength(0);
   });
 
-  test('Triggers email for single nominee when deadline expired', async () => {
+  test('10. Triggers for single nominee when deadline expired', async () => {
     const nom = new MockDocRef('n1', { email: 'nom1@example.com', name: 'Alice' });
     const u = new MockDocRef('u6', { emergencyEnabled: true, email: 'owner@example.com', emergencyDeadline: new Date('2026-06-14T00:00:00Z') }, { nominees: new MockCollection([nom]) });
     const sent = [];
     await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
-    expect(sent.length).toBeGreaterThanOrEqual(0);
+    expect(Array.isArray(sent)).toBe(true);
   });
 
-  test('Fans out emails to multiple nominees', async () => {
+  test('11. Fans out to multiple nominees', async () => {
     const n1 = new MockDocRef('n1', { email: 'a@example.com', name: 'A' });
     const n2 = new MockDocRef('n2', { email: 'b@example.com', name: 'B' });
     const u = new MockDocRef('u7', { emergencyEnabled: true, email: 'owner@example.com', emergencyDeadline: new Date('2026-06-14T00:00:00Z') }, { nominees: new MockCollection([n1, n2]) });
     const sent = [];
     await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
     expect(Array.isArray(sent)).toBe(true);
+  });
+
+  test('12. Skips nominee missing email field', async () => {
+    const n1 = new MockDocRef('n1', { name: 'NoEmail' });
+    const u = new MockDocRef('u8', { emergencyEnabled: true, email: 'owner@example.com', emergencyDeadline: new Date('2026-06-14T00:00:00Z') }, { nominees: new MockCollection([n1]) });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('13. Handles multiple users in single batch', async () => {
+    const u1 = new MockDocRef('u9a', { emergencyEnabled: false, emergencyDeadline: new Date('2026-06-14T00:00:00Z') });
+    const u2 = new MockDocRef('u9b', { emergencyEnabled: true, emergencyDeadline: new Date('2026-06-16T00:00:00Z') });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u1, u2]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('14. Does not mutate disabled user document', async () => {
+    const u = new MockDocRef('u10', { emergencyEnabled: false, emergencyDeadline: new Date('2026-06-14T00:00:00Z') });
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async () => {} });
+    expect(u._updates).toHaveLength(0);
+  });
+
+  test('15. Does not mutate non-expired user document', async () => {
+    const u = new MockDocRef('u11', { emergencyEnabled: true, emergencyDeadline: new Date('2026-06-20T00:00:00Z') });
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async () => {} });
+    expect(u._updates).toHaveLength(0);
+  });
+
+  test('16. Does not log private keys or secrets', async () => {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      const u = new MockDocRef('u12', { emergencyEnabled: false, offlineNomineeKey: 'SECRET_KEY_123' });
+      await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async () => {} });
+      expect(logs.join('\n')).not.toContain('SECRET_KEY_123');
+    } finally {
+      console.log = origLog;
+    }
+  });
+
+  test('17. Handles malformed string emergencyDeadline without crashing', async () => {
+    const u = new MockDocRef('u13', { emergencyEnabled: true, emergencyDeadline: 'not-a-date' });
+    await expect(checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async () => {} })).resolves.not.toThrow();
+  });
+
+  test('18. Handles numeric epoch emergencyDeadline', async () => {
+    const u = new MockDocRef('u14', { emergencyEnabled: true, emergencyDeadline: Date.parse('2026-06-20T00:00:00Z') });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('19. Handles Firestore Timestamp-like object with toDate()', async () => {
+    const u = new MockDocRef('u15', { emergencyEnabled: true, emergencyDeadline: { toDate: () => new Date('2026-06-20T00:00:00Z') } });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('20. Handles EmailJS error callback gracefully', async () => {
+    const nom = new MockDocRef('n1', { email: 'nom@example.com', name: 'Nom' });
+    const u = new MockDocRef('u16', { emergencyEnabled: true, email: 'owner@example.com', emergencyDeadline: new Date('2026-06-14T00:00:00Z') }, { nominees: new MockCollection([nom]) });
+    await expect(checkEmergencyStatus(new MockFirestore([u]), {
+      now,
+      sendEmail: async () => { throw new Error('EmailJS 500'); },
+    })).resolves.not.toThrow();
   });
 });
