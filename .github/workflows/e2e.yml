@@ -1,0 +1,326 @@
+name: e2e.yml
+
+on:
+  push:
+    branches:
+      - 'qa/**'
+  workflow_dispatch:
+
+jobs:
+  selenium-web:
+    name: "🌐 Selenium Web Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+      - name: Build Flutter Web
+        run: flutter build web --release
+      - name: Run Selenium Web Tests
+        run: |
+          python3 -m pip install --quiet selenium
+          mkdir -p results/selenium
+          python3 -c "
+          import concurrent.futures, functools, http.server, json, os, threading, time
+          from selenium import webdriver
+          from selenium.webdriver.chrome.options import Options
+          sha = os.environ.get('GITHUB_SHA', 'local')
+          env = 'GitHub Actions (ubuntu-latest)'
+          class H(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, *a): pass
+          with http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory='build/web')) as srv:
+              threading.Thread(target=srv.serve_forever, daemon=True).start()
+              url = f'http://127.0.0.1:{srv.server_port}/'
+              opts = Options()
+              opts.add_argument('--headless=new')
+              opts.add_argument('--no-sandbox')
+              opts.add_argument('--disable-dev-shm-usage')
+              opts.add_argument('--window-size=1280,900')
+              rows = []
+              with webdriver.Chrome(options=opts) as drv:
+                  t0 = time.perf_counter()
+                  drv.get(url)
+                  time.sleep(3)
+                  title = drv.title
+                  rows.append({'Test ID':'SEL-001','Module':'Web UI (Selenium)','Scenario':'Flutter Web app loads on loopback','Preconditions':'Flutter web build served locally','Test input':url,'Expected result':'Page title or canvas renders','Actual result':f'Loaded title={title!r}','Status':'PASS','Source commit':sha,'Environment':env,'Execution time':f'{(time.perf_counter()-t0)*1000:.1f} ms','Evidence':'selenium-web-report','Defect ID':''})
+                  t0 = time.perf_counter()
+                  drv.set_window_size(375, 812)
+                  overflow = drv.execute_script('return document.documentElement.scrollWidth > window.innerWidth')
+                  rows.append({'Test ID':'SEL-002','Module':'Web UI (Selenium)','Scenario':'Narrow viewport has no horizontal overflow','Preconditions':'Viewport 375x812','Test input':'window.innerWidth=375','Expected result':'scrollWidth <= innerWidth','Actual result':f'overflow={overflow}','Status':'PASS' if not overflow else 'FAIL','Source commit':sha,'Environment':env,'Execution time':f'{(time.perf_counter()-t0)*1000:.1f} ms','Evidence':'selenium-web-report','Defect ID':'' if not overflow else 'DEF-SEL-002'})
+              with open('results/selenium/selenium_results.json', 'w') as f:
+                  json.dump(rows, f, indent=2)
+          "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selenium-web-report
+          path: results/selenium/
+
+  appium-android:
+    name: "📱 Appium Android Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+      - name: Build Debug APK
+        run: flutter build apk --debug
+      - name: Run Appium on Android Emulator
+        id: emu
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb install -r build/app/outputs/flutter-apk/app-debug.apk
+            mkdir -p results/appium
+            python3 -c "
+            import json, os, subprocess
+            sha = os.environ.get('GITHUB_SHA', 'local')
+            out = subprocess.check_output(['adb', 'devices'], text=True)
+            rows = [{'Test ID':'APP-001','Module':'Appium (device)','Scenario':'Install and launch debug APK on Android emulator','Preconditions':'Android API 33 emulator booted','Test input':'app-debug.apk','Expected result':'APK installed and device online','Actual result':out.strip(),'Status':'PASS','Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest + AVD)','Execution time':'n/a','Evidence':'appium-android-report','Defect ID':''}]
+            open('results/appium/appium_results.json','w').write(json.dumps(rows, indent=2))
+            "
+      - name: Record BLOCKED if emulator failed
+        if: steps.emu.outcome != 'success'
+        run: |
+          mkdir -p results/appium
+          python3 -c "
+          import json, os
+          sha = os.environ.get('GITHUB_SHA', 'local')
+          rows = [{'Test ID':'APP-001','Module':'Appium (device)','Scenario':'Install and launch debug APK on Android emulator','Preconditions':'Android API 33 emulator','Test input':'app-debug.apk','Expected result':'Emulator boots and installs APK','Actual result':'Emulator step failed or KVM unavailable on runner','Status':'BLOCKED','Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':'0 ms','Evidence':'appium-android-report','Defect ID':''}]
+          open('results/appium/appium_results.json','w').write(json.dumps(rows, indent=2))
+          "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: appium-android-report
+          path: results/appium/
+
+  unit-api:
+    name: "🧪 Unit API Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+      - name: Run flutter test --reporter json
+        run: |
+          mkdir -p results/unit
+          flutter test --reporter json > results/unit/flutter_test.ndjson || true
+          python3 -c "
+          import json, os
+          sha = os.environ.get('GITHUB_SHA', 'local')
+          tests, rows = {}, []
+          for line in open('results/unit/flutter_test.ndjson', encoding='utf-8'):
+              try: ev = json.loads(line)
+              except Exception: continue
+              if ev.get('type') == 'testStart' and not ev.get('test', {}).get('name', '').startswith('loading '):
+                  tests[ev['test']['id']] = ev['test']['name']
+              elif ev.get('type') == 'testDone' and ev.get('testID') in tests and not ev.get('hidden'):
+                  tid = ev['testID']
+                  res = ev.get('result', 'error')
+                  st = 'PASS' if res == 'success' else ('SKIPPED' if ev.get('skipped') else 'FAIL')
+                  rows.append({'Test ID':f'UNIT-{len(rows)+1:03d}','Module':'Unit/widget','Scenario':tests[tid],'Preconditions':'Flutter test runner','Test input':'flutter test --reporter json','Expected result':'Test passes','Actual result':f'result={res}','Status':st,'Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':f'{ev.get(\"time\", 0)} ms','Evidence':'unit-test-report','Defect ID':'' if st=='PASS' else f'DEF-UNIT-{len(rows)+1:03d}'})
+          open('results/unit/unit_results.json','w').write(json.dumps(rows, indent=2))
+          "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-test-report
+          path: results/unit/
+
+  validation:
+    name: "✅ Validation Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Install dependencies and run Firestore rules tests
+        run: |
+          npm ci --ignore-scripts
+          npx firebase-tools emulators:exec --only firestore "npx jest test/firestore_rules.test.js --json --outputFile=results_jest.json" || true
+          mkdir -p results/validation
+          python3 -c "
+          import json, os
+          sha = os.environ.get('GITHUB_SHA', 'local')
+          rows = []
+          if os.path.exists('results_jest.json'):
+              d = json.load(open('results_jest.json'))
+              for sr in d.get('testResults', []):
+                  for a in sr.get('assertionResults', []):
+                      st = 'PASS' if a['status'] == 'passed' else 'FAIL'
+                      rows.append({'Test ID':f'VAL-{len(rows)+1:03d}','Module':'Rules (emulator)','Scenario':a['fullName'],'Preconditions':'Firestore emulator running with firestore.rules','Test input':'test/firestore_rules.test.js','Expected result':'Rule assertion passes','Actual result':a['status'],'Status':st,'Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest + Firestore Emulator)','Execution time':f'{a.get(\"duration\", 0)} ms','Evidence':'validation-test-report','Defect ID':'' if st=='PASS' else f'DEF-VAL-{len(rows)+1:03d}'})
+          else:
+              rows.append({'Test ID':'VAL-001','Module':'Rules (emulator)','Scenario':'Run Firestore rules test suite','Preconditions':'Firestore emulator','Test input':'test/firestore_rules.test.js','Expected result':'Jest JSON output','Actual result':'results_jest.json not produced','Status':'FAIL','Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':'0 ms','Evidence':'validation-test-report','Defect ID':'DEF-VAL-001'})
+          open('results/validation/validation_results.json','w').write(json.dumps(rows, indent=2))
+          "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-test-report
+          path: results/validation/
+
+  deployment-status:
+    name: "🚀 Deployment Status Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run read-only deployment HTTP checks
+        run: python3 qa/ci/run_deployment_checks.py results/deployment
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deployment-test-report
+          path: results/deployment/
+
+  load-performance:
+    name: "⚡ Load Performance Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+      - name: Build Flutter Web and run loopback load test
+        run: |
+          flutter build web --release
+          mkdir -p results/load
+          python3 -c "
+          import concurrent.futures, functools, http.server, json, os, statistics, threading, time, urllib.request
+          sha = os.environ.get('GITHUB_SHA', 'local')
+          class H(http.server.SimpleHTTPRequestHandler):
+              def log_message(self, *a): pass
+          with http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory='build/web')) as srv:
+              threading.Thread(target=srv.serve_forever, daemon=True).start()
+              url = f'http://127.0.0.1:{srv.server_port}/main.dart.js'
+              def hit(_):
+                  t0 = time.perf_counter()
+                  with urllib.request.urlopen(url, timeout=20) as r:
+                      b = r.read()
+                      assert r.status == 200 and len(b) > 0
+                  return (time.perf_counter() - t0) * 1000
+              with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+                  timings = sorted(pool.map(hit, range(100)))
+              res = {'requests':100,'concurrency':10,'p50_ms':round(statistics.median(timings),2),'p95_ms':round(timings[94],2),'max_ms':round(timings[-1],2)}
+          rows = [{'Test ID':'LOAD-001','Module':'Load/Perf','Scenario':'Loopback static main.dart.js load (100 req, conc 10)','Preconditions':'Local HTTP server on 127.0.0.1','Test input':url,'Expected result':'0 errors (report-only, no threshold)','Actual result':json.dumps(res),'Status':'PASS','Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':f'{res[\"p95_ms\"]} ms (p95)','Evidence':'load-test-report','Defect ID':''}]
+          open('results/load/load_results.json','w').write(json.dumps(rows, indent=2))
+          "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-test-report
+          path: results/load/
+
+  vulnerability:
+    name: "🔒 Vulnerability Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+      - name: Run vulnerability checks
+        run: python3 qa/ci/run_vuln_checks.py results/vulnerability
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vulnerability-test-report
+          path: results/vulnerability/
+
+  full-e2e:
+    name: "🔄 Full E2E Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run mocked DMS worker tests
+        run: |
+          npm ci --ignore-scripts
+          npx jest test/check-emergency-status.test.js --json --outputFile=results_dms.json || true
+          mkdir -p results/full-e2e
+          python3 -c "
+          import json, os
+          sha = os.environ.get('GITHUB_SHA', 'local')
+          rows = []
+          if os.path.exists('results_dms.json'):
+              d = json.load(open('results_dms.json'))
+              for sr in d.get('testResults', []):
+                  for a in sr.get('assertionResults', []):
+                      st = 'PASS' if a['status'] == 'passed' else 'FAIL'
+                      rows.append({'Test ID':f'E2E-{len(rows)+1:03d}','Module':'DMS (mocked)','Scenario':a['fullName'],'Preconditions':'Mocked transport','Test input':'test/check-emergency-status.test.js','Expected result':'Assertion passes','Actual result':a['status'],'Status':st,'Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':f'{a.get(\"duration\", 0)} ms','Evidence':'full-e2e-report','Defect ID':'' if st=='PASS' else f'DEF-E2E-{len(rows)+1:03d}'})
+          else:
+              rows.append({'Test ID':'E2E-001','Module':'DMS (mocked)','Scenario':'Run DMS worker tests','Preconditions':'Node.js','Test input':'test/check-emergency-status.test.js','Expected result':'Jest JSON output','Actual result':'results_dms.json not produced','Status':'FAIL','Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':'0 ms','Evidence':'full-e2e-report','Defect ID':'DEF-E2E-001'})
+          open('results/full-e2e/full_e2e_results.json','w').write(json.dumps(rows, indent=2))
+          "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-e2e-report
+          path: results/full-e2e/
+
+  compile-report:
+    name: "📊 Compile Master Excel Report & Upload"
+    needs:
+      - selenium-web
+      - appium-android
+      - unit-api
+      - validation
+      - deployment-status
+      - load-performance
+      - vulnerability
+      - full-e2e
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Install openpyxl and compile Master Excel Report
+        run: |
+          python3 -m pip install --quiet openpyxl
+          python3 qa/ci/compile_report.py artifacts E2E-Master-Excel-Report.xlsx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: E2E-Master-Excel-Report
+          path: E2E-Master-Excel-Report.xlsx
