@@ -42,13 +42,16 @@ def load_job_results(artifacts_dir: Path, artifact_name: str) -> list[dict]:
     job_dir = artifacts_dir / artifact_name
     if not job_dir.is_dir():
         raise FileNotFoundError(f"Missing artifact directory: {job_dir}")
-    json_files = sorted(job_dir.glob("*.json"))
+    json_files = sorted(job_dir.glob("*_results.json"))
     if not json_files:
-        raise FileNotFoundError(f"No JSON result files found in: {job_dir}")
+        raise FileNotFoundError(f"No *_results.json result files found in: {job_dir}")
     rows = []
     for jf in json_files:
-        with jf.open("r", encoding="utf-8") as f:
-            data = json.load(f)
+        try:
+            with jf.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as exc:
+            raise ValueError(f"Failed to parse {jf}: {exc}") from exc
         if not isinstance(data, list):
             raise ValueError(f"Expected JSON array in {jf}, got {type(data).__name__}")
         for item in data:
