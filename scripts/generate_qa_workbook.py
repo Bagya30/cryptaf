@@ -177,6 +177,33 @@ def main() -> int:
 
     wb.save(OUT_XLSX)
     print(f"Generated {OUT_XLSX}: Grand Total {g_p}/{g_tot} passed ({g_pct})")
+
+    sev_counts = {}
+    for sr in sec_rows:
+        sev = sr[1]
+        sev_counts[sev] = sev_counts.get(sev, 0) + 1
+    sev_str = ", ".join(f"{k}: {v}" for k, v in sev_counts.items()) if sev_counts else "None"
+
+    md_lines = [
+        "## 📊 Cryptaf QA Suite Summary",
+        "",
+        "| Suite Name | Total | Passed | Failed | Skipped | Pass % |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for name, tot, p, f, s in suites_meta:
+        pct = f"{(p / tot * 100):.1f}%" if tot else "0.0%"
+        md_lines.append(f"| {name} | {tot} | {p} | {f} | {s} | {pct} |")
+    md_lines.append(f"| **Grand Total** | **{g_tot}** | **{g_p}** | **{g_f}** | **{g_s}** | **{g_pct}** |")
+    md_lines.append("")
+    md_lines.append(f"- **Line Coverage:** {cov_pct}")
+    md_lines.append(f"- **Security Findings:** {sev_str}")
+    summary_md = "\n".join(md_lines) + "\n"
+
+    gh_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if gh_summary:
+        with open(gh_summary, "a", encoding="utf-8") as f:
+            f.write(summary_md)
+
     return 0
 
 

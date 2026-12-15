@@ -20,6 +20,8 @@
 ## 5. Auth Lifecycle, TOTP & Client Hardening
 - **TOTP:** 30-second window with ±1 step tolerance, leading-zero string preservation, and rejection of malformed/out-of-window codes.
 - **Dependencies (`SEC-002`, `SEC-003`):** `npm audit --omit=dev --json` reported 5 production advisories in root (0 critical, 4 high, 1 moderate) and 25 in `functions/` (3 critical, 15 high, 7 moderate).
+  - **SEC-002 Context:** Firebase Cloud Functions are not deployed in production (Dead Man's Switch alerts run via GitHub Actions cron), so live exposure is mitigated until/unless Functions are deployed.
+  - **SEC-003 Context:** Root Node packages are CI/test/script dependencies and are not shipped in the Flutter web/mobile client bundle.
 
 ## 6. Structured Findings Table
 

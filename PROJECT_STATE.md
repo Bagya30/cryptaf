@@ -70,3 +70,13 @@
 
 ## Documentation
 - Generated `CRYPTAF_MASTER_HANDOFF.md` to provide an exhaustive technical and functional handoff.
+
+
+---
+
+## QA / CI Additions (`qa/ci-evidence`)
+- **Branch:** `qa/ci-evidence` (`main` and production deployments untouched; zero secrets stored).
+- **Workflow:** `.github/workflows/qa-suite.yml` (Linux CI, Flutter `3.22.1`, Firestore Emulator, Jest, `openpyxl`).
+- **Test Suites Added:** `test/crypto_data_driven_test.dart`, `test/crypto_extended_test.dart`, `test/totp_extended_test.dart`, `test/file_handling_extended_test.dart`, `test/widgets_extended_test.dart`, `test/emergency_switch_test.dart`.
+- **Excel Report Generator:** `scripts/generate_qa_workbook.py` -> `qa_artifacts/Cryptaf_QA_Test_Report.xlsx` + `$GITHUB_STEP_SUMMARY`.
+- **Security Findings Report:** `docs/CRYPTAF_SECURITY_FINDINGS_REPORT.md`.
