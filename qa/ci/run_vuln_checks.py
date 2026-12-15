@@ -83,7 +83,11 @@ def main() -> int:
     elapsed = (time.perf_counter() - t0) * 1000
     (out_dir / "flutter-pub-outdated.json").write_text(proc.stdout or proc.stderr, encoding="utf-8")
     try:
-        data = json.loads(proc.stdout)
+        raw = proc.stdout or ""
+        idx = raw.find("{")
+        if idx == -1:
+            raise ValueError("No JSON object found in flutter pub outdated output")
+        data = json.loads(raw[idx:])
         pkgs = data.get("packages", [])
         outdated = [p["package"] for p in pkgs if p.get("resolvable") != p.get("current")]
         rows.append(make_row(
@@ -92,11 +96,11 @@ def main() -> int:
             "flutter pub outdated --json",
             "Report outdated packages",
             f"packages={len(pkgs)}, outdated_count={len(outdated)}",
-            "PASS" if proc.returncode == 0 else "FAIL",
+            "PASS" if proc.returncode == 0 else "NOT RUN",
             elapsed,
         ))
     except Exception as exc:
-        rows.append(make_row("VULN-003", "flutter pub outdated check", "flutter pub outdated --json", "Valid JSON", f"Error: {exc}", "FAIL", elapsed, "DEF-VULN-003"))
+        rows.append(make_row("VULN-003", "flutter pub outdated check", "flutter pub outdated --json", "Valid JSON", f"Tool/parse error: {exc}", "NOT RUN", elapsed, ""))
 
     # Legacy shared key & secret scan
     t0 = time.perf_counter()

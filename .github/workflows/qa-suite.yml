@@ -1,0 +1,72 @@
+name: Cryptaf QA Suite (Linux CI)
+
+on:
+  push:
+    branches:
+      - 'qa/**'
+  workflow_dispatch:
+
+jobs:
+  qa-suite:
+    name: "Cryptaf QA Suite & Excel Report"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.1'
+          channel: 'stable'
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python openpyxl & Node dependencies
+        run: |
+          python3 -m pip install --quiet openpyxl
+          npm ci --ignore-scripts
+
+      - name: Prepare qa_artifacts directory
+        run: mkdir -p qa_artifacts
+
+      - name: Flutter pub get & analyze
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos | tee qa_artifacts/flutter_analyze.txt || true
+
+      - name: Run Flutter tests with coverage & JSON reporter
+        run: |
+          flutter test --timeout 30s --coverage --file-reporter json:qa_artifacts/flutter_test_results.json || true
+
+      - name: Run Firestore Rules emulator tests
+        run: |
+          npx firebase-tools emulators:exec --only firestore "npx jest test/firestore_rules.test.js --json --outputFile=qa_artifacts/firestore_rules_results.json" || true
+
+      - name: Run mocked Emergency Script tests
+        run: |
+          npx jest test/check-emergency-status.test.js --json --outputFile=qa_artifacts/emergency_script_results.json || true
+
+      - name: Generate Cryptaf_QA_Test_Report.xlsx
+        run: python3 scripts/generate_qa_workbook.py
+
+      - name: Upload QA Artifacts & Excel Workbook
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cryptaf_QA_Test_Report
+          path: |
+            qa_artifacts/
+            coverage/lcov.info
+            docs/CRYPTAF_SECURITY_FINDINGS_REPORT.md
