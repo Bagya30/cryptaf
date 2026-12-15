@@ -267,29 +267,35 @@ jobs:
   full-e2e:
     name: "🔄 Full E2E Tests"
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run mocked DMS worker tests
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Run mocked DMS worker and Auth+Firestore sync tests
         run: |
           npm ci --ignore-scripts
           npx jest test/check-emergency-status.test.js --json --outputFile=results_dms.json || true
+          npx firebase-tools emulators:exec --only auth,firestore "npx jest qa/ci/vault_integration.test.js --json --outputFile=results_vault.json" || true
           mkdir -p results/full-e2e
           python3 -c "
           import json, os
           sha = os.environ.get('GITHUB_SHA', 'local')
           rows = []
-          if os.path.exists('results_dms.json'):
-              d = json.load(open('results_dms.json'))
-              for sr in d.get('testResults', []):
-                  for a in sr.get('assertionResults', []):
-                      st = 'PASS' if a['status'] == 'passed' else 'FAIL'
-                      rows.append({'Test ID':f'E2E-{len(rows)+1:03d}','Module':'DMS (mocked)','Scenario':a['fullName'],'Preconditions':'Mocked transport','Test input':'test/check-emergency-status.test.js','Expected result':'Assertion passes','Actual result':a['status'],'Status':st,'Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':f'{a.get(\"duration\", 0)} ms','Evidence':'full-e2e-report','Defect ID':'' if st=='PASS' else f'DEF-E2E-{len(rows)+1:03d}'})
-          else:
-              rows.append({'Test ID':'E2E-001','Module':'DMS (mocked)','Scenario':'Run DMS worker tests','Preconditions':'Node.js','Test input':'test/check-emergency-status.test.js','Expected result':'Jest JSON output','Actual result':'results_dms.json not produced','Status':'FAIL','Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':'0 ms','Evidence':'full-e2e-report','Defect ID':'DEF-E2E-001'})
+          for fname, mod, inp in [('results_dms.json', 'DMS (mocked)', 'test/check-emergency-status.test.js'), ('results_vault.json', 'Data-layer sync (emulator)', 'qa/ci/vault_integration.test.js')]:
+              if os.path.exists(fname):
+                  d = json.load(open(fname))
+                  for sr in d.get('testResults', []):
+                      for a in sr.get('assertionResults', []):
+                          st = 'PASS' if a['status'] == 'passed' else 'FAIL'
+                          rows.append({'Test ID':f'E2E-{len(rows)+1:03d}','Module':mod,'Scenario':a['fullName'],'Preconditions':'Emulator / mocked transport','Test input':inp,'Expected result':'Assertion passes','Actual result':a['status'],'Status':st,'Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':f'{a.get(\"duration\", 0)} ms','Evidence':'full-e2e-report','Defect ID':'' if st=='PASS' else f'DEF-E2E-{len(rows)+1:03d}'})
+              else:
+                  rows.append({'Test ID':f'E2E-{len(rows)+1:03d}','Module':mod,'Scenario':f'Run {inp}','Preconditions':'Node.js','Test input':inp,'Expected result':'Jest JSON output','Actual result':f'{fname} not produced','Status':'FAIL','Source commit':sha,'Environment':'GitHub Actions (ubuntu-latest)','Execution time':'0 ms','Evidence':'full-e2e-report','Defect ID':f'DEF-E2E-{len(rows)+1:03d}'})
           open('results/full-e2e/full_e2e_results.json','w').write(json.dumps(rows, indent=2))
           "
       - uses: actions/upload-artifact@v4
