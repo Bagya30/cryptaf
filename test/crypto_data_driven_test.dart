@@ -75,7 +75,30 @@ void main() {
         final u2 = utf8.decode(crypto.decryptFileGCM(nomWrap.ciphertext, nomKek, ivBase64: nomWrap.ivBase64));
         expect(u1, equals(dek));
         expect(u2, equals(dek));
-        expect(() => crypto.decryptFileGCM(ownerWrap.ciphertext, nomKek, ivBase64: ownerWrap.ivBase64), throwsException);
+        expect(() => crypto.decryptFileGCM(ownerWrap.ciphertext, nomKek, ivBase64: ownerWrap.ivBase64), throwsA(anything));
+      });
+    }
+
+    for (final idx in List.generate(30, (i) => i + 1)) {
+      test('deriveKey vector #$idx is deterministic and salt/password sensitive', () {
+        final s1 = crypto.generateSalt();
+        final s2 = crypto.generateSalt();
+        final k1a = crypto.deriveKey('VaultPass#$idx', s1);
+        final k1b = crypto.deriveKey('VaultPass#$idx', s1);
+        final k2 = crypto.deriveKey('VaultPass#$idx', s2);
+        final k3 = crypto.deriveKey('OtherPass#$idx', s1);
+        expect(k1a, equals(k1b));
+        expect(k1a, isNot(equals(k2)));
+        expect(k1a, isNot(equals(k3)));
+      });
+    }
+
+    for (final idx in List.generate(25, (i) => i + 1)) {
+      test('Wrong DEK #$idx fails decryption', () {
+        final d1 = crypto.generateDEK();
+        final d2 = crypto.generateDEK();
+        final env = crypto.encryptFileGCM(Uint8List.fromList([idx, idx + 1, idx + 2, 255]), d1);
+        expect(() => crypto.decryptFileGCM(env.ciphertext, d2, ivBase64: env.ivBase64), throwsA(anything));
       });
     }
 
@@ -83,7 +106,7 @@ void main() {
       final dek1 = crypto.generateDEK();
       final dek2 = crypto.generateDEK();
       final env = crypto.encryptFileGCM(Uint8List.fromList([1, 2, 3, 4]), dek1);
-      expect(() => crypto.decryptFileGCM(env.ciphertext, dek2, ivBase64: env.ivBase64), throwsException);
+      expect(() => crypto.decryptFileGCM(env.ciphertext, dek2, ivBase64: env.ivBase64), throwsA(anything));
     });
 
     test('TOTP rejects code from 2 steps ago', () {

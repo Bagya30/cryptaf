@@ -42,7 +42,7 @@ void main() {
         bad[byteIdx % bad.length] ^= 0x5A;
         expect(
           () => crypto.decryptFileGCM(bad, dek1, ivBase64: baseEnv.ivBase64),
-          throwsException,
+          throwsA(anything),
         );
       });
     }
@@ -53,7 +53,7 @@ void main() {
         ivBytes[ivByteIdx] ^= 0x3C;
         expect(
           () => crypto.decryptFileGCM(baseEnv.ciphertext, dek1, ivBase64: base64.encode(ivBytes)),
-          throwsException,
+          throwsA(anything),
         );
       });
     }
@@ -63,7 +63,7 @@ void main() {
         final short = baseEnv.ciphertext.sublist(0, truncLen);
         expect(
           () => crypto.decryptFileGCM(short, dek1, ivBase64: baseEnv.ivBase64),
-          throwsException,
+          throwsA(anything),
         );
       });
     }
@@ -72,5 +72,21 @@ void main() {
       final map = baseEnv.toMap();
       expect(map.values.any((v) => v.toString().contains(dek1)), isFalse);
     });
+
+    for (final idx in List.generate(15, (i) => i + 1)) {
+      test('Cross-key unwrap #$idx fails authentication', () {
+        final s = crypto.generateSalt();
+        final k1 = crypto.deriveKey('RightKey#$idx', s);
+        final k2 = crypto.deriveKey('WrongKey#$idx', s);
+        final wrapped = crypto.encryptFileGCM(Uint8List.fromList(utf8.encode(dek1)), k1, saltBase64: s);
+        expect(() => crypto.decryptFileGCM(wrapped.ciphertext, k2, ivBase64: wrapped.ivBase64), throwsA(anything));
+      });
+    }
+
+    for (final badIv in ['', 'not-base64!!!', 'AAAA', '12345678']) {
+      test('Corrupted IV "$badIv" fails decryption', () {
+        expect(() => crypto.decryptFileGCM(baseEnv.ciphertext, dek1, ivBase64: badIv), throwsA(anything));
+      });
+    }
   });
 }

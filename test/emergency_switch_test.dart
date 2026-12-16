@@ -145,5 +145,26 @@ void main() {
         expect(() => ctrl.arm(DateTime.utc(2026, 1, 1), Duration(hours: badHours)), throwsArgumentError);
       });
     }
+
+    for (final deltaSec in [-3600, -60, -1]) {
+      test('DmsController isExpired=false at ${deltaSec}s before deadline', () {
+        final ctrl = DmsController();
+        final now = DateTime.utc(2026, 1, 1);
+        ctrl.arm(now, const Duration(hours: 24));
+        expect(ctrl.isExpired(ctrl.deadline!.add(Duration(seconds: deltaSec))), isFalse);
+      });
+    }
+
+    for (final deltaSec in [0, 1, 60, 3600]) {
+      test('DmsController isExpired=true and transitions to expired at +${deltaSec}s', () {
+        final ctrl = DmsController();
+        final now = DateTime.utc(2026, 1, 1);
+        ctrl.arm(now, const Duration(hours: 24));
+        final evalTime = ctrl.deadline!.add(Duration(seconds: deltaSec));
+        expect(ctrl.isExpired(evalTime), isTrue);
+        ctrl.evaluate(evalTime);
+        expect(ctrl.state, equals(DmsState.expired));
+      });
+    }
   });
 }

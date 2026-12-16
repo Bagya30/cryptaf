@@ -47,5 +47,35 @@ void main() {
         expect(RegExp(r'^[0-9]{6}$').hasMatch(code), isTrue);
       });
     }
+
+    for (final vecSecret in [
+      'JBSWY3DPEHPK3PXP',
+      'GEZDGNBVGY3TQOJQ',
+      'MFRGGZDFMZTWQ2LK',
+      'KRSXG5CTMVRXEZLU',
+      'NBSWY3DPO5XXE3DE',
+      'ORSXG5A=',
+      'KRUGS4ZANFZSAYJA',
+      'ONXW2ZJAMJQWIZJO',
+      'MZXW6YTBOI======',
+      'MFRA====',
+      'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+      'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+      'NB2W45DFO5XSAZ3J',
+      'ORSXG5C7MRQXE3TP',
+      'KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU',
+    ]) {
+      test('Verifies current-window TOTP for Base32 secret (${vecSecret.substring(0, 6)}...)', () {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final code = OTP.generateTOTPCodeString(vecSecret, now, isGoogle: true, algorithm: Algorithm.SHA1);
+        expect(totp.verifyTOTP(vecSecret, code), isTrue);
+      });
+    }
+
+    for (final badLen in ['1', '12', '123', '1234', '12345678', '123456789', ' 123456', '123456 ', '12.345', '12/345']) {
+      test('Rejects non-6-digit TOTP "$badLen"', () {
+        expect(totp.verifyTOTP(secret, badLen), isFalse);
+      });
+    }
   });
 }
