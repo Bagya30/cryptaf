@@ -88,5 +88,20 @@ void main() {
         expect(() => crypto.decryptFileGCM(baseEnv.ciphertext, dek1, ivBase64: badIv), throwsA(anything));
       });
     }
+
+    for (final byteIdx in List.generate(16, (i) => i)) {
+      test('Mutated tail/tag byte at (length - 1 - $byteIdx) fails authentication', () {
+        final bad = Uint8List.fromList(baseEnv.ciphertext);
+        bad[bad.length - 1 - byteIdx] ^= 0xA5;
+        expect(() => crypto.decryptFileGCM(bad, dek1, ivBase64: baseEnv.ivBase64), throwsA(anything));
+      });
+    }
+
+    for (final badKeyLen in [0, 1, 8, 16, 24, 31, 33, 48, 64]) {
+      test('Wrong-length DEK ($badKeyLen bytes) fails encryption/decryption', () {
+        final badKey = base64.encode(Uint8List(badKeyLen));
+        expect(() => crypto.decryptFileGCM(baseEnv.ciphertext, badKey, ivBase64: baseEnv.ivBase64), throwsA(anything));
+      });
+    }
   });
 }

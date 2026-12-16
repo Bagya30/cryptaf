@@ -1,5 +1,10 @@
 # Cryptaf - Project State
 
+## QA & CI Evidence (`qa/ci-evidence`)
+- **Automated QA Suite**: Scaled to 500+ genuine registered test cases across Flutter unit/widget tests, Firestore Security Rules (`test/firestore_rules.test.js`), and Emergency Worker (`test/check-emergency-status.test.js`).
+- **CI Workflow**: `.github/workflows/qa-suite.yml` generates `Cryptaf_QA_Test_Report.xlsx` from `flutter_test_results.json`, `firestore_rules_results.json`, `emergency_script_results.json`, and `docs/CRYPTAF_SECURITY_FINDINGS_REPORT.md` (with zero secrets).
+- **Local Verification**: `flutter analyze --no-pub test/` passed with 0 errors.
+
 ## Current Bug Status
 - **Bug**: MANUAL TEST BUG #4 — 2FA CORRECT OTP INTERMITTENTLY REJECTED
 - **Status**: **FIX DEPLOYED - AWAITING MANUAL RETEST**

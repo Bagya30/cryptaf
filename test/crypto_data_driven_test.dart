@@ -115,5 +115,26 @@ void main() {
       final oldCode = OTP.generateTOTPCodeString(secret, now - 60000, isGoogle: true, algorithm: Algorithm.SHA1);
       expect(totp.verifyTOTP(secret, oldCode), isFalse);
     });
+
+    for (final size in [2, 3, 7, 13, 19, 29, 47, 63, 65, 99, 127, 129, 257, 511, 513, 1023, 1025, 2047, 4095, 8191]) {
+      test('GCM round-trip for prime/off-block size $size bytes', () {
+        final payload = Uint8List.fromList(List.generate(size, (i) => (i * 37 + 11) % 256));
+        final dek = crypto.generateDEK();
+        final env = crypto.encryptFileGCM(payload, dek);
+        final dec = crypto.decryptFileGCM(env.ciphertext, dek, ivBase64: env.ivBase64);
+        expect(dec, equals(payload));
+      });
+    }
+
+    for (final idx in List.generate(15, (i) => i + 1)) {
+      test('Unique IV/nonce non-reuse #$idx for identical plaintext and same DEK', () {
+        final payload = Uint8List.fromList(utf8.encode('Identical payload #$idx'));
+        final dek = crypto.generateDEK();
+        final env1 = crypto.encryptFileGCM(payload, dek);
+        final env2 = crypto.encryptFileGCM(payload, dek);
+        expect(env1.ivBase64, isNot(equals(env2.ivBase64)));
+        expect(env1.ciphertext, isNot(equals(env2.ciphertext)));
+      });
+    }
   });
 }

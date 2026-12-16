@@ -77,5 +77,19 @@ void main() {
         expect(totp.verifyTOTP(secret, badLen), isFalse);
       });
     }
+
+    for (final offset in [-20, -15, -12, -9, -7, -6, 6, 7, 9, 12, 15, 20]) {
+      test('Rejects distant time-step offset $offset', () {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final code = OTP.generateTOTPCodeString(secret, now + offset * 30000, isGoogle: true, algorithm: Algorithm.SHA1);
+        expect(totp.verifyTOTP(secret, code), isFalse);
+      });
+    }
+
+    for (final badChar in ['00000A', 'A00000', '123O56', '123l56', '12+456', '12*456', '12_456', '12=456']) {
+      test('Rejects non-numeric TOTP "$badChar"', () {
+        expect(totp.verifyTOTP(secret, badChar), isFalse);
+      });
+    }
   });
 }

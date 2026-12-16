@@ -166,5 +166,25 @@ void main() {
         expect(ctrl.state, equals(DmsState.expired));
       });
     }
+
+    for (final days in [1, 2, 3, 7, 14, 30, 60, 90, 180, 365]) {
+      test('DmsController accepts $days days duration and toggles off cleanly', () {
+        final ctrl = DmsController();
+        final now = DateTime.utc(2026, 1, 1);
+        ctrl.arm(now, Duration(days: days));
+        expect(ctrl.state, equals(DmsState.active));
+        expect(ctrl.isExpired(now.add(Duration(days: days))), isTrue);
+        ctrl.toggleOff();
+        expect(ctrl.state, equals(DmsState.off));
+        expect(ctrl.deadline, isNull);
+      });
+    }
+
+    for (final badDays in [366, 400, 500, 730, 1000]) {
+      test('DmsController rejects >365d duration ($badDays days)', () {
+        final ctrl = DmsController();
+        expect(() => ctrl.arm(DateTime.utc(2026, 1, 1), Duration(days: badDays)), throwsArgumentError);
+      });
+    }
   });
 }
