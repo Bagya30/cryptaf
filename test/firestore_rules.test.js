@@ -390,4 +390,16 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('passwords').doc('p1').set({ title: 'Test' }));
     await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('notes').doc('n1').set({ title: 'Note' }));
   });
+
+  for (const col of ['files', 'passwords', 'notes', 'nominees', 'publicMeta', 'digital_will', 'activity_logs']) {
+    it(`36+. Unauthenticated user cannot write to ${col}`, async () => {
+      const unauthDb = testEnv.unauthenticatedContext().firestore();
+      await assertFails(unauthDb.collection('users').doc(ownerId).collection(col).doc('x1').set({ test: true }));
+    });
+  }
+
+  it('43. Nominee cannot update owner root user document', async () => {
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertFails(nomineeDb.collection('users').doc(ownerId).set({ twoFactorEnabled: false }));
+  });
 });

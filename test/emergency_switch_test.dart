@@ -131,7 +131,7 @@ void main() {
       final c = DmsController();
       expect(c.isExpired(base.add(const Duration(days: 100))), isFalse);
     });
-    for (final hours in [24, 48, 72, 168, 720, 8760, 87600]) {
+    for (final hours in [24, 48, 72, 168, 360, 720, 2160, 4320, 8760, 17520, 43800, 87600]) {
       test('FirestoreService.computeEffectiveDeadline accepts $hours hours', () {
         final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
         final out = FirestoreService.computeEffectiveDeadline({
@@ -143,7 +143,7 @@ void main() {
       });
     }
 
-    for (final badHours in [0, -1, -24, 87601, '72', null]) {
+    for (final badHours in [0, -1, -24, 87601, 72.5, true, '72', null]) {
       test('FirestoreService.computeEffectiveDeadline rejects invalid duration $badHours', () {
         final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
         final out = FirestoreService.computeEffectiveDeadline({

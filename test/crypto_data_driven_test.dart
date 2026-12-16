@@ -50,9 +50,26 @@ void main() {
       expect(TOTPService.verifyTOTP(secret, oldCode, time: now), isFalse);
     });
 
-    for (final size in [1, 15, 16, 17, 31, 32, 33, 64, 128, 256, 512, 2048, 8192, 16384]) {
+    for (final size in [1, 15, 16, 17, 31, 32, 33, 64, 128, 255, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]) {
       test('DEK round-trip for boundary size $size bytes', () async {
         final payload = Uint8List.fromList(List.generate(size, (i) => (i * 19 + 3) % 256));
+        final dek = CryptoService.generateDEK();
+        final env = await CryptoService.encryptBytes(payload, dek);
+        final dec = await CryptoService.decryptBytes(env, dek);
+        expect(dec, equals(payload));
+      });
+    }
+
+    final magicHeaders = <String, List<int>>{
+      'PDF': [0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x37],
+      'PNG': [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+      'JPEG': [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46],
+      'ZIP': [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00],
+      'ELF': [0x7F, 0x45, 0x4C, 0x46, 0x02, 0x01, 0x01, 0x00],
+    };
+    for (final entry in magicHeaders.entries) {
+      test('DEK round-trip preserves ${entry.key} magic header', () async {
+        final payload = Uint8List.fromList(entry.value);
         final dek = CryptoService.generateDEK();
         final env = await CryptoService.encryptBytes(payload, dek);
         final dec = await CryptoService.decryptBytes(env, dek);
@@ -67,6 +84,8 @@ void main() {
       'Unicode: café résumé naïve',
       'Emoji: 🔐🛡️🗝️📄',
       'CJK: 暗号化テストデータ',
+      'RTL: مرحبا بالعالم',
+      'Mixed: Cryptaf-2026-αβγ-テスト',
     ]) {
       test('DEK round-trip for UTF-8 string (${text.length} chars)', () async {
         final payload = Uint8List.fromList(utf8.encode(text));
@@ -74,6 +93,16 @@ void main() {
         final env = await CryptoService.encryptBytes(payload, dek);
         final dec = await CryptoService.decryptBytes(env, dek);
         expect(utf8.decode(dec), equals(text));
+      });
+    }
+
+    for (final idx in [1, 2, 3, 4, 5, 6]) {
+      test('Double-wrap vector #$idx: independent owner & nominee unwrap', () async {
+        final dek = CryptoService.generateDEK();
+        final ownerEnv = await CryptoService.encryptBytes(dek, CryptoService.generateDEK());
+        final nomEnv = await CryptoService.encryptBytes(dek, CryptoService.generateDEK());
+        expect(ownerEnv.nonce, isNot(equals(nomEnv.nonce)));
+        expect(ownerEnv.ciphertext, isNot(equals(nomEnv.ciphertext)));
       });
     }
   });

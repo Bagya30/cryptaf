@@ -76,7 +76,7 @@ void main() {
       expect(() => CryptoService.decryptBytes(env, dek1), throwsException);
     });
 
-    for (final byteIdx in [0, 1, 5, 10, 15, 20]) {
+    for (final byteIdx in [0, 1, 2, 3, 4, 5, 7, 10, 12, 15, 18, 20]) {
       test('Mutated ciphertext at index $byteIdx fails authentication', () async {
         if (byteIdx < baseEnv.ciphertext.length) {
           final bad = Uint8List.fromList(baseEnv.ciphertext);
@@ -87,7 +87,7 @@ void main() {
       });
     }
 
-    for (final nonceIdx in [0, 3, 6, 9, 11]) {
+    for (final nonceIdx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
       test('Mutated nonce at index $nonceIdx fails authentication', () async {
         final badNonce = Uint8List.fromList(baseEnv.nonce);
         badNonce[nonceIdx] ^= 0x3C;
@@ -96,7 +96,7 @@ void main() {
       });
     }
 
-    for (final macIdx in [0, 4, 8, 12, 15]) {
+    for (final macIdx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) {
       test('Mutated MAC at index $macIdx fails authentication', () async {
         final badMac = Uint8List.fromList(baseEnv.mac);
         badMac[macIdx] ^= 0x7E;

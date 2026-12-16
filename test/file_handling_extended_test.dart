@@ -79,5 +79,24 @@ void main() {
     test('Routes null filename -> download', () {
       expect(classifyPreviewType(null), equals('download'));
     });
+    for (final has2fa in [false, true]) {
+      for (final hasBio in [false, true]) {
+        for (final hasNom in [false, true]) {
+          for (final hasEmg in [false, true]) {
+            test('SecurityScoreHelper 2fa=$has2fa bio=$hasBio nom=$hasNom emg=$hasEmg is bounded 0..100', () {
+              final score = SecurityScoreHelper.calculateScore(
+                has2FA: has2fa,
+                hasBiometrics: hasBio,
+                hasNominee: hasNom,
+                hasEmergencyEnabled: hasEmg,
+                encryptedFileCount: 2,
+                totalFileCount: 4,
+              );
+              expect(score, inInclusiveRange(0, 100));
+            });
+          }
+        }
+      }
+    }
   });
 }

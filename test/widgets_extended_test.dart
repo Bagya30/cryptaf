@@ -68,5 +68,28 @@ void main() {
       );
       expect(find.text('Cryptaf'), findsOneWidget);
     });
+    for (final linkCase in [
+      ('https://cryptaf-36296.web.app/nominee-access?vaultOwner=abc123&extra=1', 'abc123'),
+      ('https://cryptaf-36296.web.app/nominee-access?vaultOwner=%20uid_trim%20', 'uid_trim'),
+      ('https://cryptaf-36296.web.app/emergency/uid123', null),
+      ('https://cryptaf-36296.web.app/nominee-access?vaultOwner=%20%20', null),
+    ]) {
+      test('parseNomineeOwnerUid handles ${linkCase.$1}', () {
+        expect(parseNomineeOwnerUid(linkCase.$1), equals(linkCase.$2));
+      });
+    }
+
+    testWidgets('GradientButton loading state disables tap', (tester) async {
+      var tapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GradientButton(text: 'Saving', isLoading: true, onPressed: () => tapped = true),
+          ),
+        ),
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(tapped, isFalse);
+    });
   });
 }

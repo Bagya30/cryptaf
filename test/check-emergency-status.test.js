@@ -176,4 +176,22 @@ describe('Emergency Status Worker (check-emergency-status.js)', () => {
       sendEmail: async () => { throw new Error('EmailJS 500'); },
     })).resolves.not.toThrow();
   });
+
+  for (const badTs of ['not-a-date', 12345, {}, null]) {
+    test(`21+. Skips malformed deadline ${JSON.stringify(badTs)} safely`, async () => {
+      const nom = new MockDocRef('n1', { email: 'nom@example.com', name: 'Nom' });
+      const u = new MockDocRef('u_bad', { emergencyEnabled: true, emergencyDeadline: badTs }, { nominees: new MockCollection([nom]) });
+      const sent = [];
+      await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+      expect(sent).toHaveLength(0);
+    });
+  }
+
+  test('25. Skips nominee with empty email', async () => {
+    const nom = new MockDocRef('n_empty', { email: '', name: 'Empty' });
+    const u = new MockDocRef('u_empty_nom', { emergencyEnabled: true, emergencyDeadline: new Date('2026-06-14T00:00:00Z') }, { nominees: new MockCollection([nom]) });
+    const sent = [];
+    await checkEmergencyStatus(new MockFirestore([u]), { now, sendEmail: async (p) => sent.push(p) });
+    expect(sent).toHaveLength(0);
+  });
 });

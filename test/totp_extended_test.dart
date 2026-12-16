@@ -35,7 +35,15 @@ void main() {
       });
     }
 
-    for (final offset in [-10, -5, -4, 4, 5, 10]) {
+    for (final sec in [0, 1, 14, 15, 29, 30, 31, 45, 59, 60]) {
+      test('Validates TOTP at second boundary T=${sec}s', () {
+        final t = DateTime.utc(2026, 6, 15, 12, 0, 0).add(Duration(seconds: sec));
+        final code = TOTPService.generateTOTP(secret, time: t);
+        expect(TOTPService.verifyTOTP(secret, code, time: t), isTrue);
+      });
+    }
+
+    for (final offset in [-10, -8, -5, -4, 4, 5, 8, 10]) {
       test('Rejects far out-of-window offset $offset steps', () {
         final t = baseTime.add(Duration(seconds: offset * 30));
         final code = TOTPService.generateTOTP(secret, time: t);
@@ -43,7 +51,7 @@ void main() {
       });
     }
 
-    for (final minute in [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]) {
+    for (final minute in [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 54, 57]) {
       test('Generates valid 6-digit numeric TOTP at minute $minute', () {
         final t = DateTime.utc(2026, 6, 15, 12, minute, 0);
         final code = TOTPService.generateTOTP(secret, time: t);
