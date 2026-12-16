@@ -33,7 +33,9 @@ def parse_flutter_ndjson(path: Path) -> list[dict]:
                 name = t.get("name", "")
                 if not name.startswith("loading "):
                     tests[t["id"]] = (name, t.get("url", ""))
-            elif ev.get("type") == "testDone" and not ev.get("hidden") and ev.get("testID") in tests:
+            elif ev.get("type") == "testDone" and ev.get("testID") in tests and (
+                not ev.get("hidden") or ev.get("result") in ("failure", "error")
+            ):
                 tid = ev["testID"]
                 name, url = tests[tid]
                 res = ev.get("result", "error")

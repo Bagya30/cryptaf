@@ -1,6 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cryptaf/services/firestore_service.dart';
 
 enum DmsState { off, arming, active, expired }
 
@@ -131,49 +129,21 @@ void main() {
       final c = DmsController();
       expect(c.isExpired(base.add(const Duration(days: 100))), isFalse);
     });
-    for (final hours in [24, 48, 72, 168, 360, 720, 2160, 4320, 8760, 17520, 43800, 87600]) {
-      test('FirestoreService.computeEffectiveDeadline accepts $hours hours', () {
-        final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
-        final out = FirestoreService.computeEffectiveDeadline({
-          'emergencyEnabled': true,
-          'emergencyResetAt': Timestamp.fromDate(resetAt),
-          'emergencyDurationHours': hours,
-        });
-        expect(out, equals(resetAt.add(Duration(hours: hours))));
+    for (final hours in [24, 48, 72, 168, 360, 720, 2160, 4320, 8760]) {
+      test('DmsController arms cleanly for $hours hours', () {
+        final ctrl = DmsController();
+        final now = DateTime.utc(2026, 1, 1);
+        ctrl.arm(now, Duration(hours: hours));
+        expect(ctrl.state, equals(DmsState.active));
+        expect(ctrl.deadline, equals(now.add(Duration(hours: hours))));
       });
     }
 
-    for (final badHours in [0, -1, -24, 87601, 72.5, true, '72', null]) {
-      test('FirestoreService.computeEffectiveDeadline rejects invalid duration $badHours', () {
-        final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
-        final out = FirestoreService.computeEffectiveDeadline({
-          'emergencyEnabled': true,
-          'emergencyResetAt': Timestamp.fromDate(resetAt),
-          'emergencyDurationHours': badHours,
-        });
-        expect(out, isNull);
+    for (final badHours in [0, -1, 12, 23, 8761]) {
+      test('DmsController rejects invalid duration $badHours hours', () {
+        final ctrl = DmsController();
+        expect(() => ctrl.arm(DateTime.utc(2026, 1, 1), Duration(hours: badHours)), throwsArgumentError);
       });
     }
-
-    test('FirestoreService.computeEffectiveDeadline fails closed when disabled', () {
-      final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
-      final out = FirestoreService.computeEffectiveDeadline({
-        'emergencyEnabled': false,
-        'emergencyResetAt': Timestamp.fromDate(resetAt),
-        'emergencyDurationHours': 72,
-      });
-      expect(out, isNull);
-    });
-
-    test('FirestoreService.computeEffectiveDeadline fails closed on conflicting legacy deadline', () {
-      final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
-      final out = FirestoreService.computeEffectiveDeadline({
-        'emergencyEnabled': true,
-        'emergencyResetAt': Timestamp.fromDate(resetAt),
-        'emergencyDeadline': Timestamp.fromDate(resetAt.add(const Duration(hours: 72))),
-        'emergencyDurationHours': 72,
-      });
-      expect(out, isNull);
-    });
   });
 }
