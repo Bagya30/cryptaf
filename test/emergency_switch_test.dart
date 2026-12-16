@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cryptaf/services/firestore_service.dart';
 
 enum DmsState { off, arming, active, expired }
 
@@ -128,6 +130,50 @@ void main() {
     test('OFF state never reports expired even if evaluated at future time', () {
       final c = DmsController();
       expect(c.isExpired(base.add(const Duration(days: 100))), isFalse);
+    });
+    for (final hours in [24, 48, 72, 168, 720, 8760, 87600]) {
+      test('FirestoreService.computeEffectiveDeadline accepts $hours hours', () {
+        final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
+        final out = FirestoreService.computeEffectiveDeadline({
+          'emergencyEnabled': true,
+          'emergencyResetAt': Timestamp.fromDate(resetAt),
+          'emergencyDurationHours': hours,
+        });
+        expect(out, equals(resetAt.add(Duration(hours: hours))));
+      });
+    }
+
+    for (final badHours in [0, -1, -24, 87601, '72', null]) {
+      test('FirestoreService.computeEffectiveDeadline rejects invalid duration $badHours', () {
+        final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
+        final out = FirestoreService.computeEffectiveDeadline({
+          'emergencyEnabled': true,
+          'emergencyResetAt': Timestamp.fromDate(resetAt),
+          'emergencyDurationHours': badHours,
+        });
+        expect(out, isNull);
+      });
+    }
+
+    test('FirestoreService.computeEffectiveDeadline fails closed when disabled', () {
+      final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
+      final out = FirestoreService.computeEffectiveDeadline({
+        'emergencyEnabled': false,
+        'emergencyResetAt': Timestamp.fromDate(resetAt),
+        'emergencyDurationHours': 72,
+      });
+      expect(out, isNull);
+    });
+
+    test('FirestoreService.computeEffectiveDeadline fails closed on conflicting legacy deadline', () {
+      final resetAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
+      final out = FirestoreService.computeEffectiveDeadline({
+        'emergencyEnabled': true,
+        'emergencyResetAt': Timestamp.fromDate(resetAt),
+        'emergencyDeadline': Timestamp.fromDate(resetAt.add(const Duration(hours: 72))),
+        'emergencyDurationHours': 72,
+      });
+      expect(out, isNull);
     });
   });
 }

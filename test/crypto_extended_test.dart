@@ -76,6 +76,35 @@ void main() {
       expect(() => CryptoService.decryptBytes(env, dek1), throwsException);
     });
 
+    for (final byteIdx in [0, 1, 5, 10, 15, 20]) {
+      test('Mutated ciphertext at index $byteIdx fails authentication', () async {
+        if (byteIdx < baseEnv.ciphertext.length) {
+          final bad = Uint8List.fromList(baseEnv.ciphertext);
+          bad[byteIdx] ^= 0x5A;
+          final env = GCMEnvelope(ciphertext: bad, nonce: baseEnv.nonce, mac: baseEnv.mac, salt: baseEnv.salt);
+          expect(() => CryptoService.decryptBytes(env, dek1), throwsException);
+        }
+      });
+    }
+
+    for (final nonceIdx in [0, 3, 6, 9, 11]) {
+      test('Mutated nonce at index $nonceIdx fails authentication', () async {
+        final badNonce = Uint8List.fromList(baseEnv.nonce);
+        badNonce[nonceIdx] ^= 0x3C;
+        final env = GCMEnvelope(ciphertext: baseEnv.ciphertext, nonce: badNonce, mac: baseEnv.mac, salt: baseEnv.salt);
+        expect(() => CryptoService.decryptBytes(env, dek1), throwsException);
+      });
+    }
+
+    for (final macIdx in [0, 4, 8, 12, 15]) {
+      test('Mutated MAC at index $macIdx fails authentication', () async {
+        final badMac = Uint8List.fromList(baseEnv.mac);
+        badMac[macIdx] ^= 0x7E;
+        final env = GCMEnvelope(ciphertext: baseEnv.ciphertext, nonce: baseEnv.nonce, mac: badMac, salt: baseEnv.salt);
+        expect(() => CryptoService.decryptBytes(env, dek1), throwsException);
+      });
+    }
+
     test('GCMEnvelope.toMap does not expose raw DEK', () {
       final map = baseEnv.toMap();
       final rawB64 = base64Encode(dek1);

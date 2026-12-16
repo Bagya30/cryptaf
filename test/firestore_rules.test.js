@@ -319,4 +319,75 @@ describe('Cryptaf Firestore Security Rules - Deadline & Nominee Auth', () => {
     await assertFails(nomineeDb.collection('users').doc(ownerId).collection('privateInheritanceKeys').get());
     await assertFails(unauthDb.collection('users').doc(ownerId).collection('privateInheritanceKeys').get());
   });
+
+  it('22. Disabled switch with expired timestamp denies nominee file read', async () => {
+    const past = Timestamp.fromDate(new Date(Date.now() - 3600000));
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+        emergencyEnabled: false,
+        emergencyDeadline: past,
+      });
+      await db.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).set({
+        email: nomineeEmail,
+        uid: nomineeUid,
+      });
+      await db.collection('users').doc(ownerId).collection('files').doc('f1').set({ isInheritable: true });
+    });
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('f1').get());
+  });
+
+  it('23. Non-inheritable file is denied to nominee even after expiry', async () => {
+    const past = Timestamp.fromDate(new Date(Date.now() - 3600000));
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection('users').doc(ownerId).collection('publicMeta').doc('info').set({
+        emergencyEnabled: true,
+        emergencyDeadline: past,
+      });
+      await db.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).set({
+        email: nomineeEmail,
+        uid: nomineeUid,
+      });
+      await db.collection('users').doc(ownerId).collection('files').doc('f2').set({ isInheritable: false });
+    });
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('files').doc('f2').get());
+  });
+
+  for (const col of ['files', 'passwords', 'notes', 'digital_will', 'activity_logs']) {
+    it(`24+. Nominee cannot write to owner ${col} collection`, async () => {
+      const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+      await assertFails(nomineeDb.collection('users').doc(ownerId).collection(col).doc('doc1').set({ test: true }));
+    });
+  }
+
+  for (const col of ['files', 'passwords', 'notes', 'nominees', 'publicMeta']) {
+    it(`29+. Unrelated authenticated user cannot read or write owner ${col}`, async () => {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().collection('users').doc(ownerId).collection(col).doc('item1').set({ test: true });
+      });
+      const otherDb = testEnv.authenticatedContext('unrelated_uid', { email: 'other@example.com', email_verified: true }).firestore();
+      await assertFails(otherDb.collection('users').doc(ownerId).collection(col).doc('item1').get());
+      await assertFails(otherDb.collection('users').doc(ownerId).collection(col).doc('item1').set({ tamper: true }));
+    });
+  }
+
+  it('34. Nominee cannot delete owner nominee record', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).set({
+        email: nomineeEmail,
+        uid: nomineeUid,
+      });
+    });
+    const nomineeDb = testEnv.authenticatedContext(nomineeUid, { email: nomineeEmail, email_verified: true }).firestore();
+    await assertFails(nomineeDb.collection('users').doc(ownerId).collection('nominees').doc(nomineeEmail).delete());
+  });
+
+  it('35. Owner can read and write their own passwords and notes', async () => {
+    const ownerDb = testEnv.authenticatedContext(ownerId, { email: 'owner@example.com', email_verified: true }).firestore();
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('passwords').doc('p1').set({ title: 'Test' }));
+    await assertSucceeds(ownerDb.collection('users').doc(ownerId).collection('notes').doc('n1').set({ title: 'Note' }));
+  });
 });

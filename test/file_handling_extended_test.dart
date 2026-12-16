@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cryptaf/utils/app_constants.dart';
+import 'package:cryptaf/utils/security_score_helper.dart';
 
 String classifyPreviewType(String? filename) {
   if (filename == null || filename.trim().isEmpty) return 'download';
@@ -43,6 +45,36 @@ void main() {
         expect(classifyPreviewType(entry.key), equals(entry.value));
       });
     }
+
+    for (final cat in ['Documents', 'Financial', 'Medical', 'Legal']) {
+      test('AppConstants.fileCategories contains $cat', () {
+        expect(AppConstants.fileCategories, contains(cat));
+      });
+    }
+
+    test('SecurityScoreHelper minimum score is 0', () {
+      final score = SecurityScoreHelper.calculateScore(
+        has2FA: false,
+        hasBiometrics: false,
+        hasNominee: false,
+        hasEmergencyEnabled: false,
+        encryptedFileCount: 0,
+        totalFileCount: 0,
+      );
+      expect(score, equals(0));
+    });
+
+    test('SecurityScoreHelper maximum score is 100', () {
+      final score = SecurityScoreHelper.calculateScore(
+        has2FA: true,
+        hasBiometrics: true,
+        hasNominee: true,
+        hasEmergencyEnabled: true,
+        encryptedFileCount: 5,
+        totalFileCount: 5,
+      );
+      expect(score, equals(100));
+    });
 
     test('Routes null filename -> download', () {
       expect(classifyPreviewType(null), equals('download'));

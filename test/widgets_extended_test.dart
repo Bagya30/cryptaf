@@ -1,4 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cryptaf/widgets/glass_container.dart';
+import 'package:cryptaf/widgets/gradient_button.dart';
+import 'package:cryptaf/main.dart' show GoldShimmerText;
 
 String? parseNomineeOwnerUid(String rawUri) {
   final uri = Uri.tryParse(rawUri);
@@ -25,6 +29,44 @@ void main() {
 
     test('Returns null for unrelated path', () {
       expect(parseNomineeOwnerUid('https://cryptaf-36296.web.app/login?vaultOwner=uid123'), isNull);
+    });
+
+    for (final label in ['Sign In', 'Encrypt & Upload', 'Arm Switch', 'Save Note']) {
+      testWidgets('GradientButton renders "$label" and handles tap', (tester) async {
+        var tapped = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: GradientButton(text: label, onPressed: () => tapped = true),
+            ),
+          ),
+        );
+        expect(find.text(label), findsOneWidget);
+        await tester.tap(find.text(label));
+        expect(tapped, isTrue);
+      });
+    }
+
+    testWidgets('GlassContainer renders child widget', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: GlassContainer(child: Text('Vault Card')),
+          ),
+        ),
+      );
+      expect(find.text('Vault Card'), findsOneWidget);
+    });
+
+    testWidgets('GoldShimmerText renders text', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: GoldShimmerText(text: 'Cryptaf'),
+          ),
+        ),
+      );
+      expect(find.text('Cryptaf'), findsOneWidget);
     });
   });
 }
