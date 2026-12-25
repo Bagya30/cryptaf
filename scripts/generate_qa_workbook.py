@@ -62,12 +62,22 @@ def parse_flutter_ndjson(
         rows.append(_make_row(next_id(), "flutter_test", "Flutter test suite output", "ERROR", details=msg))
         return rows, diagnostics
 
-    tests: dict[int, tuple[str, str, bool]] = {}
+    suites: dict[int, str] = {}
+    tests: dict[int, tuple[str, str, str, int | None, bool]] = {}
     counted_ids: set[int] = set()
     saw_done = False
     done_success: bool | None = None
     malformed_lines = 0
     error_events: list[str] = []
+
+    def resolve_suite(suite_id: int | None, root_url: str, url: str) -> str:
+        if suite_id is not None and suite_id in suites:
+            return suites[suite_id]
+        if root_url:
+            return Path(root_url).name
+        if url and not url.startswith("package:flutter_test/"):
+            return Path(url).name
+        return "flutter_test"
 
     for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
         line = raw_line.strip()
@@ -86,28 +96,40 @@ def parse_flutter_ndjson(
             continue
 
         ev_type = ev.get("type")
-        if ev_type == "testStart":
+        if ev_type == "suite":
+            s = ev.get("suite", {})
+            sid = s.get("id")
+            spath = str(s.get("path", "")).strip()
+            if sid is not None and spath:
+                suites[sid] = Path(spath).name
+        elif ev_type == "testStart":
             t = ev.get("test", {})
             tid = t.get("id")
             name = str(t.get("name", ""))
             url = str(t.get("url", ""))
+            root_url = str(t.get("root_url", ""))
+            suite_id = t.get("suiteID")
             is_loading = name.startswith("loading ")
             if tid is not None:
-                tests[tid] = (name, url, is_loading)
+                tests[tid] = (name, url, root_url, suite_id, is_loading)
         elif ev_type == "error":
             err_msg = str(ev.get("error", "Unknown test runner error")).strip()
             tid = ev.get("testID")
             suite_name = "flutter_test"
-            if tid in tests and tests[tid][1]:
-                suite_name = Path(tests[tid][1]).name
-            elif tid in tests and tests[tid][0].startswith("loading "):
-                suite_name = Path(tests[tid][0].removeprefix("loading ").strip()).name
+            if tid in tests:
+                t_name, t_url, t_root_url, t_suite_id, _ = tests[tid]
+                if t_name.startswith("loading "):
+                    suite_name = Path(t_name.removeprefix("loading ").strip()).name or "flutter_test"
+                else:
+                    suite_name = resolve_suite(t_suite_id, t_root_url, t_url)
             error_events.append(f"[{suite_name}] {err_msg}")
         elif ev_type == "testDone":
             tid = ev.get("testID")
             if tid is None or tid in counted_ids:
                 continue
-            name, url, is_loading = tests.get(tid, (f"testID:{tid}", "", False))
+            name, url, root_url, suite_id, is_loading = tests.get(
+                tid, (f"testID:{tid}", "", "", None, False)
+            )
             res = str(ev.get("result", "error")).lower()
             hidden = bool(ev.get("hidden", False))
             skipped = bool(ev.get("skipped", False))
@@ -144,7 +166,7 @@ def parse_flutter_ndjson(
             else:
                 status = "ERROR"
 
-            suite_name = Path(url).name if url else "flutter_test"
+            suite_name = resolve_suite(suite_id, root_url, url)
             rows.append(
                 _make_row(
                     next_id(),

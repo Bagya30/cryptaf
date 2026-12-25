@@ -204,6 +204,103 @@ class TestQAReportingFixtures(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertTrue(out_xlsx.is_file())
 
+    def test_10_widget_test_package_url_with_root_url_and_suite_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            qa_dir = self._setup_valid_dir(Path(td))
+            (qa_dir / "flutter_test_results.json").write_text(
+                _ndjson([
+                    {"type": "suite", "suite": {"id": 422, "path": "test/widget_test.dart"}},
+                    {"type": "testStart", "test": {"id": 423, "name": "loading test/widget_test.dart", "suiteID": 422}},
+                    {"type": "testDone", "testID": 423, "result": "success", "hidden": True, "skipped": False, "time": 10},
+                    {
+                        "type": "testStart",
+                        "test": {
+                            "id": 427,
+                            "name": "GoldShimmerText renders correctly",
+                            "suiteID": 422,
+                            "url": "package:flutter_test/src/widget_tester.dart",
+                            "root_url": "file:///home/runner/work/cryptaf/cryptaf/test/widget_test.dart",
+                        },
+                    },
+                    {"type": "testDone", "testID": 427, "result": "success", "hidden": False, "skipped": False, "time": 25},
+                    {"type": "done", "success": True, "time": 40},
+                ]),
+                encoding="utf-8",
+            )
+            meta = json.loads((qa_dir / "qa_run_meta.json").read_text(encoding="utf-8"))
+            meta["expected_suites"]["flutter_tests"] = ["widget_test.dart"]
+            (qa_dir / "qa_run_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            rc, info = gqw.generate_report(qa_dir, qa_dir / "out.xlsx", lcov_path=Path(td) / "m.info", sec_path=Path(td) / "m.md")
+            self.assertEqual(rc, 0)
+            self.assertEqual(info["overall_gate"], "PASS")
+            self.assertEqual(info["suites"]["Flutter Tests"]["NOT RUN"], 0)
+            self.assertEqual(info["suites"]["Flutter Tests"]["PASS"], 1)
+
+    def test_11_widget_test_root_url_fallback_without_suite_event(self):
+        with tempfile.TemporaryDirectory() as td:
+            qa_dir = self._setup_valid_dir(Path(td))
+            (qa_dir / "flutter_test_results.json").write_text(
+                _ndjson([
+                    {
+                        "type": "testStart",
+                        "test": {
+                            "id": 427,
+                            "name": "GoldShimmerText renders correctly",
+                            "suiteID": 999,
+                            "url": "package:flutter_test/src/widget_tester.dart",
+                            "root_url": "file:///home/runner/work/cryptaf/cryptaf/test/widget_test.dart",
+                        },
+                    },
+                    {"type": "testDone", "testID": 427, "result": "success", "hidden": False, "skipped": False, "time": 25},
+                    {"type": "done", "success": True, "time": 40},
+                ]),
+                encoding="utf-8",
+            )
+            meta = json.loads((qa_dir / "qa_run_meta.json").read_text(encoding="utf-8"))
+            meta["expected_suites"]["flutter_tests"] = ["widget_test.dart"]
+            (qa_dir / "qa_run_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            rc, info = gqw.generate_report(qa_dir, qa_dir / "out.xlsx", lcov_path=Path(td) / "m.info", sec_path=Path(td) / "m.md")
+            self.assertEqual(rc, 0)
+            self.assertEqual(info["suites"]["Flutter Tests"]["NOT RUN"], 0)
+
+    def test_12_registered_suite_only_hidden_loading_no_actual_tests_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            qa_dir = self._setup_valid_dir(Path(td))
+            (qa_dir / "flutter_test_results.json").write_text(
+                _ndjson([
+                    {"type": "suite", "suite": {"id": 10, "path": "test/widget_test.dart"}},
+                    {"type": "testStart", "test": {"id": 11, "name": "loading test/widget_test.dart", "suiteID": 10}},
+                    {"type": "testDone", "testID": 11, "result": "success", "hidden": True, "skipped": False, "time": 10},
+                    {"type": "done", "success": True, "time": 20},
+                ]),
+                encoding="utf-8",
+            )
+            meta = json.loads((qa_dir / "qa_run_meta.json").read_text(encoding="utf-8"))
+            meta["expected_suites"]["flutter_tests"] = ["widget_test.dart"]
+            (qa_dir / "qa_run_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            rc, info = gqw.generate_report(qa_dir, qa_dir / "out.xlsx", lcov_path=Path(td) / "m.info", sec_path=Path(td) / "m.md")
+            self.assertEqual(rc, 1)
+            self.assertEqual(info["overall_gate"], "FAIL")
+
+    def test_13_unknown_or_malformed_suite_identifier_fails_expected_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            qa_dir = self._setup_valid_dir(Path(td))
+            (qa_dir / "flutter_test_results.json").write_text(
+                _ndjson([
+                    {"type": "suite", "suite": {"id": None, "path": ""}},
+                    {"type": "testStart", "test": {"id": 50, "name": "orphan test", "suiteID": None, "url": "package:flutter_test/src/widget_tester.dart", "root_url": ""}},
+                    {"type": "testDone", "testID": 50, "result": "success", "hidden": False, "skipped": False, "time": 10},
+                    {"type": "done", "success": True, "time": 20},
+                ]),
+                encoding="utf-8",
+            )
+            meta = json.loads((qa_dir / "qa_run_meta.json").read_text(encoding="utf-8"))
+            meta["expected_suites"]["flutter_tests"] = ["widget_test.dart"]
+            (qa_dir / "qa_run_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            rc, info = gqw.generate_report(qa_dir, qa_dir / "out.xlsx", lcov_path=Path(td) / "m.info", sec_path=Path(td) / "m.md")
+            self.assertEqual(rc, 1)
+            self.assertEqual(info["suites"]["Flutter Tests"]["NOT RUN"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
