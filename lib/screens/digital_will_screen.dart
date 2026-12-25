@@ -36,7 +36,7 @@ class DigitalWillScreen extends StatefulWidget {
 }
 
 class DigitalWillScreenState extends State<DigitalWillScreen> {
-  final QuillController _controller = QuillController.basic();
+  QuillController? _controller;
   final CryptoService _crypto = CryptoService();
   final String _willDocId = 'user_will';
   
@@ -55,7 +55,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -84,7 +84,8 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
             final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
             final decryptedJsonStr = _crypto.decryptString(encryptedContent, key);
             final decodedJson = jsonDecode(decryptedJsonStr);
-            _controller.document = Document.fromJson(decodedJson);
+            _controller ??= QuillController.basic();
+            _controller!.document = Document.fromJson(decodedJson);
             _hasExistingWill = true;
             _loadState = WillLoadState.decrypted;
           } catch (e) {
@@ -94,10 +95,12 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
             _errorMsg = 'Unable to decrypt Digital Will. Existing record preserved.';
           }
         } else {
+          _controller ??= QuillController.basic();
           _hasExistingWill = false;
           _loadState = WillLoadState.noRecord;
         }
       } else {
+        _controller ??= QuillController.basic();
         _hasExistingWill = false;
         _loadState = WillLoadState.noRecord;
       }
@@ -127,7 +130,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
       final uid = (widget.auth ?? FirebaseAuth.instance).currentUser?.uid;
       if (uid == null) throw Exception('User not logged in');
 
-      final jsonStr = jsonEncode(_controller.document.toDelta().toJson());
+      final jsonStr = jsonEncode(_controller!.document.toDelta().toJson());
       final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
       final encryptedContent = _crypto.encryptString(jsonStr, key);
 
@@ -200,7 +203,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                                       child: IgnorePointer(
                                         child: QuillEditor.basic(
                                           configurations: QuillEditorConfigurations(
-                                            controller: _controller,
+                                            controller: _controller!,
                                             sharedConfigurations: const QuillSharedConfigurations(
                                               locale: Locale('en'),
                                             ),
@@ -264,7 +267,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                         padding: const EdgeInsets.all(8),
                         child: QuillToolbar.simple(
                           configurations: QuillSimpleToolbarConfigurations(
-                            controller: _controller,
+                            controller: _controller!,
                             sharedConfigurations: const QuillSharedConfigurations(
                               locale: Locale('en'),
                             ),
@@ -277,7 +280,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                           padding: const EdgeInsets.all(16),
                           child: QuillEditor.basic(
                             configurations: QuillEditorConfigurations(
-                              controller: _controller,
+                              controller: _controller!,
                               sharedConfigurations: const QuillSharedConfigurations(
                                 locale: Locale('en'),
                               ),

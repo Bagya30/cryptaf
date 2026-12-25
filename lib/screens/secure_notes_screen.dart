@@ -333,6 +333,7 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                   return GlassContainer(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     child: ListTile(
+                      enabled: !decryptFailed,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.note_alt_outlined, color: _gold, size: 28),
                       title: Text(

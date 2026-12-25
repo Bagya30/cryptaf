@@ -238,11 +238,13 @@ class PinLockScreenState extends State<PinLockScreen> {
         backgroundColor: const Color(0xFF0A0A0A),
         body: AnimatedBackground(
           child: SafeArea(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Spacer(),
-                const Icon(Icons.lock_outline, size: 64, color: Color(0xFFC9A84C)),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(height: 16),
+                  const Icon(Icons.lock_outline, size: 64, color: Color(0xFFC9A84C)),
                 const SizedBox(height: 16),
                 const Text(
                   'Enter your vault PIN',
@@ -315,6 +317,7 @@ class PinLockScreenState extends State<PinLockScreen> {
                 const SizedBox(height: 40),
                 const SizedBox(height: 24),
               ],
+            ),
             ),
           ),
         ),

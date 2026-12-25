@@ -43,7 +43,8 @@ void main() {
           onUnlocked: () => unlocked = true,
         ),
       ));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byType(PinLockScreen), findsOneWidget);
       expect(navObserver.popCount, 0);
@@ -64,7 +65,8 @@ void main() {
           masterKeyOverride: syntheticKey,
         ),
       ));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byType(PinLockScreen), findsOneWidget);
       expect(navObserver.popCount, 0);
@@ -96,7 +98,8 @@ void main() {
         ),
       ));
       await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       expect(navObserver.popCount, greaterThanOrEqualTo(1));
     });
@@ -117,14 +120,15 @@ void main() {
           onUnlocked: () => unlocked = true,
         ),
       ));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
       // Wrong PIN: 9999
       for (var i = 0; i < 4; i++) {
         await tester.tap(find.text('9'));
         await tester.pump();
       }
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
       expect(unlocked, isFalse);
       expect(find.byType(PinLockScreen), findsOneWidget);
 
@@ -133,7 +137,7 @@ void main() {
         await tester.tap(find.text(d));
         await tester.pump();
       }
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
       expect(unlocked, isTrue);
     });
   });
@@ -155,7 +159,8 @@ void main() {
           masterKeyOverride: wrongKey,
         ),
       ));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.text('Digital Will Locked (Recovery Required)'), findsOneWidget);
       expect(find.text('Save Encrypted Will'), findsNothing);
@@ -178,9 +183,9 @@ void main() {
         ),
       ));
       await tester.enterText(find.byType(TextField).first, '123456');
-      await tester.tap(find.text('VERIFY'));
+      await tester.tap(find.text('Verify & Proceed'));
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.textContaining('Unable to decrypt 2FA configuration'), findsOneWidget);
       expect(find.byType(TwoFactorVerificationScreen), findsOneWidget);
