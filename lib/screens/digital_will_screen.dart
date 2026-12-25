@@ -188,7 +188,28 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                     ),
                     const SizedBox(height: 24),
                     
-                    if (_hasExistingWill && !_isEditing) ...[
+                    if (_loadState == WillLoadState.unreadable || _loadState == WillLoadState.unavailable) ...[
+                      GlassContainer(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.lock_outline, color: Colors.redAccent, size: 48),
+                            const SizedBox(height: 16),
+                            const Text(
+                              'Digital Will Locked (Recovery Required)',
+                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _errorMsg.isNotEmpty ? _errorMsg : 'Unable to decrypt Digital Will. Existing record preserved.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white70, fontSize: 14),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else if (_hasExistingWill && !_isEditing) ...[
                       // Preview Mode
                       Expanded(
                         child: GlassContainer(
@@ -238,27 +259,6 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                    ] else if (_loadState == WillLoadState.unreadable || _loadState == WillLoadState.unavailable) ...[
-                      GlassContainer(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.lock_outline, color: Colors.redAccent, size: 48),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'Digital Will Locked (Recovery Required)',
-                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _errorMsg.isNotEmpty ? _errorMsg : 'Unable to decrypt Digital Will. Existing record preserved.',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: Colors.white70, fontSize: 14),
-                            ),
-                          ],
                         ),
                       ),
                     ] else ...[

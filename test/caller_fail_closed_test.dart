@@ -125,19 +125,21 @@ void main() {
 
       // Wrong PIN: 9999
       for (var i = 0; i < 4; i++) {
+        await tester.ensureVisible(find.text('9'));
         await tester.tap(find.text('9'));
         await tester.pump();
       }
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(unlocked, isFalse);
       expect(find.byType(PinLockScreen), findsOneWidget);
 
       // Valid PIN: 1234
       for (final d in ['1', '2', '3', '4']) {
+        await tester.ensureVisible(find.text(d));
         await tester.tap(find.text(d));
         await tester.pump();
       }
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(unlocked, isTrue);
     });
   });
