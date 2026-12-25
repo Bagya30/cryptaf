@@ -451,8 +451,11 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                   String displayPass = '••••••••••••';
                   if (isRevealed) {
                     if (!_decryptedPasswordsCache.containsKey(docId)) {
-                      _decryptedPasswordsCache[docId] = _crypto.decryptString(
+                      final decRes = _crypto.tryDecryptString(
                           encryptedPass, _crypto.masterAppKey);
+                      _decryptedPasswordsCache[docId] = decRes.success
+                          ? decRes.plaintext!
+                          : '[Decryption Failed]';
                     }
                     displayPass = _decryptedPasswordsCache[docId]!;
                   }
@@ -543,12 +546,18 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                           icon: const Icon(Icons.copy_outlined,
                               color: Color(0xFFC9A84C)),
                           onPressed: () {
-                            if (!_decryptedPasswordsCache.containsKey(docId)) {
-                              _decryptedPasswordsCache[docId] =
-                                  _crypto.decryptString(
-                                      encryptedPass, _crypto.masterAppKey);
+                            final decRes = _crypto.tryDecryptString(
+                                encryptedPass, _crypto.masterAppKey);
+                            if (!decRes.success) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text('Unable to decrypt password. Record preserved.'),
+                                    backgroundColor: Colors.redAccent),
+                              );
+                              return;
                             }
-                            final decrypted = _decryptedPasswordsCache[docId]!;
+                            final decrypted = decRes.plaintext!;
+                            _decryptedPasswordsCache[docId] = decrypted;
                             Clipboard.setData(ClipboardData(text: decrypted));
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(

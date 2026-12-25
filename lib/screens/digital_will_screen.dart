@@ -9,8 +9,27 @@ import 'dart:ui';
 import 'dart:convert';
 import 'package:flutter_quill/flutter_quill.dart';
 
+enum WillLoadState {
+  loading,
+  noRecord,
+  decrypted,
+  unreadable,
+  unavailable,
+}
+
 class DigitalWillScreen extends StatefulWidget {
-  const DigitalWillScreen({super.key});
+  final FirebaseFirestore? firestore;
+  final FirebaseAuth? auth;
+  final CryptoService? crypto;
+  final String? masterKeyOverride;
+
+  const DigitalWillScreen({
+    super.key,
+    this.firestore,
+    this.auth,
+    this.crypto,
+    this.masterKeyOverride,
+  });
 
   @override
   DigitalWillScreenState createState() => DigitalWillScreenState();
@@ -25,6 +44,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
   bool _isSaving = false;
   bool _hasExistingWill = false;
   bool _isEditing = false;
+  WillLoadState _loadState = WillLoadState.loading;
   String _errorMsg = '';
 
   @override
@@ -42,10 +62,14 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
   Future<void> _loadWill() async {
     setState(() => _isLoading = true);
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid == null) return;
+      final uid = (widget.auth ?? FirebaseAuth.instance).currentUser?.uid;
+      if (uid == null) {
+        _loadState = WillLoadState.unavailable;
+        _errorMsg = 'User session unavailable.';
+        return;
+      }
 
-      final doc = await FirebaseFirestore.instance
+      final doc = await (widget.firestore ?? FirebaseFirestore.instance)
           .collection('users')
           .doc(uid)
           .collection('digital_will')
@@ -56,13 +80,30 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
         final data = doc.data() as Map<String, dynamic>;
         final encryptedContent = data['contentEncrypted'] as String?;
         if (encryptedContent != null && encryptedContent.isNotEmpty) {
-          final decryptedJsonStr = _crypto.decryptString(encryptedContent, _crypto.masterAppKey);
-          final decodedJson = jsonDecode(decryptedJsonStr);
-          _controller.document = Document.fromJson(decodedJson);
-          _hasExistingWill = true;
+          try {
+            final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
+            final decryptedJsonStr = _crypto.decryptString(encryptedContent, key);
+            final decodedJson = jsonDecode(decryptedJsonStr);
+            _controller.document = Document.fromJson(decodedJson);
+            _hasExistingWill = true;
+            _loadState = WillLoadState.decrypted;
+          } catch (e) {
+            _hasExistingWill = true;
+            _isEditing = false;
+            _loadState = WillLoadState.unreadable;
+            _errorMsg = 'Unable to decrypt Digital Will. Existing record preserved.';
+          }
+        } else {
+          _hasExistingWill = false;
+          _loadState = WillLoadState.noRecord;
         }
+      } else {
+        _hasExistingWill = false;
+        _loadState = WillLoadState.noRecord;
       }
     } catch (e) {
+      _isEditing = false;
+      _loadState = WillLoadState.unavailable;
       _errorMsg = 'Failed to load will: $e';
     } finally {
       setState(() => _isLoading = false);
@@ -70,19 +111,27 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
   }
 
   Future<void> _saveWill() async {
+    if (_loadState != WillLoadState.noRecord && _loadState != WillLoadState.decrypted) {
+      setState(() {
+        _errorMsg = 'Cannot save: existing Digital Will is unreadable or unavailable.';
+      });
+      return;
+    }
+
     setState(() {
       _isSaving = true;
       _errorMsg = '';
     });
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = (widget.auth ?? FirebaseAuth.instance).currentUser?.uid;
       if (uid == null) throw Exception('User not logged in');
 
       final jsonStr = jsonEncode(_controller.document.toDelta().toJson());
-      final encryptedContent = _crypto.encryptString(jsonStr, _crypto.masterAppKey);
+      final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
+      final encryptedContent = _crypto.encryptString(jsonStr, key);
 
-      await FirebaseFirestore.instance
+      await (widget.firestore ?? FirebaseFirestore.instance)
           .collection('users')
           .doc(uid)
           .collection('digital_will')
@@ -186,6 +235,27 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                               ),
                             ],
                           ),
+                        ),
+                      ),
+                    ] else if (_loadState == WillLoadState.unreadable || _loadState == WillLoadState.unavailable) ...[
+                      GlassContainer(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.lock_outline, color: Colors.redAccent, size: 48),
+                            const SizedBox(height: 16),
+                            const Text(
+                              'Digital Will Locked (Recovery Required)',
+                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _errorMsg.isNotEmpty ? _errorMsg : 'Unable to decrypt Digital Will. Existing record preserved.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white70, fontSize: 14),
+                            ),
+                          ],
                         ),
                       ),
                     ] else ...[

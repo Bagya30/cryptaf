@@ -1,0 +1,189 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
+import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/totp_service.dart';
+import 'package:cryptaf/screens/pin_lock_screen.dart';
+import 'package:cryptaf/screens/digital_will_screen.dart';
+import 'package:cryptaf/screens/two_factor_verification_screen.dart';
+
+class _TestNavigatorObserver extends NavigatorObserver {
+  int popCount = 0;
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    popCount++;
+    super.didPop(route, previousRoute);
+  }
+}
+
+void main() {
+  final crypto = CryptoService();
+  final syntheticKey = base64.encode(List<int>.generate(32, (i) => (i * 7 + 11) % 256));
+  final wrongKey = base64.encode(List<int>.generate(32, (i) => (i * 13 + 3) % 256));
+
+  group('F-01: PinLockScreen Widget Tests (Real Screen + FakeFirestore + NavigatorObserver)', () {
+    testWidgets('1. Corrupted configured PIN keeps PinLockScreen mounted and does not pop', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u1', email: 'u1@test.com'));
+      final encPin = crypto.encryptString('1234', syntheticKey);
+      await db.collection('users').doc('u1').set({'vaultPin': encPin});
+
+      final navObserver = _TestNavigatorObserver();
+      bool unlocked = false;
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorObservers: [navObserver],
+        home: PinLockScreen(
+          firestore: db,
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: wrongKey,
+          onUnlocked: () => unlocked = true,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PinLockScreen), findsOneWidget);
+      expect(navObserver.popCount, 0);
+      expect(unlocked, isFalse);
+    });
+
+    testWidgets('2. Missing auth UID keeps PinLockScreen mounted and does not pop', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: false);
+      final navObserver = _TestNavigatorObserver();
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorObservers: [navObserver],
+        home: PinLockScreen(
+          firestore: db,
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: syntheticKey,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PinLockScreen), findsOneWidget);
+      expect(navObserver.popCount, 0);
+    });
+
+    testWidgets('3. Genuinely unconfigured PIN pops PinLockScreen via no-PIN flow', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u2', email: 'u2@test.com'));
+      await db.collection('users').doc('u2').set({'email': 'u2@test.com'});
+
+      final navObserver = _TestNavigatorObserver();
+      await tester.pumpWidget(MaterialApp(
+        navigatorObservers: [navObserver],
+        home: Builder(
+          builder: (ctx) => ElevatedButton(
+            onPressed: () => Navigator.push(
+              ctx,
+              MaterialPageRoute(
+                builder: (_) => PinLockScreen(
+                  firestore: db,
+                  auth: auth,
+                  crypto: crypto,
+                  masterKeyOverride: syntheticKey,
+                ),
+              ),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      expect(navObserver.popCount, greaterThanOrEqualTo(1));
+    });
+
+    testWidgets('3b. Valid configured PIN unlocks; invalid PIN stays locked', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u2b', email: 'u2b@test.com'));
+      final encPin = crypto.encryptString('1234', syntheticKey);
+      await db.collection('users').doc('u2b').set({'vaultPin': encPin});
+
+      bool unlocked = false;
+      await tester.pumpWidget(MaterialApp(
+        home: PinLockScreen(
+          firestore: db,
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: syntheticKey,
+          onUnlocked: () => unlocked = true,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Wrong PIN: 9999
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.text('9'));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(unlocked, isFalse);
+      expect(find.byType(PinLockScreen), findsOneWidget);
+
+      // Valid PIN: 1234
+      for (final d in ['1', '2', '3', '4']) {
+        await tester.tap(find.text(d));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(unlocked, isTrue);
+    });
+  });
+
+  group('F-02: DigitalWillScreen Widget Tests (Real Screen + FakeFirestore)', () {
+    testWidgets('4. Corrupted Digital Will renders locked state, hides Save, and preserves ciphertext', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u3', email: 'u3@test.com'));
+      final originalCt = crypto.encryptString('{"ops":[{"insert":"My Will\\n"}]}', syntheticKey);
+      await db.collection('users').doc('u3').collection('digital_will').doc('primary_will').set({
+        'contentEncrypted': originalCt,
+      });
+
+      await tester.pumpWidget(MaterialApp(
+        home: DigitalWillScreen(
+          firestore: db,
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: wrongKey,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Digital Will Locked (Recovery Required)'), findsOneWidget);
+      expect(find.text('Save Encrypted Will'), findsNothing);
+      expect(find.text('Edit Will'), findsNothing);
+
+      final snap = await db.collection('users').doc('u3').collection('digital_will').doc('primary_will').get();
+      expect(snap.data()?['contentEncrypted'], equals(originalCt));
+    });
+  });
+
+  group('F-03: TwoFactorVerificationScreen Widget Test (Real Screen)', () {
+    testWidgets('5. Corrupted TOTP secret blocks verification and displays error', (tester) async {
+      final secret = TOTPService().generateTOTPSecret();
+      final encSecret = crypto.encryptString(secret, syntheticKey);
+
+      await tester.pumpWidget(MaterialApp(
+        home: TwoFactorVerificationScreen(
+          encryptedSecret: encSecret,
+          masterKeyOverride: wrongKey,
+        ),
+      ));
+      await tester.enterText(find.byType(TextField).first, '123456');
+      await tester.tap(find.text('VERIFY'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Unable to decrypt 2FA configuration'), findsOneWidget);
+      expect(find.byType(TwoFactorVerificationScreen), findsOneWidget);
+    });
+  });
+}

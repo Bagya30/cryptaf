@@ -7,6 +7,55 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
+enum CryptoFailureReason {
+  malformedRecord,
+  invalidKey,
+  unsupportedVersion,
+  authenticationFailed,
+  legacyCbcFailed,
+  ambiguousFormat,
+}
+
+class CryptoDecryptionException implements Exception {
+  final CryptoFailureReason reason;
+  final String message;
+
+  const CryptoDecryptionException(this.reason, this.message);
+
+  @override
+  String toString() => 'CryptoDecryptionException(${reason.name}): $message';
+}
+
+class DecryptStringResult {
+  final bool success;
+  final String? plaintext;
+  final bool isLegacyPlaintext;
+  final CryptoFailureReason? failureReason;
+  final String? errorMessage;
+
+  const DecryptStringResult._({
+    required this.success,
+    this.plaintext,
+    this.isLegacyPlaintext = false,
+    this.failureReason,
+    this.errorMessage,
+  });
+
+  factory DecryptStringResult.ok(String plaintext, {bool isLegacyPlaintext = false}) =>
+      DecryptStringResult._(
+        success: true,
+        plaintext: plaintext,
+        isLegacyPlaintext: isLegacyPlaintext,
+      );
+
+  factory DecryptStringResult.err(CryptoFailureReason reason, String message) =>
+      DecryptStringResult._(
+        success: false,
+        failureReason: reason,
+        errorMessage: message,
+      );
+}
+
 class EncryptionResult {
   final Uint8List encryptedBytes;
   final String iv;
@@ -205,16 +254,157 @@ class CryptoService {
     return '${res.iv}:${base64.encode(res.encryptedBytes)}';
   }
 
-  String decryptString(String cipherText, String key) {
+  String decryptString(String cipherText, String key,
+      {bool allowLegacyPlaintext = false}) {
+    return decryptStringStrict(
+      cipherText,
+      key,
+      allowLegacyPlaintext: allowLegacyPlaintext,
+    );
+  }
+
+  DecryptStringResult tryDecryptString(String cipherText, String key,
+      {bool allowLegacyPlaintext = false}) {
     try {
-      final parts = cipherText.split(':');
-      if (parts.length != 2) return cipherText;
-      final iv = parts[0];
-      final encBytes = base64.decode(parts[1]);
-      final decBytes = decryptFile(encBytes, key, ivBase64: iv);
-      return utf8.decode(decBytes);
+      final isLegacy = allowLegacyPlaintext && !cipherText.contains(':');
+      final plain = decryptStringStrict(
+        cipherText,
+        key,
+        allowLegacyPlaintext: allowLegacyPlaintext,
+      );
+      return DecryptStringResult.ok(plain, isLegacyPlaintext: isLegacy);
+    } on CryptoDecryptionException catch (e) {
+      return DecryptStringResult.err(e.reason, e.message);
     } catch (e) {
-      return cipherText; // fallback if unencrypted legacy
+      return DecryptStringResult.err(
+          CryptoFailureReason.legacyCbcFailed, 'Decryption failed');
+    }
+  }
+
+  String decryptStringStrict(String cipherText, String key,
+      {bool allowLegacyPlaintext = false}) {
+    if (cipherText.isEmpty) {
+      throw const CryptoDecryptionException(
+        CryptoFailureReason.malformedRecord,
+        'Empty encrypted payload.',
+      );
+    }
+
+    // Validate key material before attempting decryption
+    late final Uint8List keyBytes;
+    try {
+      keyBytes = base64.decode(key);
+    } catch (_) {
+      throw const CryptoDecryptionException(
+        CryptoFailureReason.invalidKey,
+        'Encryption key is not valid Base64.',
+      );
+    }
+    if (keyBytes.length != 32) {
+      throw CryptoDecryptionException(
+        CryptoFailureReason.invalidKey,
+        'Invalid AES-256 key length: ${keyBytes.length} bytes.',
+      );
+    }
+
+    // Support explicit JSON GCM envelope if passed as string
+    if (cipherText.trimLeft().startsWith('{')) {
+      late final Map<String, dynamic> map;
+      try {
+        map = Map<String, dynamic>.from(jsonDecode(cipherText) as Map);
+      } catch (_) {
+        throw const CryptoDecryptionException(
+          CryptoFailureReason.malformedRecord,
+          'Malformed JSON encrypted envelope.',
+        );
+      }
+      final v = map['v'];
+      if (v != 1 && v != 2) {
+        throw CryptoDecryptionException(
+          CryptoFailureReason.unsupportedVersion,
+          'Unsupported envelope version: $v.',
+        );
+      }
+      final iv = map['iv'];
+      final ct = map['ciphertext'];
+      if (iv is! String || ct is! String) {
+        throw const CryptoDecryptionException(
+          CryptoFailureReason.malformedRecord,
+          'Missing iv or ciphertext in GCM envelope.',
+        );
+      }
+      late final Uint8List ivBytes;
+      late final Uint8List ctBytes;
+      try {
+        ivBytes = base64.decode(iv);
+        ctBytes = base64.decode(ct);
+      } catch (_) {
+        throw const CryptoDecryptionException(
+          CryptoFailureReason.malformedRecord,
+          'Invalid Base64 in GCM envelope.',
+        );
+      }
+      if (ivBytes.length != 12 || ctBytes.length < 16) {
+        throw const CryptoDecryptionException(
+          CryptoFailureReason.malformedRecord,
+          'Invalid GCM IV or ciphertext length.',
+        );
+      }
+      try {
+        final decBytes = decryptFileGCM(ctBytes, key, ivBase64: iv);
+        return utf8.decode(decBytes);
+      } catch (_) {
+        throw const CryptoDecryptionException(
+          CryptoFailureReason.authenticationFailed,
+          'AES-GCM authentication failed.',
+        );
+      }
+    }
+
+    final parts = cipherText.split(':');
+    if (parts.length == 1) {
+      if (allowLegacyPlaintext) {
+        return cipherText;
+      }
+      throw const CryptoDecryptionException(
+        CryptoFailureReason.ambiguousFormat,
+        'Unrecognized or unversioned record format.',
+      );
+    }
+    if (parts.length != 2) {
+      throw const CryptoDecryptionException(
+        CryptoFailureReason.malformedRecord,
+        'Malformed encrypted string format.',
+      );
+    }
+
+    late final Uint8List ivBytes;
+    late final Uint8List encBytes;
+    try {
+      ivBytes = base64.decode(parts[0]);
+      encBytes = base64.decode(parts[1]);
+    } catch (_) {
+      throw const CryptoDecryptionException(
+        CryptoFailureReason.malformedRecord,
+        'Invalid Base64 in encrypted string.',
+      );
+    }
+
+    if (ivBytes.length != 16 || encBytes.isEmpty || encBytes.length % 16 != 0) {
+      throw const CryptoDecryptionException(
+        CryptoFailureReason.malformedRecord,
+        'Invalid CBC IV or ciphertext block length.',
+      );
+    }
+
+    try {
+      final decBytes = decryptFile(encBytes, key, ivBase64: parts[0]);
+      return utf8.decode(decBytes);
+    } catch (_) {
+      throw const CryptoDecryptionException(
+        CryptoFailureReason.legacyCbcFailed,
+        'Legacy CBC decryption failed.',
+      );
     }
   }
 
@@ -406,11 +596,8 @@ class CryptoService {
         final actual = decryptString(vaultPassEnc, recKey);
         if (inputPassword == actual) return true;
       }
-      // fallback
-      final cred = EmailAuthProvider.credential(
-          email: user.email!, password: inputPassword);
-      await user.reauthenticateWithCredential(cred);
-      return true;
+      // Do not treat Firebase account reauthentication as proof of vault password possession.
+      return false;
     } catch (_) {
       return false;
     }

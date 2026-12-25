@@ -129,6 +129,7 @@ jobs:
               },
               "expected_suites": {
                   "flutter_tests": [
+                      "caller_fail_closed_test.dart",
                       "crypto_test.dart",
                       "inactivity_timer_test.dart",
                       "legacy_compat_fixtures_test.dart",

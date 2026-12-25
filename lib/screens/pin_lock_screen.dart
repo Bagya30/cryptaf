@@ -7,10 +7,29 @@ import '../widgets/animated_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 
+enum PinConfigState {
+  loading,
+  unconfigured,
+  configuredReadable,
+  configuredUnreadable,
+  unavailable,
+}
+
 class PinLockScreen extends StatefulWidget {
   final VoidCallback? onUnlocked;
+  final FirebaseFirestore? firestore;
+  final FirebaseAuth? auth;
+  final CryptoService? crypto;
+  final String? masterKeyOverride;
 
-  const PinLockScreen({super.key, this.onUnlocked});
+  const PinLockScreen({
+    super.key,
+    this.onUnlocked,
+    this.firestore,
+    this.auth,
+    this.crypto,
+    this.masterKeyOverride,
+  });
 
   @override
   PinLockScreenState createState() => PinLockScreenState();
@@ -22,6 +41,7 @@ class PinLockScreenState extends State<PinLockScreen> {
   bool isChecking = false;
   String? savedPin;
   bool hasCustomPin = false;
+  PinConfigState _pinState = PinConfigState.loading;
 
   int failedAttempts = 0;
   DateTime? lockoutEndTime;
@@ -93,24 +113,43 @@ class PinLockScreenState extends State<PinLockScreen> {
 
   Future<void> _loadSavedPin() async {
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final auth = widget.auth ?? FirebaseAuth.instance;
+      final db = widget.firestore ?? FirebaseFirestore.instance;
+      final crypto = widget.crypto ?? CryptoService();
+      final uid = auth.currentUser?.uid;
+      if (uid == null) {
+        savedPin = null;
+        hasCustomPin = false;
+        _pinState = PinConfigState.unavailable;
+      } else {
+        final doc = await db.collection('users').doc(uid).get();
         if (doc.exists && doc.data()?.containsKey('vaultPin') == true) {
           final encPin = doc.data()!['vaultPin'];
           if (encPin != null && encPin.toString().isNotEmpty) {
-            savedPin = CryptoService().decryptString(encPin, CryptoService().masterAppKey);
-            hasCustomPin = true;
+            try {
+              final key = widget.masterKeyOverride ?? crypto.masterAppKey;
+              savedPin = crypto.decryptString(encPin.toString(), key);
+              hasCustomPin = true;
+              _pinState = PinConfigState.configuredReadable;
+            } catch (_) {
+              savedPin = null;
+              hasCustomPin = true;
+              _pinState = PinConfigState.configuredUnreadable;
+            }
+          } else {
+            savedPin = '';
+            hasCustomPin = false;
+            _pinState = PinConfigState.unconfigured;
           }
+        } else {
+          savedPin = '';
+          hasCustomPin = false;
+          _pinState = PinConfigState.unconfigured;
         }
-      }
-      if (savedPin == null || savedPin!.isEmpty) {
-        savedPin = '';
-        hasCustomPin = false;
       }
       if (mounted) {
         setState(() {});
-        if (!hasCustomPin) {
+        if (_pinState == PinConfigState.unconfigured) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('No PIN set. Please set a PIN in Security Settings.')),
           );
@@ -118,16 +157,11 @@ class PinLockScreenState extends State<PinLockScreen> {
         }
       }
     } catch (e) {
-      savedPin = '';
-      hasCustomPin = false;
+      savedPin = null;
+      hasCustomPin = true;
+      _pinState = PinConfigState.unavailable;
       if (mounted) {
         setState(() {});
-        if (!hasCustomPin) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No PIN set. Please set a PIN in Security Settings.')),
-          );
-          Navigator.pop(context);
-        }
       }
     }
   }

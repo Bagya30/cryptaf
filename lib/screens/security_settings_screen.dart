@@ -819,11 +819,15 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                       final userDoc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
                       final recoveryKeyEnc = userDoc.data()?['recoveryKey'] as String?;
                       if (recoveryKeyEnc != null && recoveryKeyEnc.isNotEmpty) {
-                        final recoveryKey = _crypto.decryptString(recoveryKeyEnc, _crypto.masterAppKey);
-                        final encVal = _crypto.encryptString(newPassController.text, recoveryKey);
-                        await userDoc.reference.update({
-                          'vaultPasswordEncrypted': encVal,
-                        });
+                        try {
+                          final recoveryKey = _crypto.decryptString(recoveryKeyEnc, _crypto.masterAppKey);
+                          final encVal = _crypto.encryptString(newPassController.text, recoveryKey);
+                          await userDoc.reference.update({
+                            'vaultPasswordEncrypted': encVal,
+                          });
+                        } catch (_) {
+                          // Preserve existing recoveryKey and vaultPasswordEncrypted on failure
+                        }
                       }
 
                       if (mounted) {
@@ -1291,7 +1295,19 @@ class SecuritySettingsScreenState extends State<SecuritySettingsScreen> with Sin
                                 return;
                               }
                             } else {
-                              decryptedKey = _crypto.decryptString(encryptedKey, _crypto.masterAppKey);
+                              try {
+                                decryptedKey = _crypto.decryptString(encryptedKey, _crypto.masterAppKey);
+                              } catch (_) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Unable to decrypt recovery key. Existing record preserved.'),
+                                      backgroundColor: Colors.redAccent,
+                                    ),
+                                  );
+                                }
+                                return;
+                              }
                             }
 
                             if (mounted) {

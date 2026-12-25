@@ -322,8 +322,11 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                   final encTitle = data['title'] ?? '';
                   final encContent = data['content'] ?? '';
 
-                  final decTitle = _crypto.decryptString(encTitle, _crypto.masterAppKey);
-                  final decContent = _crypto.decryptString(encContent, _crypto.masterAppKey);
+                  final titleRes = _crypto.tryDecryptString(encTitle, _crypto.masterAppKey);
+                  final contentRes = _crypto.tryDecryptString(encContent, _crypto.masterAppKey);
+                  final decryptFailed = !titleRes.success || !contentRes.success;
+                  final decTitle = titleRes.success ? titleRes.plaintext! : '[Encrypted — Decryption Failed]';
+                  final decContent = contentRes.success ? contentRes.plaintext! : 'Record preserved; requires recovery or migration.';
 
                   final isRevealed = _revealedNotes.contains(doc.id);
 

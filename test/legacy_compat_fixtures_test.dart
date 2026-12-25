@@ -107,15 +107,65 @@ void main() {
     });
   });
 
-  group('Phase 0C.1 — Unsafe decryptString() Fail-Open Regression', () {
-    test('Current decryptString() silently returns raw ciphertext on wrong key or malformed input', () {
+  group('Phase 0C.2A — Fail-Closed decryptString() & tryDecryptString() Regression', () {
+    test('decryptString() fails closed on wrong key, malformed base64, and ambiguous format', () {
       final ct = crypto.encryptString('SecretValue', syntheticKey);
-      // Wrong key: returns ct instead of throwing
-      expect(crypto.decryptString(ct, wrongKey), equals(ct));
-      // Malformed base64: returns input instead of throwing
-      expect(crypto.decryptString('not_b64:also_not_b64', syntheticKey), equals('not_b64:also_not_b64'));
-      // Missing separator: returns input
-      expect(crypto.decryptString('plain_or_corrupt', syntheticKey), equals('plain_or_corrupt'));
+
+      // Wrong key: throws legacyCbcFailed or returns corrupted only if padding happens to match (never returns raw ct)
+      expect(() => crypto.decryptString(ct, wrongKey), throwsA(isA<CryptoDecryptionException>()));
+
+      // Malformed base64: throws malformedRecord
+      expect(
+        () => crypto.decryptString('not_b64:also_not_b64', syntheticKey),
+        throwsA(predicate((e) => e is CryptoDecryptionException && e.reason == CryptoFailureReason.malformedRecord)),
+      );
+
+      // Ambiguous unversioned format: throws ambiguousFormat by default
+      expect(
+        () => crypto.decryptString('plain_or_corrupt', syntheticKey),
+        throwsA(predicate((e) => e is CryptoDecryptionException && e.reason == CryptoFailureReason.ambiguousFormat)),
+      );
+
+      // Explicit legacy plaintext opt-in succeeds
+      expect(crypto.decryptString('legacy_plaintext', syntheticKey, allowLegacyPlaintext: true), equals('legacy_plaintext'));
+    });
+
+    test('decryptStringStrict() validates key length, GCM envelope version, and GCM auth tag', () {
+      final badKey = base64.encode(List<int>.filled(12, 1));
+      final ct = crypto.encryptString('SecretValue', syntheticKey);
+      expect(
+        () => crypto.decryptString(ct, badKey),
+        throwsA(predicate((e) => e is CryptoDecryptionException && e.reason == CryptoFailureReason.invalidKey)),
+      );
+
+      final gcmEnv = crypto.encryptFileGCM(Uint8List.fromList(utf8.encode('GCMData')), syntheticKey);
+      final gcmJson = jsonEncode({...gcmEnv.toMap(), 'v': 2});
+      expect(crypto.decryptString(gcmJson, syntheticKey), equals('GCMData'));
+
+      // Unsupported version
+      final badVerJson = jsonEncode({...gcmEnv.toMap(), 'v': 99});
+      expect(
+        () => crypto.decryptString(badVerJson, syntheticKey),
+        throwsA(predicate((e) => e is CryptoDecryptionException && e.reason == CryptoFailureReason.unsupportedVersion)),
+      );
+
+      // GCM authentication failure
+      expect(
+        () => crypto.decryptString(gcmJson, wrongKey),
+        throwsA(predicate((e) => e is CryptoDecryptionException && e.reason == CryptoFailureReason.authenticationFailed)),
+      );
+    });
+
+    test('tryDecryptString() returns structured error without throwing or leaking ciphertext', () {
+      final ct = crypto.encryptString('SecretValue', syntheticKey);
+      final ok = crypto.tryDecryptString(ct, syntheticKey);
+      expect(ok.success, isTrue);
+      expect(ok.plaintext, equals('SecretValue'));
+
+      final fail = crypto.tryDecryptString('not_b64:bad', syntheticKey);
+      expect(fail.success, isFalse);
+      expect(fail.plaintext, isNull);
+      expect(fail.failureReason, CryptoFailureReason.malformedRecord);
     });
   });
 }

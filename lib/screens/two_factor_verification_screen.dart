@@ -13,8 +13,13 @@ import 'package:cryptaf/widgets/gradient_button.dart';
 
 class TwoFactorVerificationScreen extends StatefulWidget {
   final String encryptedSecret;
+  final String? masterKeyOverride;
 
-  const TwoFactorVerificationScreen({super.key, required this.encryptedSecret});
+  const TwoFactorVerificationScreen({
+    super.key,
+    required this.encryptedSecret,
+    this.masterKeyOverride,
+  });
 
   @override
   TwoFactorVerificationScreenState createState() => TwoFactorVerificationScreenState();
@@ -40,8 +45,19 @@ class TwoFactorVerificationScreenState extends State<TwoFactorVerificationScreen
 
     await Future.delayed(const Duration(milliseconds: 500));
 
-    // Decrypt secret
-    final secret = _crypto.decryptString(widget.encryptedSecret, _crypto.masterAppKey);
+    // Decrypt secret (fail closed)
+    late final String secret;
+    try {
+      final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
+      secret = _crypto.decryptString(widget.encryptedSecret, key);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = 'Unable to decrypt 2FA configuration. Please contact support or recover your account.';
+      });
+      return;
+    }
     final isValid = _totp.verifyTOTP(secret, _codeController.text);
 
     if (!mounted) return;
