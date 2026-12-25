@@ -286,7 +286,7 @@ class PinLockScreenState extends State<PinLockScreen> {
                   const SizedBox(height: 29),
                 ],
 
-                const Spacer(),
+                const SizedBox(height: 24),
 
                 // Number Pad
                 Padding(

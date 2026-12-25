@@ -147,7 +147,7 @@ void main() {
       final db = FakeFirebaseFirestore();
       final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u3', email: 'u3@test.com'));
       final originalCt = crypto.encryptString('{"ops":[{"insert":"My Will\\n"}]}', syntheticKey);
-      await db.collection('users').doc('u3').collection('digital_will').doc('primary_will').set({
+      await db.collection('users').doc('u3').collection('digital_will').doc('user_will').set({
         'contentEncrypted': originalCt,
       });
 
@@ -166,7 +166,7 @@ void main() {
       expect(find.text('Save Encrypted Will'), findsNothing);
       expect(find.text('Edit Will'), findsNothing);
 
-      final snap = await db.collection('users').doc('u3').collection('digital_will').doc('primary_will').get();
+      final snap = await db.collection('users').doc('u3').collection('digital_will').doc('user_will').get();
       expect(snap.data()?['contentEncrypted'], equals(originalCt));
     });
   });
