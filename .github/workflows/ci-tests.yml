@@ -52,11 +52,7 @@ jobs:
         run: |
           set +e
           START_MS=$(date +%s%3N)
-          flutter test --machine \
-            test/crypto_test.dart \
-            test/totp_test.dart \
-            test/inactivity_timer_test.dart \
-            test/widget_test.dart > flutter-test-results.json
+          flutter test --machine > flutter-test-results.json
           EXIT_CODE=$?
           END_MS=$(date +%s%3N)
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
@@ -72,7 +68,7 @@ jobs:
           path = "flutter-test-results.json"
           exit_code_raw = os.environ.get("TEST_EXIT_CODE") or ""
           duration_s = int(os.environ.get("DURATION_MS") or "0") / 1000.0
-          passed = failed = skipped = 0
+          passed = failed = error_cnt = skipped = 0
           saw_done = False
           done_success = None
           malformed = False
@@ -85,7 +81,7 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   for line in f:
                       line = line.strip()
-                      if not line.startswith("{"):
+                      if not line:
                           continue
                       try:
                           ev = json.loads(line)
@@ -96,20 +92,34 @@ jobs:
                       if t == "testStart":
                           test_obj = ev.get("test", {})
                           tests[test_obj.get("id")] = test_obj.get("name", "")
+                      elif t == "error":
+                          error_cnt += 1
                       elif t == "testDone":
                           test_id = ev.get("testID")
                           if test_id in counted_ids:
                               continue
                           test_name = tests.get(test_id, "")
-                          if ev.get("hidden", False) or test_name.startswith("loading "):
+                          res = ev.get("result")
+                          if test_name.startswith("loading "):
+                              if ev.get("hidden", False) and res == "success" and not ev.get("skipped", False):
+                                  continue
+                              counted_ids.add(test_id)
+                              if ev.get("skipped", False):
+                                  skipped += 1
+                              else:
+                                  error_cnt += 1
+                              continue
+                          if ev.get("hidden", False) and res == "success" and not ev.get("skipped", False):
                               continue
                           counted_ids.add(test_id)
                           if ev.get("skipped", False):
                               skipped += 1
-                          elif ev.get("result") == "success":
+                          elif res == "success":
                               passed += 1
-                          else:
+                          elif res == "failure":
                               failed += 1
+                          else:
+                              error_cnt += 1
                       elif t == "done":
                           saw_done = True
                           done_success = ev.get("success", False)
@@ -117,15 +127,15 @@ jobs:
           summary_path = os.environ["GITHUB_STEP_SUMMARY"]
           with open(summary_path, "a", encoding="utf-8") as out:
               out.write("### Flutter Unit & Widget Tests\n\n")
-              out.write("| Test Suite | Passed | Failed | Skipped | Duration | Status |\n")
-              out.write("|------------|--------|--------|---------|----------|--------|\n")
+              out.write("| Test Suite | Passed | Failed | Error | Skipped | Duration | Status |\n")
+              out.write("|------------|--------|--------|-------|---------|----------|--------|\n")
               if not exit_code_raw or malformed or not saw_done:
-                  out.write(f"| Flutter tests | {passed} | {failed} | {skipped} | {duration_s:.2f}s | Not executed / Incomplete |\n\n")
+                  out.write(f"| Flutter tests | {passed} | {failed} | {error_cnt} | {skipped} | {duration_s:.2f}s | ERROR (Incomplete/Malformed) |\n\n")
               else:
-                  status = "Passed" if (exit_code_raw == "0" and failed == 0 and done_success is True) else "Failed"
-                  out.write(f"| Flutter tests | {passed} | {failed} | {skipped} | {duration_s:.2f}s | {status} |\n\n")
+                  status = "PASS" if (exit_code_raw == "0" and failed == 0 and error_cnt == 0 and skipped == 0 and passed > 0 and done_success is True) else "FAIL"
+                  out.write(f"| Flutter tests | {passed} | {failed} | {error_cnt} | {skipped} | {duration_s:.2f}s | {status} |\n\n")
 
-          if not exit_code_raw or malformed or not saw_done:
+          if not exit_code_raw or malformed or not saw_done or failed > 0 or error_cnt > 0 or skipped > 0 or passed == 0 or done_success is not True or exit_code_raw != "0":
               sys.exit(1)
           EOF
         env:

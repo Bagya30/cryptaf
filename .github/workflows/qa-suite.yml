@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'qa/**'
+      - 'v2/**'
   workflow_dispatch:
 
 jobs:
@@ -41,25 +42,157 @@ jobs:
       - name: Prepare qa_artifacts directory
         run: mkdir -p qa_artifacts
 
-      - name: Flutter pub get & analyze
+      - name: Run Python QA reporting fixture tests
+        id: qa_fixture_tests
         run: |
+          set +e
+          python3 -m unittest qa/ci/test_qa_reporting.py -v > qa_artifacts/qa_fixture_tests_stdout.log 2>&1
+          EXIT_CODE=$?
+          cat qa_artifacts/qa_fixture_tests_stdout.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Flutter pub get & analyze
+        id: analyze
+        run: |
+          set +e
           flutter pub get
-          flutter analyze --no-fatal-infos | tee qa_artifacts/flutter_analyze.txt || true
+          PUB_EXIT=$?
+          flutter analyze --no-fatal-infos > qa_artifacts/flutter_analyze.txt 2>&1
+          ANALYZE_EXIT=$?
+          cat qa_artifacts/flutter_analyze.txt
+          echo "pub_exit=$PUB_EXIT" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$ANALYZE_EXIT" >> "$GITHUB_OUTPUT"
 
       - name: Run Flutter tests with coverage & JSON reporter
+        id: flutter_tests
         run: |
-          flutter test --timeout 30s --coverage --file-reporter json:qa_artifacts/flutter_test_results.json || true
+          set +e
+          flutter test --timeout 30s --coverage --file-reporter json:qa_artifacts/flutter_test_results.json > qa_artifacts/flutter_test_stdout.log 2>&1
+          EXIT_CODE=$?
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Run Firestore Rules emulator tests
+        id: firestore_rules
         run: |
-          npx firebase-tools emulators:exec --only firestore "npx jest test/firestore_rules.test.js --json --outputFile=qa_artifacts/firestore_rules_results.json" || true
+          set +e
+          npx firebase-tools emulators:exec --only firestore "npx jest test/firestore_rules.test.js --json --outputFile=qa_artifacts/firestore_rules_results.json" > qa_artifacts/firestore_rules_stdout.log 2>&1
+          EXIT_CODE=$?
+          cat qa_artifacts/firestore_rules_stdout.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Run mocked Emergency Script tests
+        id: emergency_script
         run: |
-          npx jest test/check-emergency-status.test.js --json --outputFile=qa_artifacts/emergency_script_results.json || true
+          set +e
+          npx jest test/check-emergency-status.test.js --json --outputFile=qa_artifacts/emergency_script_results.json > qa_artifacts/emergency_script_stdout.log 2>&1
+          EXIT_CODE=$?
+          cat qa_artifacts/emergency_script_stdout.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
-      - name: Generate Cryptaf_QA_Test_Report.xlsx
-        run: python3 scripts/generate_qa_workbook.py
+      - name: Record QA run metadata
+        if: always()
+        run: |
+          python3 - << 'EOF'
+          import json, os, subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          def cmd_ver(cmd):
+              try:
+                  return subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True).strip().splitlines()[0]
+              except Exception as exc:
+                  return f"unavailable ({exc})"
+
+          def to_int(val):
+              try:
+                  return int(val)
+              except Exception:
+                  return None
+
+          meta = {
+              "commit_sha": os.environ.get("GITHUB_SHA", ""),
+              "branch": os.environ.get("GITHUB_REF_NAME", ""),
+              "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+              "repository": os.environ.get("GITHUB_REPOSITORY", "Bagya30/cryptaf"),
+              "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+              "toolchain": {
+                  "flutter": cmd_ver(["flutter", "--version"]),
+                  "node": cmd_ver(["node", "--version"]),
+                  "python": cmd_ver(["python3", "--version"]),
+              },
+              "exit_codes": {
+                  "qa_fixture_tests": to_int(os.environ.get("EC_QA_FIXTURES")),
+                  "flutter_analyze": to_int(os.environ.get("EC_ANALYZE")),
+                  "flutter_tests": to_int(os.environ.get("EC_FLUTTER")),
+                  "firestore_rules": to_int(os.environ.get("EC_RULES")),
+                  "emergency_script": to_int(os.environ.get("EC_EMERGENCY")),
+              },
+              "expected_suites": {
+                  "flutter_tests": [
+                      "crypto_data_driven_test.dart",
+                      "crypto_extended_test.dart",
+                      "crypto_test.dart",
+                      "emergency_switch_test.dart",
+                      "file_handling_extended_test.dart",
+                      "inactivity_timer_test.dart",
+                      "totp_extended_test.dart",
+                      "totp_test.dart",
+                      "widget_test.dart",
+                      "widgets_extended_test.dart",
+                  ],
+                  "firestore_rules": ["firestore_rules.test.js"],
+                  "emergency_script": ["check-emergency-status.test.js"],
+              },
+              "steps": [
+                  {
+                      "name": "qa_fixture_tests",
+                      "command": "python3 -m unittest qa/ci/test_qa_reporting.py -v",
+                      "exit_code": to_int(os.environ.get("EC_QA_FIXTURES")),
+                      "status": "PASS" if os.environ.get("EC_QA_FIXTURES") == "0" else "FAIL",
+                  },
+                  {
+                      "name": "flutter_analyze",
+                      "command": "flutter analyze --no-fatal-infos",
+                      "exit_code": to_int(os.environ.get("EC_ANALYZE")),
+                      "status": "PASS" if os.environ.get("EC_ANALYZE") == "0" else "FAIL",
+                  },
+                  {
+                      "name": "flutter_tests",
+                      "command": "flutter test --timeout 30s --coverage --file-reporter json:qa_artifacts/flutter_test_results.json",
+                      "exit_code": to_int(os.environ.get("EC_FLUTTER")),
+                      "status": "PASS" if os.environ.get("EC_FLUTTER") == "0" else "FAIL",
+                  },
+                  {
+                      "name": "firestore_rules",
+                      "command": "npx firebase-tools emulators:exec --only firestore \"npx jest test/firestore_rules.test.js --json --outputFile=qa_artifacts/firestore_rules_results.json\"",
+                      "exit_code": to_int(os.environ.get("EC_RULES")),
+                      "status": "PASS" if os.environ.get("EC_RULES") == "0" else "FAIL",
+                  },
+                  {
+                      "name": "emergency_script",
+                      "command": "npx jest test/check-emergency-status.test.js --json --outputFile=qa_artifacts/emergency_script_results.json",
+                      "exit_code": to_int(os.environ.get("EC_EMERGENCY")),
+                      "status": "PASS" if os.environ.get("EC_EMERGENCY") == "0" else "FAIL",
+                  },
+              ],
+          }
+          Path("qa_artifacts/qa_run_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+          EOF
+        env:
+          EC_QA_FIXTURES: ${{ steps.qa_fixture_tests.outputs.exit_code }}
+          EC_ANALYZE: ${{ steps.analyze.outputs.exit_code }}
+          EC_FLUTTER: ${{ steps.flutter_tests.outputs.exit_code }}
+          EC_RULES: ${{ steps.firestore_rules.outputs.exit_code }}
+          EC_EMERGENCY: ${{ steps.emergency_script.outputs.exit_code }}
+
+      - name: Generate Cryptaf_QA_Test_Report.xlsx & Evaluate Gate
+        id: qa_report
+        if: always()
+        run: |
+          set +e
+          python3 scripts/generate_qa_workbook.py --meta qa_artifacts/qa_run_meta.json
+          GATE_EXIT=$?
+          echo "gate_exit=$GATE_EXIT" >> "$GITHUB_OUTPUT"
 
       - name: Upload QA Artifacts & Excel Workbook
         uses: actions/upload-artifact@v4
@@ -70,3 +203,16 @@ jobs:
             qa_artifacts/
             coverage/lcov.info
             docs/CRYPTAF_SECURITY_FINDINGS_REPORT.md
+
+      - name: Enforce QA CI Gate
+        if: always()
+        run: |
+          if [ "${{ steps.qa_fixture_tests.outputs.exit_code }}" != "0" ] || \
+             [ "${{ steps.analyze.outputs.exit_code }}" != "0" ] || \
+             [ "${{ steps.flutter_tests.outputs.exit_code }}" != "0" ] || \
+             [ "${{ steps.firestore_rules.outputs.exit_code }}" != "0" ] || \
+             [ "${{ steps.emergency_script.outputs.exit_code }}" != "0" ] || \
+             [ "${{ steps.qa_report.outputs.gate_exit }}" != "0" ]; then
+            echo "QA gate failed: analyze=${{ steps.analyze.outputs.exit_code }} flutter=${{ steps.flutter_tests.outputs.exit_code }} rules=${{ steps.firestore_rules.outputs.exit_code }} emergency=${{ steps.emergency_script.outputs.exit_code }} report=${{ steps.qa_report.outputs.gate_exit }}"
+            exit 1
+          fi
