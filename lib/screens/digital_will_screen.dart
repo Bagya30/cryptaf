@@ -42,6 +42,19 @@ class DigitalWillScreen extends StatefulWidget {
 
 class DigitalWillScreenState extends State<DigitalWillScreen> {
   QuillController? _controller;
+  Widget? _editorToolbar;
+
+  // Quill 9.3.20 creates a clipboard monitor on every toolbar button widget.
+  // Keep the toolbar stable for this controller so save-state rebuilds do not
+  // replace a live monitor without cancelling its periodic timer.
+  Widget get _willToolbar => _editorToolbar ??= QuillToolbar.simple(
+        configurations: QuillSimpleToolbarConfigurations(
+          controller: _controller!,
+          sharedConfigurations: const QuillSharedConfigurations(
+            locale: Locale('en'),
+          ),
+        ),
+      );
   late final CryptoService _crypto = widget.crypto ?? CryptoService();
   final String _willDocId = 'user_will';
   
@@ -59,6 +72,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
 
   void _clearController() {
     final old = _controller;
+    _editorToolbar = null;
     _controller = null;
     if (old != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
@@ -96,6 +110,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
   @override
   void dispose() {
     _session.dispose();
+    _editorToolbar = null;
     _controller?.dispose();
     super.dispose();
   }
@@ -344,14 +359,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                       // Edit Mode
                       GlassContainer(
                         padding: const EdgeInsets.all(8),
-                        child: QuillToolbar.simple(
-                          configurations: QuillSimpleToolbarConfigurations(
-                            controller: _controller!,
-                            sharedConfigurations: const QuillSharedConfigurations(
-                              locale: Locale('en'),
-                            ),
-                          ),
-                        ),
+                        child: _willToolbar,
                       ),
                       const SizedBox(height: 16),
                       Expanded(

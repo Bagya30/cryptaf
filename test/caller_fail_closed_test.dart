@@ -615,43 +615,55 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      await tester.pumpWidget(MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(size: Size(360, 640), textScaler: TextScaler.linear(1.5)),
-          child: PinLockScreen(
-            firestore: db,
-            auth: auth,
-            crypto: crypto,
-            masterKeyOverride: syntheticKey,
+      try {
+        await tester.pumpWidget(MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(360, 640), textScaler: TextScaler.linear(1.5)),
+            child: PinLockScreen(
+              firestore: db,
+              auth: auth,
+              crypto: crypto,
+              masterKeyOverride: syntheticKey,
+            ),
           ),
-        ),
-      ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+        ));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
 
-      for (final d in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) {
-        await tester.ensureVisible(find.text(d));
+        for (final d in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) {
+          await tester.ensureVisible(find.text(d));
+          await tester.pump();
+          final digitNode = find.bySemanticsLabel('Digit $d');
+          expect(digitNode, findsOneWidget);
+          expect(tester.getSemantics(digitNode).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        }
+        await tester.ensureVisible(find.byIcon(Icons.backspace_outlined));
         await tester.pump();
-        final digitNode = find.bySemanticsLabel('Digit $d');
-        expect(digitNode, findsOneWidget);
-        expect(tester.getSemantics(digitNode).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
-      }
-      await tester.ensureVisible(find.byIcon(Icons.backspace_outlined));
-      await tester.pump();
-      expect(find.bySemanticsLabel('Backspace'), findsOneWidget);
-      await auth.signOut();
-      await tester.pump();
-      await tester.ensureVisible(find.text('Retry'));
-      await tester.pump();
-      expect(find.text('Retry'), findsOneWidget);
-      for (final digit in '0123456789'.split('')) {
-        await tester.ensureVisible(find.text(digit));
+        final backspace = find.bySemanticsLabel('Backspace');
+        expect(backspace, findsOneWidget);
+        expect(tester.getSemantics(backspace).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        expect(find.text('1234'), findsNothing);
+        await auth.signOut();
         await tester.pump();
-        final node = tester.getSemantics(find.bySemanticsLabel('Digit $digit'));
-        expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+        await tester.ensureVisible(find.text('Retry'));
+        await tester.pump();
+        expect(find.text('Retry'), findsOneWidget);
+        for (final digit in '0123456789'.split('')) {
+          await tester.ensureVisible(find.text(digit));
+          await tester.pump();
+          final node = tester.getSemantics(find.bySemanticsLabel('Digit $digit'));
+          expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+        }
+        await tester.ensureVisible(find.byIcon(Icons.backspace_outlined));
+        await tester.pump();
+        expect(tester.getSemantics(backspace).getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+        expect(find.text('1234'), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
       }
-      expect(tester.takeException(), isNull);
     });
     testWidgets('3m. PIN verification rejects A-to-B-to-A session transition', (tester) async {
       SharedPreferences.setMockInitialValues({});
@@ -991,12 +1003,14 @@ void main() {
       )));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
+      final toolbar = tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar));
       final save = find.text('Save Encrypted Will');
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pump();
       expect(writes, 0);
       expect(find.textContaining('Failed to save will'), findsOneWidget);
+      expect(tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar)), same(toolbar));
       expect(find.text('Digital will saved securely!'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -1017,6 +1031,7 @@ void main() {
       )));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
+      final toolbar = tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar));
       final save = find.text('Save Encrypted Will');
       await tester.ensureVisible(save);
       await tester.tap(save);
@@ -1027,6 +1042,7 @@ void main() {
       finish.complete();
       await tester.pump();
       expect(find.textContaining('Failed to save will'), findsOneWidget);
+      expect(tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar)), same(toolbar));
       expect(find.text('Digital will saved securely!'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -1050,11 +1066,13 @@ void main() {
       )));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
+      final toolbar = tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar));
       final save = find.text('Save Encrypted Will');
       await tester.ensureVisible(save);
       await tester.tap(save);
       await tester.pump();
       expect(reads, 2);
+      expect(tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar)), same(toolbar));
       await auth.signOut();
       auth.mockUser = MockUser(uid: 'will-b', email: 'b@test.invalid');
       await auth.signInWithCustomToken('synthetic-b');
@@ -1089,6 +1107,7 @@ void main() {
       await tester.tap(find.text('Edit Will'));
       await tester.pump();
       await ref.update({'contentEncrypted': replacement});
+      final toolbar = tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar));
       final save = find.text('Save Encrypted Will');
       await tester.ensureVisible(save);
       await tester.tap(save);
@@ -1096,6 +1115,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       expect((await ref.get()).data()?['contentEncrypted'], replacement);
       expect(find.textContaining('Failed to save will'), findsOneWidget);
+      expect(tester.widget<QuillSimpleToolbar>(find.byType(QuillSimpleToolbar)), same(toolbar));
       expect(find.text('Digital will saved securely!'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
