@@ -222,7 +222,9 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
     );
     final route = _dialogRoute;
     _dialogRoute = null;
-    if (route is TransitionRoute) await route.completed;
+    if (route != null) {
+      await route.completed;
+    }
     titleCtrl.dispose();
     contentCtrl.dispose();
   }
@@ -349,7 +351,9 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
     );
     final route = _dialogRoute;
     _dialogRoute = null;
-    if (route is TransitionRoute) await route.completed;
+    if (route != null) {
+      await route.completed;
+    }
     passCtrl.dispose();
     return result == true && _sessionValid;
   }
@@ -501,6 +505,7 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                                 ? null
                                 : () async {
                                     if (decryptFailed || !_sessionValid) return;
+                                    final messenger = ScaffoldMessenger.of(context);
                                     final confirm = await showDialog<bool>(
                                 context: context,
                                 builder: (ctx) {
@@ -525,9 +530,11 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                               if (confirm == true && _sessionValid) {
                                 try {
                                   if (!await _recordStillReadable(doc, encTitle, encContent)) {
-                                    if (_sessionValid) ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Secure Note changed. Reload and retry.')),
-                                    );
+                                    if (_sessionValid && messenger.mounted) {
+                                      messenger.showSnackBar(
+                                        const SnackBar(content: Text('Secure Note changed. Reload and retry.')),
+                                      );
+                                    }
                                     return;
                                   }
                                   if (!_sessionValid) return;
@@ -538,14 +545,16 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                                       expectedRecord: Map<String, dynamic>.from(data),
                                       sessionIsCurrent: () => _sessionValid);
                                 }
-                                if (!_sessionValid) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
+                                if (!_sessionValid || !messenger.mounted) return;
+                                messenger.showSnackBar(
                                   const SnackBar(content: Text('Note deleted')),
                                 );
                                 } catch (_) {
-                                  if (_sessionValid) ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Unable to delete Secure Note. Reload and retry.')),
-                                  );
+                                  if (_sessionValid && messenger.mounted) {
+                                    messenger.showSnackBar(
+                                      const SnackBar(content: Text('Unable to delete Secure Note. Reload and retry.')),
+                                    );
+                                  }
                                 }
                               }
                             },
