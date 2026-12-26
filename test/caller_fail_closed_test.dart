@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cryptaf/services/crypto_service.dart';
 import 'package:cryptaf/services/totp_service.dart';
 import 'package:cryptaf/screens/pin_lock_screen.dart';
@@ -252,6 +253,191 @@ void main() {
         expect(find.text(d), findsOneWidget);
       }
     });
+
+    testWidgets('3e. PinLockScreen Firestore read failure stays locked and never pops', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u2e', email: 'u2e@test.com'));
+      final navObserver = _TestNavigatorObserver();
+      final loadedUids = <String>[];
+      final readFailure = StateError('Simulated Firestore read failure');
+      int unlockCalls = 0;
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorObservers: [navObserver],
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                const Text('Protected content'),
+                TextButton(
+                  onPressed: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => PinLockScreen(
+                        firestore: db,
+                        auth: auth,
+                        crypto: crypto,
+                        masterKeyOverride: syntheticKey,
+                        pinDocLoader: (uid) async {
+                          loadedUids.add(uid);
+                          throw readFailure;
+                        },
+                        onUnlocked: () => unlockCalls++,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open PIN lock'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ));
+
+      try {
+        await tester.tap(find.text('Open PIN lock'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        final lockScreen = find.byType(PinLockScreen);
+        expect(loadedUids, ['u2e']);
+        expect(lockScreen, findsOneWidget);
+        final route = ModalRoute.of(tester.element(lockScreen))!;
+        final state = tester.state<PinLockScreenState>(lockScreen);
+        expect(route.isCurrent, isTrue);
+        expect(state.hasCustomPin, isTrue);
+        expect(state.savedPin, isNull);
+        expect(find.text('No PIN set. Please set a PIN in Security Settings.'), findsNothing);
+        expect(find.text('Protected content'), findsNothing);
+        expect(unlockCalls, 0);
+
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(route.isActive, isTrue);
+        expect(route.isCurrent, isTrue);
+        expect(lockScreen, findsOneWidget);
+        expect(navObserver.popCount, 0);
+        expect(unlockCalls, 0);
+        expect(find.text('Protected content'), findsNothing);
+        expect(loadedUids, ['u2e']);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+    });
+
+    testWidgets('3f. Small mobile viewport (360x640) keypad interaction with backspace unlocks', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u2f', email: 'u2f@test.com'));
+      await db.collection('users').doc('u2f').set({'vaultPin': crypto.encryptString('1234', syntheticKey)});
+      final navObserver = _TestNavigatorObserver();
+      int unlockCalls = 0;
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorObservers: [navObserver],
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                const Text('Protected content'),
+                TextButton(
+                  onPressed: () => Navigator.push<void>(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => PinLockScreen(
+                        firestore: db,
+                        auth: auth,
+                        crypto: crypto,
+                        masterKeyOverride: syntheticKey,
+                        onUnlocked: () => unlockCalls++,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open PIN lock'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ));
+
+      Future<void> tapKey(Finder key) async {
+        expect(key, findsOneWidget);
+        await tester.ensureVisible(key);
+        await tester.pump();
+        expect(key.hitTestable(), findsOneWidget);
+        await tester.tap(key);
+        await tester.pump();
+      }
+
+      try {
+        await tester.tap(find.text('Open PIN lock'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        final lockScreen = find.byType(PinLockScreen);
+        expect(lockScreen, findsOneWidget);
+        final route = ModalRoute.of(tester.element(lockScreen))!;
+        final state = tester.state<PinLockScreenState>(lockScreen);
+        expect(state.hasCustomPin, isTrue);
+        expect(state.savedPin, '1234');
+        expect(find.text('Protected content'), findsNothing);
+        final backspace = find.byIcon(Icons.backspace_outlined);
+
+        // Verify each digit produces input, and backspace removes it.
+        for (final digit in '0123456789'.split('')) {
+          await tapKey(find.text(digit));
+          expect(state.enteredPin, digit);
+          await tapKey(backspace);
+          expect(state.enteredPin, isEmpty);
+        }
+        expect(unlockCalls, 0);
+        expect(navObserver.popCount, 0);
+
+        for (final digit in '9999'.split('')) {
+          await tapKey(find.text(digit));
+        }
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Incorrect PIN. Please try again.'), findsOneWidget);
+        expect(state.enteredPin, isEmpty);
+        expect(state.failedAttempts, 1);
+        expect(route.isCurrent, isTrue);
+        expect(unlockCalls, 0);
+        expect(navObserver.popCount, 0);
+        expect(find.text('Protected content'), findsNothing);
+
+        for (final digit in '123'.split('')) {
+          await tapKey(find.text(digit));
+        }
+        expect(state.enteredPin, '123');
+        await tapKey(backspace);
+        expect(state.enteredPin, '12');
+        await tapKey(find.text('3'));
+        await tapKey(find.text('4'));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(unlockCalls, 1);
+        expect(navObserver.popCount, 1);
+        expect(route.isActive, isFalse);
+        expect(lockScreen, findsNothing);
+        expect(find.text('Protected content'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+    });
   });
 
   group('F-02: DigitalWillScreen Widget Tests (Real Screen + FakeFirestore)', () {
@@ -299,6 +485,29 @@ void main() {
 
       expect(find.text('Digital Will Locked (Recovery Required)'), findsOneWidget);
       expect(find.text('Save Encrypted Will'), findsNothing);
+    });
+
+    testWidgets('4c. DigitalWillScreen Firestore read failure renders locked state with 0 writes', (tester) async {
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u3c', email: 'u3c@test.com'));
+      int writeCalls = 0;
+
+      await tester.pumpWidget(MaterialApp(
+        home: DigitalWillScreen(
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: syntheticKey,
+          willDocLoader: (_) async => throw Exception('Simulated Firestore read failure'),
+          willDocWriter: (_, __) async {
+            writeCalls++;
+          },
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Digital Will Locked (Recovery Required)'), findsOneWidget);
+      expect(find.text('Save Encrypted Will'), findsNothing);
+      expect(writeCalls, 0);
     });
   });
 
@@ -444,8 +653,10 @@ void main() {
 
     testWidgets('8. Unreadable Secure Note disables ListTile and preserves original ciphertext', (tester) async {
       final db = FakeFirebaseFirestore();
-      final encTitle = crypto.encryptString('Secret Title', syntheticKey);
-      final encContent = crypto.encryptString('Secret Body', syntheticKey);
+      const encTitle = 'invalid!title:AAAAAAAAAAAAAAAAAAAAAA==';
+      const encContent = 'invalid!body:AAAAAAAAAAAAAAAAAAAAAA==';
+      expect(crypto.tryDecryptString(encTitle, syntheticKey).success, isFalse);
+      expect(crypto.tryDecryptString(encContent, syntheticKey).success, isFalse);
       final docRef = await db.collection('users').doc('u6').collection('notes').add({
         'title': encTitle,
         'content': encContent,
@@ -456,7 +667,7 @@ void main() {
           isTab: true,
           entriesStreamOverride: db.collection('users').doc('u6').collection('notes').snapshots(),
           crypto: crypto,
-          masterKeyOverride: wrongKey,
+          masterKeyOverride: syntheticKey,
         ),
       ));
       await tester.pump();
@@ -470,6 +681,88 @@ void main() {
       final snap = await docRef.get();
       expect(snap.data()?['title'], equals(encTitle));
       expect(snap.data()?['content'], equals(encContent));
+    });
+
+    testWidgets('9. Valid encrypted Secure Note renders decrypted title and content', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final vaultCrypto = _VaultPasswordTestCrypto();
+      final encTitle = vaultCrypto.encryptString('Valid Title', syntheticKey);
+      final encContent = vaultCrypto.encryptString('Valid Body', syntheticKey);
+      await db.collection('users').doc('u7').collection('notes').add({
+        'title': encTitle,
+        'content': encContent,
+      });
+
+      await tester.pumpWidget(MaterialApp(
+        home: SecureNotesScreen(
+          isTab: true,
+          entriesStreamOverride: db.collection('users').doc('u7').collection('notes').snapshots(),
+          crypto: vaultCrypto,
+          masterKeyOverride: syntheticKey,
+        ),
+      ));
+
+      try {
+        final noteTile = find.byType(ListTile);
+        for (var frame = 0; frame < 40 && noteTile.evaluate().isEmpty; frame++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        expect(noteTile, findsOneWidget);
+        expect(tester.widget<ListTile>(noteTile).enabled, isTrue);
+        expect(find.text('Valid Title'), findsNothing);
+        expect(find.text('Valid Body'), findsNothing);
+        expect(find.text(encTitle), findsNothing);
+        expect(find.text(encContent), findsNothing);
+
+        final reveal = find.widgetWithIcon(IconButton, Icons.visibility);
+        expect(reveal.hitTestable(), findsOneWidget);
+        await tester.tap(reveal);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget);
+        expect(find.text('Enter Vault Password'), findsOneWidget);
+        final passwordField = find.descendant(of: dialog, matching: find.byType(TextField));
+        final unlockButton = find.descendant(of: dialog, matching: find.text('Unlock'));
+        expect(passwordField, findsOneWidget);
+
+        await tester.enterText(passwordField, 'incorrect-synthetic-password');
+        expect(unlockButton.hitTestable(), findsOneWidget);
+        await tester.tap(unlockButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Incorrect password'), findsOneWidget);
+        expect(dialog, findsOneWidget);
+        expect(find.text('Valid Title'), findsNothing);
+        expect(find.text('Valid Body'), findsNothing);
+
+        await tester.enterText(passwordField, _VaultPasswordTestCrypto.vaultPassword);
+        expect(unlockButton.hitTestable(), findsOneWidget);
+        await tester.tap(unlockButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        for (var frame = 0;
+            frame < 40 && (dialog.evaluate().isNotEmpty || find.text('Valid Body').evaluate().isEmpty);
+            frame++) {
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+
+        expect(vaultCrypto.verificationAttempts, [
+          'incorrect-synthetic-password',
+          _VaultPasswordTestCrypto.vaultPassword,
+        ]);
+        expect(dialog, findsNothing);
+        expect(find.text('Valid Title'), findsOneWidget);
+        expect(find.text('Valid Body'), findsOneWidget);
+        expect(find.widgetWithIcon(IconButton, Icons.visibility_off), findsOneWidget);
+        expect(find.text(encTitle), findsNothing);
+        expect(find.text(encContent), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
     });
   });
 }

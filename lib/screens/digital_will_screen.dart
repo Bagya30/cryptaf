@@ -22,6 +22,8 @@ class DigitalWillScreen extends StatefulWidget {
   final FirebaseAuth? auth;
   final CryptoService? crypto;
   final String? masterKeyOverride;
+  final Future<DocumentSnapshot<Map<String, dynamic>>> Function(String uid)? willDocLoader;
+  final Future<void> Function(String uid, Map<String, dynamic> data)? willDocWriter;
 
   const DigitalWillScreen({
     super.key,
@@ -29,6 +31,8 @@ class DigitalWillScreen extends StatefulWidget {
     this.auth,
     this.crypto,
     this.masterKeyOverride,
+    this.willDocLoader,
+    this.willDocWriter,
   });
 
   @override
@@ -69,12 +73,14 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
         return;
       }
 
-      final doc = await (widget.firestore ?? FirebaseFirestore.instance)
-          .collection('users')
-          .doc(uid)
-          .collection('digital_will')
-          .doc(_willDocId)
-          .get();
+      final doc = widget.willDocLoader != null
+          ? await widget.willDocLoader!(uid)
+          : await (widget.firestore ?? FirebaseFirestore.instance)
+              .collection('users')
+              .doc(uid)
+              .collection('digital_will')
+              .doc(_willDocId)
+              .get();
 
       if (doc.exists) {
         final data = doc.data() as Map<String, dynamic>;
@@ -134,15 +140,20 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
       final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
       final encryptedContent = _crypto.encryptString(jsonStr, key);
 
-      await (widget.firestore ?? FirebaseFirestore.instance)
-          .collection('users')
-          .doc(uid)
-          .collection('digital_will')
-          .doc(_willDocId)
-          .set({
+      final payload = <String, dynamic>{
         'contentEncrypted': encryptedContent,
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (widget.willDocWriter != null) {
+        await widget.willDocWriter!(uid, payload);
+      } else {
+        await (widget.firestore ?? FirebaseFirestore.instance)
+            .collection('users')
+            .doc(uid)
+            .collection('digital_will')
+            .doc(_willDocId)
+            .set(payload);
+      }
 
       setState(() {
         _hasExistingWill = true;

@@ -21,6 +21,7 @@ class PinLockScreen extends StatefulWidget {
   final FirebaseAuth? auth;
   final CryptoService? crypto;
   final String? masterKeyOverride;
+  final Future<DocumentSnapshot<Map<String, dynamic>>> Function(String uid)? pinDocLoader;
 
   const PinLockScreen({
     super.key,
@@ -29,6 +30,7 @@ class PinLockScreen extends StatefulWidget {
     this.auth,
     this.crypto,
     this.masterKeyOverride,
+    this.pinDocLoader,
   });
 
   @override
@@ -122,7 +124,9 @@ class PinLockScreenState extends State<PinLockScreen> {
         hasCustomPin = false;
         _pinState = PinConfigState.unavailable;
       } else {
-        final doc = await db.collection('users').doc(uid).get();
+        final doc = widget.pinDocLoader != null
+            ? await widget.pinDocLoader!(uid)
+            : await db.collection('users').doc(uid).get();
         if (doc.exists && doc.data()?.containsKey('vaultPin') == true) {
           final encPin = doc.data()!['vaultPin'];
           if (encPin != null && encPin.toString().isNotEmpty) {
