@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cryptaf/services/crypto_service.dart';
+import 'package:cryptaf/services/caller_session.dart';
 import 'package:cryptaf/widgets/animated_background.dart';
 import 'package:cryptaf/widgets/glass_container.dart';
 import 'package:cryptaf/widgets/gradient_button.dart';
@@ -41,7 +42,7 @@ class DigitalWillScreen extends StatefulWidget {
 
 class DigitalWillScreenState extends State<DigitalWillScreen> {
   QuillController? _controller;
-  final CryptoService _crypto = CryptoService();
+  late final CryptoService _crypto = widget.crypto ?? CryptoService();
   final String _willDocId = 'user_will';
   
   bool _isLoading = true;
@@ -49,126 +50,186 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
   bool _hasExistingWill = false;
   bool _isEditing = false;
   WillLoadState _loadState = WillLoadState.loading;
+  String? _loadedUid;
+  bool _isRetrying = false;
+  late final CallerSession _session;
+  int? _loadedGeneration;
+  String? _loadedCiphertext;
+  bool _loadedExists = false;
+
+  void _clearController() {
+    final old = _controller;
+    _controller = null;
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+  }
+
+  void _invalidateWill() {
+    if (!mounted) return;
+    setState(() {
+      _clearController();
+      _loadedUid = null;
+      _loadedGeneration = null;
+      _loadedCiphertext = null;
+      _hasExistingWill = false;
+      _isEditing = false;
+      _isLoading = false;
+      _loadState = WillLoadState.unavailable;
+      _errorMsg = 'Authenticated session changed. Please reload Digital Will.';
+    });
+  }
+
+  bool get _canSave => !_isLoading && _controller != null &&
+      (_loadState == WillLoadState.noRecord || _loadState == WillLoadState.decrypted) &&
+      _loadedGeneration != null && _session.isCurrent(_loadedUid, _loadedGeneration!);
+
   String _errorMsg = '';
 
   @override
   void initState() {
     super.initState();
+    _session = CallerSession(widget.auth ?? FirebaseAuth.instance, _invalidateWill);
     _loadWill();
   }
 
   @override
   void dispose() {
+    _session.dispose();
     _controller?.dispose();
     super.dispose();
   }
 
   Future<void> _loadWill() async {
-    setState(() => _isLoading = true);
+    if (_isRetrying || _isSaving || !mounted) return;
+    final uid = _session.uid;
+    final generation = _session.generation;
+    _isRetrying = true;
+    setState(() {
+      _clearController();
+      _loadedUid = null;
+      _loadedGeneration = null;
+      _hasExistingWill = false;
+      _isEditing = false;
+      _isLoading = true;
+      _loadState = WillLoadState.loading;
+      _errorMsg = '';
+    });
     try {
-      final uid = (widget.auth ?? FirebaseAuth.instance).currentUser?.uid;
       if (uid == null) {
-        _loadState = WillLoadState.unavailable;
-        _errorMsg = 'User session unavailable.';
+        _invalidateWill();
         return;
       }
-
       final doc = widget.willDocLoader != null
           ? await widget.willDocLoader!(uid)
           : await (widget.firestore ?? FirebaseFirestore.instance)
-              .collection('users')
-              .doc(uid)
-              .collection('digital_will')
-              .doc(_willDocId)
-              .get();
-
+              .collection('users').doc(uid).collection('digital_will')
+              .doc(_willDocId).get(const GetOptions(source: Source.server));
+      if (!mounted || !_session.isCurrent(uid, generation)) return;
+      if (doc.reference.path != 'users/$uid/digital_will/$_willDocId' ||
+          doc.metadata.isFromCache) {
+        throw StateError('Will record unavailable');
+      }
+      _loadedExists = doc.exists;
+      _loadedCiphertext = null;
       if (doc.exists) {
-        final data = doc.data() as Map<String, dynamic>;
-        final encryptedContent = data['contentEncrypted'] as String?;
-        if (encryptedContent != null && encryptedContent.isNotEmpty) {
-          try {
-            final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
-            final decryptedJsonStr = _crypto.decryptString(encryptedContent, key);
-            final decodedJson = jsonDecode(decryptedJsonStr);
-            _controller ??= QuillController.basic();
-            _controller!.document = Document.fromJson(decodedJson);
-            _hasExistingWill = true;
-            _loadState = WillLoadState.decrypted;
-          } catch (e) {
-            _hasExistingWill = true;
-            _isEditing = false;
-            _loadState = WillLoadState.unreadable;
-            _errorMsg = 'Unable to decrypt Digital Will. Existing record preserved.';
-          }
-        } else {
-          _controller ??= QuillController.basic();
-          _hasExistingWill = false;
-          _loadState = WillLoadState.noRecord;
+        _loadState = WillLoadState.unreadable;
+        final encrypted = doc.data()?['contentEncrypted'];
+        if (encrypted is! String || encrypted.isEmpty) {
+          throw StateError('Existing Will is missing encrypted content');
         }
+        final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
+        final decrypted = _crypto.decryptString(encrypted, key);
+        final document = Document.fromJson(jsonDecode(decrypted));
+        _controller = QuillController.basic()..document = document;
+        _loadedCiphertext = encrypted;
+        _hasExistingWill = true;
+        _loadState = WillLoadState.decrypted;
       } else {
-        _controller ??= QuillController.basic();
-        _hasExistingWill = false;
+        _controller = QuillController.basic();
         _loadState = WillLoadState.noRecord;
       }
-    } catch (e) {
-      _isEditing = false;
-      _loadState = WillLoadState.unavailable;
-      _errorMsg = 'Failed to load will: $e';
+      _loadedUid = uid;
+      _loadedGeneration = generation;
+    } catch (_) {
+      if (!mounted || !_session.isCurrent(uid, generation)) return;
+      _clearController();
+      if (_loadState == WillLoadState.unreadable) {
+        _errorMsg = 'Unable to decrypt Digital Will. Existing record preserved.';
+      } else {
+        _loadState = WillLoadState.unavailable;
+        _errorMsg = 'Failed to load will.';
+      }
     } finally {
-      setState(() => _isLoading = false);
+      _isRetrying = false;
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _saveWill() async {
-    if (_loadState != WillLoadState.noRecord && _loadState != WillLoadState.decrypted) {
-      setState(() {
-        _errorMsg = 'Cannot save: existing Digital Will is unreadable or unavailable.';
-      });
-      return;
-    }
-
+    if (_isSaving || !mounted || !_canSave) return;
+    final uid = _loadedUid!;
+    final generation = _loadedGeneration!;
+    final existed = _loadedExists;
+    final original = _loadedCiphertext;
     setState(() {
       _isSaving = true;
       _errorMsg = '';
     });
 
     try {
-      final uid = (widget.auth ?? FirebaseAuth.instance).currentUser?.uid;
-      if (uid == null) throw Exception('User not logged in');
-
       final jsonStr = jsonEncode(_controller!.document.toDelta().toJson());
       final key = widget.masterKeyOverride ?? _crypto.masterAppKey;
-      final encryptedContent = _crypto.encryptString(jsonStr, key);
-
+      final encrypted = _crypto.encryptString(jsonStr, key);
       final payload = <String, dynamic>{
-        'contentEncrypted': encryptedContent,
+        'contentEncrypted': encrypted,
         'updatedAt': FieldValue.serverTimestamp(),
       };
+      if (!mounted || !_session.isCurrent(uid, generation)) return;
       if (widget.willDocWriter != null) {
+        final latest = widget.willDocLoader != null
+            ? await widget.willDocLoader!(uid)
+            : await (widget.firestore ?? FirebaseFirestore.instance)
+                .collection('users').doc(uid).collection('digital_will')
+                .doc(_willDocId).get(const GetOptions(source: Source.server));
+        if (!mounted || !_session.isCurrent(uid, generation)) return;
+        if (latest.reference.path != 'users/$uid/digital_will/$_willDocId' ||
+            latest.metadata.isFromCache || latest.exists != existed ||
+            latest.data()?['contentEncrypted'] != original) {
+          throw StateError('Digital Will changed; reload before saving');
+        }
         await widget.willDocWriter!(uid, payload);
       } else {
-        await (widget.firestore ?? FirebaseFirestore.instance)
-            .collection('users')
-            .doc(uid)
-            .collection('digital_will')
-            .doc(_willDocId)
-            .set(payload);
+        final db = widget.firestore ?? FirebaseFirestore.instance;
+        final ref = db.collection('users').doc(uid).collection('digital_will').doc(_willDocId);
+        await db.runTransaction((transaction) async {
+          final latest = await transaction.get(ref);
+          if (!mounted || !_session.isCurrent(uid, generation)) {
+            throw StateError('Authenticated session changed');
+          }
+          if (latest.exists != existed || latest.data()?['contentEncrypted'] != original) {
+            throw StateError('Digital Will changed; reload before saving');
+          }
+          transaction.set(ref, payload, SetOptions(merge: true));
+        });
       }
-
+      if (!mounted || !_session.isCurrent(uid, generation)) return;
       setState(() {
+        _loadedExists = true;
+        _loadedCiphertext = encrypted;
         _hasExistingWill = true;
+        _loadState = WillLoadState.decrypted;
         _isEditing = false;
       });
-      
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Digital will saved securely!'), backgroundColor: Colors.greenAccent),
-        );
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Digital will saved securely!'), backgroundColor: Colors.greenAccent),
+      );
+    } catch (_) {
+      if (mounted && _session.isCurrent(uid, generation)) {
+        setState(() => _errorMsg = 'Failed to save will. Reload before retrying.');
       }
-    } catch (e) {
-      setState(() => _errorMsg = 'Failed to save will: $e');
     } finally {
-      setState(() => _isSaving = false);
+      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -217,6 +278,13 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                               textAlign: TextAlign.center,
                               style: const TextStyle(color: Colors.white70, fontSize: 14),
                             ),
+                            if (_loadState == WillLoadState.unavailable) ...[
+                              const SizedBox(height: 16),
+                              TextButton(
+                                onPressed: _isRetrying || _isSaving ? null : _loadWill,
+                                child: const Text('Retry', style: TextStyle(color: Color(0xFFC9A84C))),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -307,7 +375,7 @@ class DigitalWillScreenState extends State<DigitalWillScreen> {
                       GradientButton(
                         text: 'Save Encrypted Will',
                         isLoading: _isSaving,
-                        onPressed: _saveWill,
+                        onPressed: _canSave ? _saveWill : null,
                       ),
                       if (_hasExistingWill) ...[
                         const SizedBox(height: 16),

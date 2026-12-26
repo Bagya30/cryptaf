@@ -780,28 +780,53 @@ class FirestoreService {
 
   // --- Secure Notes ---
   Future<void> addNoteEntry(
-      String encryptedTitle, String encryptedContent) async {
-    if (currentUserId == null) return;
-    await _db.collection('users').doc(currentUserId).collection('notes').add({
+      String encryptedTitle, String encryptedContent,
+      {required String uid, required bool Function() sessionIsCurrent}) async {
+    if (currentUserId != uid || !sessionIsCurrent()) {
+      throw StateError('Authenticated session changed');
+    }
+    final user = _db.collection('users').doc(uid);
+    final batch = _db.batch();
+    batch.set(user.collection('notes').doc(), {
       'title': encryptedTitle,
       'content': encryptedContent,
       'createdAt': FieldValue.serverTimestamp(),
     });
-    await logActivity(
-        type: 'note_added', details: 'Added secure encrypted note');
-    await updateSetupStep('writeSecureNote');
+    batch.set(user.collection('activity_logs').doc(), {
+      'type': 'note_added',
+      'details': 'Added secure encrypted note',
+      'timestamp': FieldValue.serverTimestamp(),
+      'platform': 'Web',
+    });
+    batch.set(user, {'setupProgress': {'writeSecureNote': true}},
+        SetOptions(merge: true));
+    await batch.commit();
   }
 
-  Future<void> deleteNoteEntry(String docId) async {
-    if (currentUserId == null) return;
-    await _db
-        .collection('users')
-        .doc(currentUserId)
-        .collection('notes')
-        .doc(docId)
-        .delete();
-    await logActivity(
-        type: 'note_deleted', details: 'Deleted secure encrypted note');
+  Future<void> deleteNoteEntry(String docId,
+      {required String uid, required Map<String, dynamic> expectedRecord,
+       required bool Function() sessionIsCurrent}) async {
+    if (currentUserId != uid || !sessionIsCurrent()) {
+      throw StateError('Authenticated session changed');
+    }
+    final user = _db.collection('users').doc(uid);
+    final ref = user.collection('notes').doc(docId);
+    await _db.runTransaction((transaction) async {
+      final latest = await transaction.get(ref);
+      if (currentUserId != uid || !sessionIsCurrent()) {
+        throw StateError('Authenticated session changed');
+      }
+      if (!latest.exists || !mapEquals(latest.data(), expectedRecord)) {
+        throw StateError('Secure Note changed; reload before deleting');
+      }
+      transaction.delete(ref);
+      transaction.set(user.collection('activity_logs').doc(), {
+        'type': 'note_deleted',
+        'details': 'Deleted secure encrypted note',
+        'timestamp': FieldValue.serverTimestamp(),
+        'platform': 'Web',
+      });
+    });
   }
 
   Stream<QuerySnapshot> getNoteEntries() {
