@@ -21,6 +21,62 @@ class _TestNavigatorObserver extends NavigatorObserver {
   }
 }
 
+class _VaultPasswordTestCrypto extends CryptoService {
+  static const vaultPassword = 'SyntheticVaultPassword42!';
+  final List<String> verificationAttempts = [];
+
+  @override
+  Future<bool> verifyVaultPassword(String inputPassword) async {
+    verificationAttempts.add(inputPassword);
+    return inputPassword == vaultPassword;
+  }
+}
+
+Future<void> _unlockPasswordManager(
+  WidgetTester tester,
+  _VaultPasswordTestCrypto crypto,
+) async {
+  final passwordField = find.byType(TextField);
+  final unlockButton = find.text('Unlock');
+  final copyButton = find.widgetWithIcon(IconButton, Icons.copy_outlined);
+
+  expect(find.text('Unlock Password Manager'), findsOneWidget);
+  expect(passwordField, findsOneWidget);
+  expect(copyButton, findsNothing);
+  expect(find.text('example.com'), findsNothing);
+
+  await tester.enterText(passwordField, 'incorrect-synthetic-password');
+  expect(unlockButton.hitTestable(), findsOneWidget);
+  await tester.tap(unlockButton);
+  await tester.pump();
+  await tester.pump();
+  expect(find.text('Incorrect vault password'), findsOneWidget);
+  expect(copyButton, findsNothing);
+  expect(find.text('example.com'), findsNothing);
+
+  await tester.enterText(passwordField, _VaultPasswordTestCrypto.vaultPassword);
+  expect(unlockButton.hitTestable(), findsOneWidget);
+  await tester.tap(unlockButton);
+
+  // Bound the wait for asynchronous verification and the fake query stream.
+  for (var frame = 0;
+      frame < 40 && find.text('example.com').evaluate().isEmpty;
+      frame++) {
+    await tester.pump(const Duration(milliseconds: 25));
+  }
+  expect(crypto.verificationAttempts, [
+    'incorrect-synthetic-password',
+    _VaultPasswordTestCrypto.vaultPassword,
+  ]);
+  expect(find.text('Unlock Password Manager'), findsNothing);
+  expect(find.text('example.com'), findsOneWidget);
+  expect(find.text('alice'), findsOneWidget);
+  expect(copyButton, findsOneWidget);
+  await tester.ensureVisible(copyButton);
+  await tester.pump();
+  expect(copyButton.hitTestable(), findsOneWidget);
+}
+
 void main() {
   final crypto = CryptoService();
   final syntheticKey = base64.encode(List<int>.generate(32, (i) => (i * 7 + 11) % 256));
@@ -270,19 +326,22 @@ void main() {
   group('F-03b: PasswordManagerScreen & SecureNotesScreen Widget Tests', () {
     testWidgets('6. Unreadable password blocks clipboard copy and never displays ciphertext', (tester) async {
       final db = FakeFirebaseFirestore();
-      final encPass = crypto.encryptString('SuperSecret99!', syntheticKey);
+      final vaultCrypto = _VaultPasswordTestCrypto();
+      // Invalid Base64 in the IV deterministically fails before CBC decryption.
+      const encPass = 'invalid!iv:AAAAAAAAAAAAAAAAAAAAAA==';
+      expect(vaultCrypto.tryDecryptString(encPass, syntheticKey).success, isFalse);
       await db.collection('users').doc('u4').collection('passwords').add({
         'website': 'example.com',
         'username': 'alice',
         'encryptedPassword': encPass,
       });
 
-      String? copiedText;
+      final clipboardWrites = <String?>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
         (call) async {
           if (call.method == 'Clipboard.setData') {
-            copiedText = (call.arguments as Map)['text'] as String?;
+            clipboardWrites.add((call.arguments as Map)['text'] as String?);
           }
           return null;
         },
@@ -293,35 +352,60 @@ void main() {
         home: PasswordManagerScreen(
           isTab: true,
           entriesStreamOverride: db.collection('users').doc('u4').collection('passwords').snapshots(),
-          crypto: crypto,
-          masterKeyOverride: wrongKey,
+          crypto: vaultCrypto,
+          masterKeyOverride: syntheticKey,
         ),
       ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      try {
+        await _unlockPasswordManager(tester, vaultCrypto);
+        expect(clipboardWrites, isEmpty);
+        expect(find.text(encPass), findsNothing);
 
-      await tester.tap(find.byIcon(Icons.copy_outlined).first);
-      await tester.pump();
-      expect(copiedText, isNull);
-      expect(find.text(encPass), findsNothing);
-      expect(find.textContaining('Unable to decrypt password'), findsOneWidget);
+        final copyButton = find.widgetWithIcon(IconButton, Icons.copy_outlined);
+        expect(copyButton.hitTestable(), findsOneWidget);
+        await tester.tap(copyButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(clipboardWrites, isEmpty);
+        expect(find.text('Unable to decrypt password. Record preserved.'), findsOneWidget);
+        expect(find.text(encPass), findsNothing);
+
+        final reveal = find.byIcon(Icons.visibility_outlined);
+        expect(reveal, findsOneWidget);
+        await tester.ensureVisible(reveal);
+        await tester.pump();
+        expect(reveal.hitTestable(), findsOneWidget);
+        await tester.tap(reveal);
+        await tester.pump();
+        expect(find.text('[Decryption Failed]'), findsOneWidget);
+        expect(find.byIcon(Icons.visibility_off_outlined), findsOneWidget);
+        expect(find.text(encPass), findsNothing);
+        expect(clipboardWrites, isEmpty);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
     });
 
     testWidgets('7. Valid password copies decrypted plaintext to clipboard', (tester) async {
       final db = FakeFirebaseFirestore();
-      final encPass = crypto.encryptString('SuperSecret99!', syntheticKey);
+      final vaultCrypto = _VaultPasswordTestCrypto();
+      const expectedPassword = 'SuperSecret99!';
+      final encPass = vaultCrypto.encryptString(expectedPassword, syntheticKey);
+      expect(vaultCrypto.decryptString(encPass, syntheticKey), expectedPassword);
+      expect(encPass, isNot(expectedPassword));
       await db.collection('users').doc('u5').collection('passwords').add({
         'website': 'example.com',
         'username': 'alice',
         'encryptedPassword': encPass,
       });
 
-      String? copiedText;
+      final clipboardWrites = <String?>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
         (call) async {
           if (call.method == 'Clipboard.setData') {
-            copiedText = (call.arguments as Map)['text'] as String?;
+            clipboardWrites.add((call.arguments as Map)['text'] as String?);
           }
           return null;
         },
@@ -332,16 +416,30 @@ void main() {
         home: PasswordManagerScreen(
           isTab: true,
           entriesStreamOverride: db.collection('users').doc('u5').collection('passwords').snapshots(),
-          crypto: crypto,
+          crypto: vaultCrypto,
           masterKeyOverride: syntheticKey,
         ),
       ));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      try {
+        await _unlockPasswordManager(tester, vaultCrypto);
+        expect(clipboardWrites, isEmpty);
+        expect(find.text(expectedPassword), findsNothing);
 
-      await tester.tap(find.byIcon(Icons.copy_outlined).first);
-      await tester.pump();
-      expect(copiedText, equals('SuperSecret99!'));
+        final copyButton = find.widgetWithIcon(IconButton, Icons.copy_outlined);
+        expect(copyButton.hitTestable(), findsOneWidget);
+        await tester.tap(copyButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(clipboardWrites, [expectedPassword]);
+        expect(find.text('Password copied to clipboard'), findsOneWidget);
+        expect(find.text('Clipboard clears in 30s'), findsOneWidget);
+      } finally {
+        // Disposing the real screen cancels its periodic clipboard timer.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+      expect(find.byType(PasswordManagerScreen), findsNothing);
+      expect(clipboardWrites, [expectedPassword]);
     });
 
     testWidgets('8. Unreadable Secure Note disables ListTile and preserves original ciphertext', (tester) async {
