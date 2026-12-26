@@ -28,7 +28,8 @@ class PasswordManagerScreen extends StatefulWidget {
 }
 
 class PasswordManagerScreenState extends State<PasswordManagerScreen> {
-  final FirestoreService _firestore = FirestoreService();
+  FirestoreService? _firestoreInstance;
+  FirestoreService get _firestore => _firestoreInstance ??= FirestoreService();
   late final CryptoService _crypto = widget.crypto ?? CryptoService();
 
   final Set<String> _revealedPasswords = {};

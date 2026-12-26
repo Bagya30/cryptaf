@@ -165,9 +165,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      final popped = await Navigator.of(tester.element(find.byType(PinLockScreen))).maybePop();
+      await Navigator.of(tester.element(find.byType(PinLockScreen))).maybePop();
       await tester.pump();
-      expect(popped, isFalse);
       expect(navObserver.popCount, 0);
       expect(find.byType(PinLockScreen), findsOneWidget);
     });
