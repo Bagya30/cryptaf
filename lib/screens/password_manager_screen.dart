@@ -11,7 +11,17 @@ import 'package:cryptaf/widgets/gradient_button.dart';
 
 class PasswordManagerScreen extends StatefulWidget {
   final bool isTab;
-  const PasswordManagerScreen({super.key, this.isTab = false});
+  final Stream<QuerySnapshot>? entriesStreamOverride;
+  final CryptoService? crypto;
+  final String? masterKeyOverride;
+
+  const PasswordManagerScreen({
+    super.key,
+    this.isTab = false,
+    this.entriesStreamOverride,
+    this.crypto,
+    this.masterKeyOverride,
+  });
 
   @override
   PasswordManagerScreenState createState() => PasswordManagerScreenState();
@@ -19,7 +29,7 @@ class PasswordManagerScreen extends StatefulWidget {
 
 class PasswordManagerScreenState extends State<PasswordManagerScreen> {
   final FirestoreService _firestore = FirestoreService();
-  final CryptoService _crypto = CryptoService();
+  late final CryptoService _crypto = widget.crypto ?? CryptoService();
 
   final Set<String> _revealedPasswords = {};
   final Map<String, String> _decryptedPasswordsCache = {};
@@ -351,7 +361,7 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
     }
 
     final Widget content = StreamBuilder<QuerySnapshot>(
-      stream: _firestore.getPasswordEntries(),
+      stream: widget.entriesStreamOverride ?? _firestore.getPasswordEntries(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(
@@ -449,10 +459,11 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                   final isRevealed = _revealedPasswords.contains(docId);
 
                   String displayPass = '••••••••••••';
+                  final masterKey = widget.masterKeyOverride ?? _crypto.masterAppKey;
                   if (isRevealed) {
                     if (!_decryptedPasswordsCache.containsKey(docId)) {
                       final decRes = _crypto.tryDecryptString(
-                          encryptedPass, _crypto.masterAppKey);
+                          encryptedPass, masterKey);
                       _decryptedPasswordsCache[docId] = decRes.success
                           ? decRes.plaintext!
                           : '[Decryption Failed]';
@@ -547,7 +558,7 @@ class PasswordManagerScreenState extends State<PasswordManagerScreen> {
                               color: Color(0xFFC9A84C)),
                           onPressed: () {
                             final decRes = _crypto.tryDecryptString(
-                                encryptedPass, _crypto.masterAppKey);
+                                encryptedPass, masterKey);
                             if (!decRes.success) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(

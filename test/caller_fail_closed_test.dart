@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
@@ -8,6 +9,8 @@ import 'package:cryptaf/services/totp_service.dart';
 import 'package:cryptaf/screens/pin_lock_screen.dart';
 import 'package:cryptaf/screens/digital_will_screen.dart';
 import 'package:cryptaf/screens/two_factor_verification_screen.dart';
+import 'package:cryptaf/screens/password_manager_screen.dart';
+import 'package:cryptaf/screens/secure_notes_screen.dart';
 
 class _TestNavigatorObserver extends NavigatorObserver {
   int popCount = 0;
@@ -142,6 +145,58 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(unlocked, isTrue);
     });
+
+    testWidgets('3c. Back-navigation attempt while configured PIN is unreadable stays locked', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u2c', email: 'u2c@test.com'));
+      final encPin = crypto.encryptString('1234', syntheticKey);
+      await db.collection('users').doc('u2c').set({'vaultPin': encPin});
+
+      final navObserver = _TestNavigatorObserver();
+      await tester.pumpWidget(MaterialApp(
+        navigatorObservers: [navObserver],
+        home: PinLockScreen(
+          firestore: db,
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: wrongKey,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final popped = await Navigator.of(tester.element(find.byType(PinLockScreen))).maybePop();
+      await tester.pump();
+      expect(popped, isFalse);
+      expect(navObserver.popCount, 0);
+      expect(find.byType(PinLockScreen), findsOneWidget);
+    });
+
+    testWidgets('3d. Small-screen (800x600) keypad digits 0-9 are all accessible', (tester) async {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u2d', email: 'u2d@test.com'));
+      final encPin = crypto.encryptString('1234', syntheticKey);
+      await db.collection('users').doc('u2d').set({'vaultPin': encPin});
+
+      await tester.pumpWidget(MaterialApp(
+        home: PinLockScreen(
+          firestore: db,
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: syntheticKey,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      for (final d in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) {
+        expect(find.text(d), findsOneWidget);
+      }
+    });
   });
 
   group('F-02: DigitalWillScreen Widget Tests (Real Screen + FakeFirestore)', () {
@@ -171,6 +226,25 @@ void main() {
       final snap = await db.collection('users').doc('u3').collection('digital_will').doc('user_will').get();
       expect(snap.data()?['contentEncrypted'], equals(originalCt));
     });
+
+    testWidgets('4b. Unavailable session in DigitalWillScreen renders locked state without editor', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final auth = MockFirebaseAuth(signedIn: false);
+
+      await tester.pumpWidget(MaterialApp(
+        home: DigitalWillScreen(
+          firestore: db,
+          auth: auth,
+          crypto: crypto,
+          masterKeyOverride: syntheticKey,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Digital Will Locked (Recovery Required)'), findsOneWidget);
+      expect(find.text('Save Encrypted Will'), findsNothing);
+    });
   });
 
   group('F-03: TwoFactorVerificationScreen Widget Test (Real Screen)', () {
@@ -191,6 +265,114 @@ void main() {
 
       expect(find.textContaining('Unable to decrypt 2FA configuration'), findsOneWidget);
       expect(find.byType(TwoFactorVerificationScreen), findsOneWidget);
+    });
+  });
+
+  group('F-03b: PasswordManagerScreen & SecureNotesScreen Widget Tests', () {
+    testWidgets('6. Unreadable password blocks clipboard copy and never displays ciphertext', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final encPass = crypto.encryptString('SuperSecret99!', syntheticKey);
+      await db.collection('users').doc('u4').collection('passwords').add({
+        'website': 'example.com',
+        'username': 'alice',
+        'encryptedPassword': encPass,
+      });
+
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      await tester.pumpWidget(MaterialApp(
+        home: PasswordManagerScreen(
+          isTab: true,
+          entriesStreamOverride: db.collection('users').doc('u4').collection('passwords').snapshots(),
+          crypto: crypto,
+          masterKeyOverride: wrongKey,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.byIcon(Icons.copy_outlined).first);
+      await tester.pump();
+      expect(copiedText, isNull);
+      expect(find.text(encPass), findsNothing);
+      expect(find.textContaining('Unable to decrypt password'), findsOneWidget);
+    });
+
+    testWidgets('7. Valid password copies decrypted plaintext to clipboard', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final encPass = crypto.encryptString('SuperSecret99!', syntheticKey);
+      await db.collection('users').doc('u5').collection('passwords').add({
+        'website': 'example.com',
+        'username': 'alice',
+        'encryptedPassword': encPass,
+      });
+
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      await tester.pumpWidget(MaterialApp(
+        home: PasswordManagerScreen(
+          isTab: true,
+          entriesStreamOverride: db.collection('users').doc('u5').collection('passwords').snapshots(),
+          crypto: crypto,
+          masterKeyOverride: syntheticKey,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.byIcon(Icons.copy_outlined).first);
+      await tester.pump();
+      expect(copiedText, equals('SuperSecret99!'));
+    });
+
+    testWidgets('8. Unreadable Secure Note disables ListTile and preserves original ciphertext', (tester) async {
+      final db = FakeFirebaseFirestore();
+      final encTitle = crypto.encryptString('Secret Title', syntheticKey);
+      final encContent = crypto.encryptString('Secret Body', syntheticKey);
+      final docRef = await db.collection('users').doc('u6').collection('notes').add({
+        'title': encTitle,
+        'content': encContent,
+      });
+
+      await tester.pumpWidget(MaterialApp(
+        home: SecureNotesScreen(
+          isTab: true,
+          entriesStreamOverride: db.collection('users').doc('u6').collection('notes').snapshots(),
+          crypto: crypto,
+          masterKeyOverride: wrongKey,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final tile = tester.widget<ListTile>(find.byType(ListTile).first);
+      expect(tile.enabled, isFalse);
+      expect(find.text(encTitle), findsNothing);
+      expect(find.text(encContent), findsNothing);
+
+      final snap = await docRef.get();
+      expect(snap.data()?['title'], equals(encTitle));
+      expect(snap.data()?['content'], equals(encContent));
     });
   });
 }

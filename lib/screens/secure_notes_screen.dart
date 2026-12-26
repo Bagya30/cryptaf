@@ -9,7 +9,17 @@ import 'package:cryptaf/widgets/gradient_button.dart';
 
 class SecureNotesScreen extends StatefulWidget {
   final bool isTab;
-  const SecureNotesScreen({super.key, this.isTab = false});
+  final Stream<QuerySnapshot>? entriesStreamOverride;
+  final CryptoService? crypto;
+  final String? masterKeyOverride;
+
+  const SecureNotesScreen({
+    super.key,
+    this.isTab = false,
+    this.entriesStreamOverride,
+    this.crypto,
+    this.masterKeyOverride,
+  });
 
   @override
   State<SecureNotesScreen> createState() => _SecureNotesScreenState();
@@ -17,7 +27,7 @@ class SecureNotesScreen extends StatefulWidget {
 
 class _SecureNotesScreenState extends State<SecureNotesScreen> {
   final FirestoreService _firestore = FirestoreService();
-  final CryptoService _crypto = CryptoService();
+  late final CryptoService _crypto = widget.crypto ?? CryptoService();
 
   final Set<String> _revealedNotes = {};
 
@@ -241,7 +251,7 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
   @override
   Widget build(BuildContext context) {
     final Widget content = StreamBuilder<QuerySnapshot>(
-      stream: _firestore.getNoteEntries(),
+      stream: widget.entriesStreamOverride ?? _firestore.getNoteEntries(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator(color: _gold));
@@ -322,8 +332,9 @@ class _SecureNotesScreenState extends State<SecureNotesScreen> {
                   final encTitle = data['title'] ?? '';
                   final encContent = data['content'] ?? '';
 
-                  final titleRes = _crypto.tryDecryptString(encTitle, _crypto.masterAppKey);
-                  final contentRes = _crypto.tryDecryptString(encContent, _crypto.masterAppKey);
+                  final masterKey = widget.masterKeyOverride ?? _crypto.masterAppKey;
+                  final titleRes = _crypto.tryDecryptString(encTitle, masterKey);
+                  final contentRes = _crypto.tryDecryptString(encContent, masterKey);
                   final decryptFailed = !titleRes.success || !contentRes.success;
                   final decTitle = titleRes.success ? titleRes.plaintext! : '[Encrypted — Decryption Failed]';
                   final decContent = contentRes.success ? contentRes.plaintext! : 'Record preserved; requires recovery or migration.';
